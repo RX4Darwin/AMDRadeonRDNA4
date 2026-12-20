@@ -460,7 +460,15 @@ static void lowerTables(Function &k) {
 			// the elements the dynamic index chooses among: the array it indexes
 			uint64_t n = 1;
 
-			if (ok && dynamicAt > 0) {
+			if (ok && dynamicAt == 1) {
+				// the index steps over the pointer itself (what the function pipeline of S8 leaves: getelementptr [4 x i8], @table, i): the
+				// entries are the table's size over the step. (Taken as an index into the step's own array it chose among 4 of 16 entries:
+				// iq4_nl, mxfp4, iq4_xs, nvfp4 wrong under S8.)
+				const uint64_t step = dl.getTypeAllocSize(gep->getSourceElementType()), whole = dl.getTypeAllocSize(g->getValueType());
+
+				n = step && whole % step == 0 ? whole / step : 0;
+				ok = n && n <= 64;
+			} else if (ok && dynamicAt > 1) {
 				SmallVector<Value *, 4> head(gep->idx_begin(), gep->idx_begin() + (dynamicAt - 1));
 				auto *at = dyn_cast<ArrayType>(GetElementPtrInst::getIndexedType(gep->getSourceElementType(), head));
 
