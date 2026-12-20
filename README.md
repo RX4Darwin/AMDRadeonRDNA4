@@ -6,7 +6,7 @@ Native RDNA 4 Display and Graphics Driver for macOS
 
 Supported Cards:
 
-RX 9060 | RX 9060 XT | RX 9070 | RX 9070 XT | RX 9070 GRE | Radeon AI PRO R9700
+Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon RX 9070 GRE | Radeon AI PRO R9700
 
 [![CI](https://img.shields.io/github/actions/workflow/status/RX4Darwin/AMDRadeonRDNA4/ci.yml?branch=next&label=CI)](https://github.com/RX4Darwin/AMDRadeonRDNA4/actions/workflows/ci.yml)
 [![License](https://img.shields.io/github/license/RX4Darwin/AMDRadeonRDNA4?color=yellow)](LICENSE)
