@@ -10,8 +10,9 @@ The question: can the kext drop its dependency on Lilu's plugin API, while `Lilu
 Short answer: yes, it is possible, but nothing in Lilu's API can simply be dropped. Lilu does three hard jobs for us: it finds
 non-exported symbols in the kernel and in kexts inside kernel collections, it writes inline routes into kernel text, and it tells us
 when kexts load. A Lilu-free kext has to do all three itself. The cheap part (load notices) is already half-replaced in our code. The
-expensive part (the route writer) has no substitute in IOKit or OpenCore for 26 of our 39 routes. I recommend staying a Lilu plugin for
-now and taking only the first, low-risk step (see the end of this document).
+expensive part (the route writer) has no substitute in IOKit or OpenCore for 26 of our 39 routes. With OpenCore I recommend staying a
+Lilu plugin for now and taking only the first, low-risk step. Section 7 covers booting macOS 27 without OpenCore, where the
+answer depends on when the loader lets our kext load.
 
 ## 1. What the kext takes from Lilu
 
@@ -288,6 +289,9 @@ ownership puts it in doubt.
 
 **Stay a Lilu plugin, and do option 1 when it is convenient.** Do not start options 2 to 4 without a concrete trigger.
 
+> This recommendation assumes OpenCore. If the target is a macOS 27 boot without OpenCore, read section 7 instead: what
+> decides the design there is **when** our kext can load, not whether Lilu is present.
+
 Reasons:
 
 - Every machine that runs this driver already loads Lilu: VirtualSMC needs it on every Hackintosh. "Lilu absent" is not a real
@@ -310,3 +314,85 @@ Triggers that would justify option 2 (vendoring, not option 3):
 
 If option 2 is taken, do it in this order: option 1 first, then the symbol reader, checked against Lilu's `solveSymbol` addresses in the
 same boot, then the route writer, one target kext at a time, with Lilu still loaded throughout.
+
+## 7. Update (same day): booting macOS 27 without OpenCore
+
+Sections 1 to 6 assume OpenCore injects both Lilu and our kext into the boot kernel collection. Apple ships no Intel
+release of macOS 27, and the projects that start it on x86_64 PCs are moving away from OpenCore. This section looks at
+what that changes. It is based on reading third-party material on 2026-12-20; none of it was run here.
+
+### 7.1 What these projects do (December 2026)
+
+- **Liberator** (github.com/nullmoth/liberator, last pushed 2026-12-16). I read its README, `docs/HOW-IT-WORKS.md`, its
+  kernel-collection script and its driver installers.
+  - macOS 27.2 (26B123) runs on **Apple's Intel kernel and Intel kext builds, taken from the Kernel Debug Kit**.
+    `kit/laydown/make-kernel-collections.sh` lays them out and builds the boot and system kernel collections with
+    bspatch deltas. The deltas hold the link data and Liberator's own changes. So the kernel is still x86_64, and our
+    kext stays x86_64.
+  - Third-party drivers go into an **auxiliary kernel collection**. It is linked from Tahoe's kmutil, because macOS 27's
+    kmutil links only for Apple silicon. Liberator's own launchd job (`com.nullmoth.auxkcload`) loads it, by their
+    measurement **about 56 s** into the start.
+  - Today Liberator itself **still boots through OpenCore** and keeps Lilu in it on macOS 27, with `-lilubetaall`
+    (`kit/v3-kit.json`, `kit/kept-components.json`). Early drivers come from there, including their RX 9000 bring-up
+    kext `Navi48Bringup27.kext`. Its own Rust UEFI loader (`loader/`) is called experimental and tested in QEMU only.
+  - Its `docs/COMMUNITY-DRIVERS.md` lists our driver (`AMDRadeonRDNA4.kext`, release 0.5.0, "Lilu plugin") as an
+    experimental opt-in. Its RX 9000 package (`kit/driver_rdna4/install-rdna4.sh`) links two card kexts, named
+    RDNA4FB and Navi48Accel, into the auxiliary collection.
+- **Stela** booted Apple's **arm64** macOS 27 on x86 PCs. A UEFI program translated the whole system, kernel included,
+  to x86-64 and presented the PC as an M2 Mac mini. It had its own NVIDIA-only Metal driver and no kexts. Per
+  kextcache.com, its author withdrew it on 2026-11-22. On such a system our driver cannot run at all: there is no x86_64
+  kernel, no IONDRVSupport, and the Apple-silicon display stack is different. It is out of scope for this question.
+- **Hao** (lythka/hao-patcher) targets real Intel Macs with Tahoe's Intel kexts and OpenCore Legacy Patcher. It is not
+  a PC path.
+
+### 7.2 What changes without OpenCore
+
+Without OpenCore, nothing in `Kernel → Add` injects Lilu or us. Two load paths remain for an x86_64 kext:
+
+1. **A boot kernel collection that the installer builds.** Liberator already builds its own (section 7.1), so a loader
+   without OpenCore could link third-party kexts into it. This is as early as OpenCore's injection. It has the same
+   link limit: a boot-collection kext cannot depend on system-collection kexts such as IOGraphicsFamily or
+   IONDRVSupport. Lilu could be linked in there too, but only if the installer does so.
+2. **The auxiliary collection.** It loads late (about 56 s on Liberator). But kmutil links it against the boot **and**
+   system collections, so a kext there can link IOGraphicsFamily, IONDRVSupport and IOAcceleratorFamily2 directly.
+
+What each path means for us:
+
+- **Path 1 (early, a boot collection the installer builds):** sections 1 to 6 hold, with one change. Lilu is there only
+  if the installer puts it there, so options 1 and 2 (our own load notices, then a vendored patcher) stop being
+  optional and become the way to keep working on loaders that leave Lilu out.
+- **Path 2 (late, auxiliary collection):** the present design fails **whether Lilu is there or not**. The driver works by
+  routing `IONDRVFramebuffer::doDriverIO` and its siblings before the boot framebuffer starts (about 10 to 20 s). At 56 s
+  the boot `IONDRVFramebuffer` has long since started with Apple's NDRV. The card result of 2026-11-21 applies: matching
+  again afterwards never brings the card back. Lilu loaded from the same auxiliary collection would arrive just as late.
+  Lilu is also built to be injected by a bootloader.
+- **What path 2 makes possible in return:** linking against the system collection. That allows a real `IOFramebuffer`
+  subclass of our own, as the kext was before it became a Lilu plugin (`src/device.cpp` header), and a real
+  `IOGraphicsAccelerator2` subclass, with no run-time thunks and no `solveSymbol` for public C++ symbols.
+- **What stays the same on both paths:** the 26 routes of section 4 still need an inline patcher, our own (option 2 or
+  3), because Lilu cannot be counted on there. The private kernel symbols (`_kmod`, `_physmap_base`, `cs_validate_page`
+  and the rest) still need a symbol reader.
+
+How to handle the macOS 27 kernel version:
+
+- macOS 27's kernel is Darwin 26. Our `PluginConfiguration` stops at `KernelVersion::Tahoe` (25), and Lilu's header has
+  no later value.
+- Under Lilu, the kext therefore loads on macOS 27 only with `-lilubetaall` (Liberator sets it).
+- A standalone kext needs its own range check (section 2.E).
+
+### 7.3 Revised recommendation
+
+- **What decides it:** if a non-OpenCore macOS 27 boot is a target, the deciding question is which load path the
+  loader offers our kext, not Lilu:
+  - **Early, in a boot collection the loader builds:** do option 1, then option 2 (vendor Lilu's patcher, drop
+    `as.vit9696.Lilu`). The driver's design stays as it is. I would make this the plan once such a loader exists for
+    PCs.
+  - **Auxiliary collection only:** the IONDRV-extension design cannot work. The answer is a native framebuffer and
+    accelerator driver linked against the system collection, plus our own patcher for the kernel routes. That is a
+    project of its own, much larger than leaving Lilu. Before anyone starts it, two questions need answers:
+    1. Can our framebuffer take the card from the already started boot `IONDRVFramebuffer` at 56 s?
+    2. Do WindowServer and the login window wait that long?
+- **Do now, whatever the answer:** option 1 (our own `kmod` poll for every kext). It is cheap, it is needed on every
+  path above, and it does not change the OpenCore setup.
+- **On macOS 27 today:** Liberator still starts the PC with OpenCore and Lilu. Our Lilu plugin therefore keeps working
+  there, given `-lilubetaall`, until its loader replaces OpenCore.
