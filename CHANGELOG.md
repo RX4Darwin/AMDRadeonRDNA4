@@ -3,7 +3,14 @@
 What each version adds, and what of it has run on the card (RX 9070 XT, macOS Big Sur 11.6.6 unless a line says
 otherwise). The newest version is on top. How versions and branches work is in `CONTRIBUTING.md`.
 
-## After 0.5.8 (on `next`, no number yet)
+## 0.5.9 (2026-12-20)
+
+**In short** (on the RX 9070 XT, macOS Tahoe 26.6.2, Samsung 4K144 over DSC and Lenovo 1080p144, unless a line says otherwise).
+Apple Music's covers draw instead of green squares (#124). Compute grids past 65535 threadgroups in Y or Z run, and a client
+gets more buffers and programs, for MLX and ggml (#128, #129). A large game built with an older Metal toolchain loads and draws
+(#47), and Mixxx starts with an empty config (#125). The boot display gets a vertical-blank interrupt behind `rdna4-headvbl=1`
+(#46), and two monitors get their fast modes (#127, #46). Each change ran on the card as its entry says; the release build
+itself did not run on the card before publishing.
 
 - **Apple Music covers draw (#124).** A copy from an IOSurface plane that WindowServer keeps only in VRAM reads the
   pixels from the surface itself; Apple Music's HEIF covers stayed green. Probe `test/planar-surface-copy-probe.m`;
