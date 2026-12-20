@@ -5,6 +5,19 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.5.8 (on `next`, no number yet)
 
+- **Apple Music covers draw (#124).** A copy from an IOSurface plane that WindowServer keeps only in VRAM reads the
+  pixels from the surface itself; Apple Music's HEIF covers stayed green. Probe `test/planar-surface-copy-probe.m`;
+  card-run on Tahoe 26.6.2.
+- **75 and 100 Hz for an MSI MP243X (#127).** Request timings for this 1920x1080 DisplayPort monitor in the boot
+  display's table. Host-tested only.
+- **Compute grids past 65535 threadgroups in Y or Z (#128, shaderforge).** The excess is folded into X and unfolded in
+  the kernel; before, the groups past the limit never ran (ggml's copies). Also: constant-table lookups through the
+  table's own pointer count all its entries, and `install.sh` restarts the translator daemon. Card-run on Tahoe
+  26.6.2 (grid probe, daemon restart, suite).
+- **Mixxx with an empty config (#125, jclsn).** An import page rebound for the display link gets its own protection
+  back instead of read-only; Mixxx's writable `__DATA` faulted. Fixed on Sequoia 15.8.2 by the author; on Tahoe the
+  crash did not happen and Mixxx still runs.
+
 ## 0.5.8 (2026-12-17)
 
 **In short** (on the RX 9070 XT, macOS Tahoe 26.6.2, Samsung 4K144 over DSC and Lenovo 1080p144, unless a line says otherwise).
