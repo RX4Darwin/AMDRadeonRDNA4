@@ -1869,6 +1869,8 @@ enum { kWrittenRanges = 8 };   // ranges kept apart (more: the two nearest merge
 - (RDNA4MTLTexture *)level:(NSUInteger)level slice:(NSUInteger)slice;   // the same of an array's or a cube's slice
 - (RDNA4MTLTexture *)depthLevel:(NSUInteger)level slice:(NSUInteger)slice;   // a depth cube's or array's image as a depth texture
 @property (readonly) BOOL shadowed;         // the GPU reads a copy of an IOSurface's pixels (refresh)
+- (const uint8_t *)surfaceRow:(NSUInteger)y;   // a shadowed texture's row y in its IOSurface (the CPU's view of the pixels)
+@property (readonly) NSUInteger surfaceRowBytes;
 @property (readonly) BOOL onSurface;        // an IOSurface's
 @property (readonly) RDNA4Held *held;        // its IOSurface's pixels the GPU uses are in VRAM (rdna4-nativeheld=1)
 @property (readonly) BOOL hasCustomSwizzle; // non-identity channel swizzle descriptor
@@ -2709,6 +2711,8 @@ static void trimDirtyRects(std::vector<RDNA4DirtyRect> &rects)
 }
 
 - (BOOL)shadowed { return _surfaceRows != NULL; }
+- (const uint8_t *)surfaceRow:(NSUInteger)y { return _surfaceRows + y * _surfaceRowBytes; }
+- (NSUInteger)surfaceRowBytes { return _surfaceRowBytes; }
 - (BOOL)onSurface { return self.root->_surface != NULL; }
 
 - (NSString *)origin
@@ -8995,8 +8999,14 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 			}
 		}
 	}
+	// A plane WindowServer only reads whose copy is in VRAM alone (sharedShadow) has no CPU memory, but its pixels are in the IOSurface:
+	// a 2D copy from its level 0 reads them there. Apple Music's HEIF covers are filled so into mipmapped Y and CbCr textures, with rows
+	// too narrow for copyVideoPlaneToMipBase (794 bytes); refused, they stayed zero and drew green (issue #124).
+	RDNA4MTLTexture *src = [(id)from isKindOfClass:[RDNA4MTLTexture class]] ? (RDNA4MTLTexture *)from : nil;
+	const BOOL fromSurface = src && src.shadowed && !src.memory && !src.isDepth && src.samples <= 1 && !fromLevel && !fromSlice &&
+	                         from.textureType == MTLTextureType2D && to.textureType != MTLTextureType3D;
 	[_commandBuffer record:^NSError * {
-		NSError *why = colourOnly(from) ?: colourOnly(to);
+		NSError *why = (fromSurface ? nil : colourOnly(from)) ?: colourOnly(to);
 		if (why)
 			return why;
 		const BOOL from1DArray = from.textureType == MTLTextureType1DArray;
@@ -9012,7 +9022,8 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 		    !fromOrigin.x && !fromOrigin.y && !fromOrigin.z && !toOrigin.x && !toOrigin.y && !toOrigin.z &&
 		    [f copyVideoPlaneToMipBase:(RDNA4MTLTexture *)to size:size error:&why])
 			return why;
-		[f refresh];   // (a shadowed surface's copy current)
+		if (!fromSurface)
+			[f refresh];   // (a shadowed surface's copy current)
 		if (RDNA4Held *held = f.held)
 			heldReadBack(held, (RDNA4MTLDevice *)f.device);
 		// A 3D copy on the CPU: its images through one staging buffer, rows `pitch` apart (each side through the kext when in VRAM)
@@ -9054,9 +9065,10 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 		const BOOL fromVram = [f mipInVram:0], fromTarget = [f vramTarget];
 		const BOOL toVram = !toSlice && toLevel < to.mipmapLevelCount && [(RDNA4MTLTexture *)to mipInVram:toLevel];
 		const MTLRegion srcRegion = MTLRegionMake2D(fromOrigin.x, fromOrigin.y, size.width, size.height);
-		if ((fromVram || fromTarget || toVram || toTarget) && (![f fits:srcRegion level:0] || ![t fits:dstRegion level:toTarget ? 0 : toLevel]))
+		if ((fromVram || fromTarget || fromSurface || toVram || toTarget) &&
+		    (![f fits:srcRegion level:0] || ![t fits:dstRegion level:toTarget ? 0 : toLevel]))
 			return rdna4Error(@"a VRAM texture copy past the texture's end", 0);
-		if ((fromVram || fromTarget || toVram || toTarget) && f.bpp != t.bpp)
+		if ((fromVram || fromTarget || fromSurface || toVram || toTarget) && f.bpp != t.bpp)
 			return rdna4Error(@"a VRAM texture copy with different pixel sizes", 0);
 		__attribute__((objc_precise_lifetime)) NSMutableData *sourceData = nil;
 		const uint8_t *source;
@@ -9070,6 +9082,9 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 			                            : [f transferTarget:srcRegion bytes:sourceData.mutableBytes rowBytes:pitch upload:NO])
 				return err;
 			source = (const uint8_t *)sourceData.bytes;
+		} else if (fromSurface) {
+			pitch = f.surfaceRowBytes;
+			source = [f surfaceRow:fromOrigin.y] + f.bpp * fromOrigin.x;
 		} else {
 			pitch = f.rowBytes;
 			const NSUInteger rowOff = from1DArray ? fromSlice * pitch : fromOrigin.y * pitch;
