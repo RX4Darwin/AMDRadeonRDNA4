@@ -3355,16 +3355,32 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 	const Intrinsic::ID groupId[3] = {Intrinsic::amdgcn_workgroup_id_x, Intrinsic::amdgcn_workgroup_id_y, Intrinsic::amdgcn_workgroup_id_z};
 	const Intrinsic::ID itemId[3] = {Intrinsic::amdgcn_workitem_id_x, Intrinsic::amdgcn_workitem_id_y, Intrinsic::amdgcn_workitem_id_z};
 	Value *inside = b.getTrue();
+	Value *rawGroup[3];
 	for (unsigned d = 0; d < 3; d++) {
-		group[d] = b.CreateIntrinsic(groupId[d], {});
+		rawGroup[d] = b.CreateIntrinsic(groupId[d], {});
 		item[d] = b.CreateIntrinsic(itemId[d], {});
 		size[d] = kernel->getArg(nBuffers + d);
 		grid[d] = kernel->getArg(nBuffers + 3 + d);
+		groups[d] = b.CreateUDiv(b.CreateAdd(grid[d], b.CreateSub(size[d], b.getInt32(1))), size[d]);   // whole and partial groups
+	}
+	// The hardware's workgroup id is 16 bits in Y and Z (DISPATCH_DIRECT counts too, 65535 at most), Metal's threadgroup grids are not (ggml's
+	// cpy: one group per row in Y, 524281 of them). The host folds the excess into X: it launches gx * ny * nz groups in X (ny, nz = the
+	// 65535-chunks of Y and Z) and min(gy, 65535) x min(gz, 65535) in Y and Z (foldGroups in RDNA4MTLDevice.mm); here the id is unfolded.
+	// Without a fold X < gx, the quotient is 0 and nothing changes.
+	{
+		Value *one = b.getInt32(1), *lim = b.getInt32(65535);
+		auto chunks = [&](Value *g) { return b.CreateBinaryIntrinsic(Intrinsic::umax, b.CreateUDiv(b.CreateAdd(g, b.getInt32(65534)), lim), one); };
+		Value *gx = b.CreateBinaryIntrinsic(Intrinsic::umax, groups[0], one), *ny = chunks(groups[1]);
+		Value *t = b.CreateUDiv(rawGroup[0], gx);
+		group[0] = b.CreateSub(rawGroup[0], b.CreateMul(t, gx));
+		group[1] = b.CreateAdd(rawGroup[1], b.CreateMul(b.CreateURem(t, ny), lim));
+		group[2] = b.CreateAdd(rawGroup[2], b.CreateMul(b.CreateUDiv(t, ny), lim));
+	}
+	for (unsigned d = 0; d < 3; d++) {
 		Value *first = b.CreateMul(group[d], size[d]);
 		pos[d] = b.CreateAdd(first, item[d]);
 		actual[d] = b.CreateBinaryIntrinsic(Intrinsic::umin, size[d], b.CreateSub(grid[d], first));   // Metal: a partial group's own size
 		inside = b.CreateAnd(inside, b.CreateICmpULT(pos[d], grid[d]));
-		groups[d] = b.CreateUDiv(b.CreateAdd(grid[d], b.CreateSub(size[d], b.getInt32(1))), size[d]);   // whole and partial groups
 	}
 	// The thread's index in its group, x fastest: the order the hardware packs a group into waves of 32, Metal's SIMD groups.
 	Value *linear = b.CreateAdd(item[0], b.CreateMul(size[0], b.CreateAdd(item[1], b.CreateMul(size[1], item[2]))));
