@@ -3206,7 +3206,9 @@ PluginConfiguration ADDPR(config) {
 	bootargDebug, 1,     // debug args
 	nullptr, 0,          // beta args
 	KernelVersion::BigSur,
-	KernelVersion::Tahoe,
+	// Darwin 26 = macOS 27 (the 0.6.0 milestone, docs/lilu-independence.md section 7): our vendored Lilu headers end at
+	// Tahoe (25). Lilu checks its own bound as well, so a Lilu without Darwin 26 still needs -lilubetaall there.
+	static_cast<KernelVersion>(26),
 	pluginStart,
 };
 

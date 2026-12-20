@@ -446,11 +446,10 @@ The plan, in this order:
    Today's driver can show this on the OpenCore rig with the Lilu notices held back (`rdna4-ndrvdelay=56000`). The
    2026-11-21 rematch result predicts no.
 
-Small change to make meanwhile (driver code, not done here):
-
-- macOS 27 is Darwin 26, and our `PluginConfiguration` ends at `KernelVersion::Tahoe` (25). Raising `maxKernel` lets the
-  plugin load on Liberator's current OpenCore and Lilu setup without `-lilubetaall`.
-- Lilu's own header has no Darwin 26 value, so the bound needs a cast or a newer Lilu.
+Small change made meanwhile (2026-12-20): our `PluginConfiguration` ends at Darwin 26 (macOS 27) instead of
+`KernelVersion::Tahoe` (25), as a cast because Lilu's header has no Darwin 26 value. That only lifts our plugin's own
+bound: Lilu checks its own too (`kern_start.cpp`), so a Lilu release without Darwin 26 still needs `-lilubetaall`, which
+Liberator already sets.
 
 #### Step 2 as written (2026-12-20)
 

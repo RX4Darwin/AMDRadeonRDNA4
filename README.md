@@ -68,6 +68,7 @@ froze the machine at `ODM_MEM_PWR_CTRL2`; the kext never reads it, and `docs/emu
 
 | macOS | Status |
 |---|---|
+| <sub>macOS 27 (x86_64 kernel, e.g. Liberator)</sub> | <sub>**Not run yet** (the 0.6.0 goal). The kext accepts Darwin 26; Lilu itself needs `-lilubetaall` there until a Lilu release supports it.</sub> |
 | <sub>**Tahoe 26.6.2**</sub> | <sub>**Tested**: the main test system. Everything in *Features* runs here, Metal, OpenGL and Vulkan included.</sub> |
 | <sub>Tahoe 26.7.2 - 26.7.4</sub> | <sub>**Reported by users**: the desktop on the driver's accelerator on RX 9070 XTs (26.7.3, issues #23 and #40 and a contributor's PRs), an RX 9070 (26.7.3, issues #106 and #124), an RX 9070 GRE (26.7.2, issue #10); an RX 9060 XT's displays (26.7.4, issue #127) and bring-up (26.7.2, issue #42). Not run here.</sub> |
 | <sub>Tahoe 26.0 - 26.6.1, 26.8 and later</sub> | <sub>**Needs testing.** The displays and compute should run as on 26.6.2. OpenGL on the card needs Tahoe 26.6.2's renderer (the kext patches it as it loads; any other version stays in software), and the driver's IOSurface lookup follows 26.6.2's IOSurface internals.</sub> |
