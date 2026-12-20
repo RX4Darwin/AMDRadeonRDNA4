@@ -39,6 +39,12 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Mixxx with an empty config (#125, jclsn).** An import page rebound for the display link gets its own protection
   back instead of read-only; Mixxx's writable `__DATA` faulted. Fixed on Sequoia 15.8.2 by the author; on Tahoe the
   crash did not happen and Mixxx still runs.
+- **The boot display's vertical blank paces its display links (#46, b4rightnow).** The boot display had no VBL interrupt,
+  so apps' display links ran at 60 Hz whatever its mode (an LG at 100 Hz on an R9700; 10.7 % of video frames dropped at
+  59.95 Hz on an RX 9070 XT, #112). It now gets the extra displays' blank timer, on the GOP's pipe. Same switch as theirs,
+  `rdna4-headvbl` (off on Tahoe by default). Ported onto `next`'s VBL timer; host-tested only.
+- **3440x1440 at 60 and 100 Hz for an LG ULTRAGEAR as the boot display (#46, b4rightnow).** Its two timings in the boot
+  display's table. Run by the author on an R9700; host-tested here.
 
 ## 0.5.8 (2026-12-17)
 
