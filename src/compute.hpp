@@ -1113,12 +1113,12 @@ private:
 	static constexpr uint32_t kMaxBuffers  = 16384;
 	static constexpr uint32_t kMaxPrograms = 32;
 	static constexpr uint32_t kBufferSlots  = 16384;       // rdna4-vmshared=2: array sizes; the cap is per client (accounting), not global
-	static constexpr uint32_t kProgramSlots = 1024;
+	static constexpr uint32_t kProgramSlots = 8192;
 	// Per client in mode 2: a share, not the whole table. 128 buffers and 16 programs fitted the bench, not a desktop: WindowServer on the
 	// native device keeps thousands of buffers (a texture, IOSurface or pipeline each) and loads a kernel pair per render pipeline, and
 	// with our own accelerator every app with Metal is a client (eight static VMIDs were all taken before Metalterm asked, 2026-11-21).
 	static constexpr uint32_t kClientBuffers  = 8192;
-	static constexpr uint32_t kClientPrograms = 256;
+	static constexpr uint32_t kClientPrograms = 4096;
 	uint32_t bufferCap() const { return vmShared == 2 ? kBufferSlots : kMaxBuffers; }
 	// The paravirtual host's compiler service (PVGPU builds) loads a vertex and a fragment kernel for every render pipeline WindowServer
 	// makes: dozens. Its code takes heap space, which is checked on its own.
