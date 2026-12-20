@@ -410,3 +410,44 @@ How to handle the macOS 27 kernel version:
   can run there. Work for the RX 9070 on that path would go into Stambha's host stack (Rust, Linux's amdgpu, Mesa;
   GPL-2.0). What we know about this card and about Metal on RADV still applies there, but none of the kext's code does.
   Only one of the two paths keeps our kext relevant: an x86_64 kernel, as Liberator has it.
+
+### 7.4 Plan for the x86_64-kernel path (chosen 2026-12-20)
+
+This is the path the driver targets. Liberator's own loader (`loader/src/main.rs`, "replaces OpenCore", QEMU only so
+far) answers the load-path question for that future.
+
+**What the loader does.** It starts Apple's APFS driver, finds `\System\Library\CoreServices\boot.efi` and chain-loads it.
+It injects nothing and patches nothing. So with OpenCore gone, the kernel starts from Liberator's own boot and system
+collections, and the auxiliary collection follows at about 56 s, loaded by their launchd job.
+
+**What must be early.** The kexts that cannot wait for 56 s now come from OpenCore: Lilu, VirtualSMC, Liberator's
+platform kexts and the RX 9000 bring-up `Navi48Bringup27.kext`. They will all need a place in the **boot** collection
+Liberator builds. That collection is currently pinned byte for byte: bspatch deltas, and an auxiliary collection
+"linked against exactly this boot collection". So whether, and how, third-party kexts get into it is Liberator's decision.
+I have not checked that `kmutil` will put non-Apple kexts in an x86_64 boot collection.
+
+The plan, in this order:
+
+1. **Ask Liberator** how early kexts will load once their loader replaces OpenCore: in the boot collection they build,
+   or not at all. That alone decides between the two designs below, and they have the same problem with VirtualSMC.
+2. **Now, either way:** option 1 (our own `kmod` poll for all seven kexts) and the symbol reader of section 2.B, checked
+   against Lilu's `solveSymbol` addresses in the same OpenCore boot. Both are needed by design A, the reader by design B
+   too (private kernel symbols), and both leave today's OpenCore setup working.
+3. **Design A, early (our kext in Liberator's boot collection):** our own patcher. Option 2 is preferred: vendor Lilu's,
+   renamed. Then drop `as.vit9696.Lilu` and give the kext its own kernel range check. The driver's design stays: IONDRV
+   routes, run-time thunks. The boot-collection link limit is the same as under OpenCore, so no direct links to
+   IOGraphicsFamily. Lilu may still be loaded beside us, so the route writer must chain with Lilu's.
+4. **Design B, late (auxiliary collection only):** a native `IOFramebuffer` and `IOGraphicsAccelerator2` driver linked
+   against the system collection, plus our patcher for the kernel routes of section 4. Before any work on it, check
+   these on the card:
+   - can our framebuffer take the GPU from the boot `IONDRVFramebuffer` at about 56 s?
+   - what has WindowServer done by then?
+
+   Today's driver can show this on the OpenCore rig with the Lilu notices held back (`rdna4-ndrvdelay=56000`). The
+   2026-11-21 rematch result predicts no.
+
+Small change to make meanwhile (driver code, not done here):
+
+- macOS 27 is Darwin 26, and our `PluginConfiguration` ends at `KernelVersion::Tahoe` (25). Raising `maxKernel` lets the
+  plugin load on Liberator's current OpenCore and Lilu setup without `-lilubetaall`.
+- Lilu's own header has no Darwin 26 value, so the bound needs a cast or a newer Lilu.
