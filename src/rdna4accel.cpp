@@ -14,6 +14,7 @@
 //  (IOService::start only) passed on the card on 2026-11-20.
 //
 #include <Headers/kern_api.hpp>
+#include "kextwatch.hpp"
 #include <Headers/kern_patcher.hpp>
 #include <IOKit/IOLib.h>
 #include <IOKit/IODeviceTreeSupport.h>
@@ -1860,7 +1861,7 @@ void RDNA4Accel::start()
 		gKextPath[k] = kKexts[k].path;
 		gKextInfo[k] = { kKexts[k].bundle, &gKextPath[k], 1, { true }, {}, KernelPatcher::KextInfo::Unloaded };
 	}
-	lilu.onKextLoadForce(gKextInfo, kKextCount, [](void *, KernelPatcher &patcher, size_t index, mach_vm_address_t address, size_t size) {
+	rdna4WatchKexts(gKextInfo, kKextCount, [](void *, KernelPatcher &patcher, size_t index, mach_vm_address_t address, size_t size) {
 		for (uint32_t k = 0; k < kKextCount; k++)
 			if (index == gKextInfo[k].loadIndex)
 				familyLoaded(k, patcher, index, address, size);

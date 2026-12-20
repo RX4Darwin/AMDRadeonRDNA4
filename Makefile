@@ -368,7 +368,12 @@ $(MMIO_GUARD_TEST): test/test-mmio-guard.cpp src/mmio_guard.hpp
 	@mkdir -p $(HOST)
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -pedantic -Isrc -o $@ test/test-mmio-guard.cpp
 
-test: $(ATOMDUMP) $(PVSTREAM_TEST) $(PVDRAW_TEST) $(FSR1_TEST) $(DMUBLOAD_TEST) $(DSC_TEST) $(HOST)/test-gfx12tri $(HOST)/test-gfx12tricol $(HOST)/test-w12k-pm4 $(HOST)/test-gputimeline $(HOST)/test-clientwork $(MMIO_GUARD_TEST)
+MACHSYM_TEST = $(HOST)/machsym-test
+$(MACHSYM_TEST): test/machsym-test.cpp src/machsym.cpp src/machsym.hpp
+	@mkdir -p $(HOST)
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -O2 -Isrc -o $@ test/machsym-test.cpp src/machsym.cpp
+
+test: $(MACHSYM_TEST) $(ATOMDUMP) $(PVSTREAM_TEST) $(PVDRAW_TEST) $(FSR1_TEST) $(DMUBLOAD_TEST) $(DSC_TEST) $(HOST)/test-gfx12tri $(HOST)/test-gfx12tricol $(HOST)/test-w12k-pm4 $(HOST)/test-gputimeline $(HOST)/test-clientwork $(MMIO_GUARD_TEST)
 	@if [ -f $(ROM) ]; then echo "$(ATOMDUMP) $(ROM)"; $(ATOMDUMP) $(ROM); else echo "$(ATOMDUMP)   (no $(ROM))"; $(ATOMDUMP); fi
 	$(PVSTREAM_TEST)
 	$(PVDRAW_TEST)
@@ -382,6 +387,7 @@ test: $(ATOMDUMP) $(PVSTREAM_TEST) $(PVDRAW_TEST) $(FSR1_TEST) $(DMUBLOAD_TEST) 
 	$(HOST)/test-clientwork
 	python3 -I tools/rig/gpu-timeline.py --selftest
 	$(MMIO_GUARD_TEST)
+	sh test/machsym-test.sh $(MACHSYM_TEST)
 	sh test/test-efi.sh
 	bash test/check-isa.sh
 

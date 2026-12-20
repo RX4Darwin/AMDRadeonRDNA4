@@ -451,3 +451,30 @@ Small change to make meanwhile (driver code, not done here):
 - macOS 27 is Darwin 26, and our `PluginConfiguration` ends at `KernelVersion::Tahoe` (25). Raising `maxKernel` lets the
   plugin load on Liberator's current OpenCore and Lilu setup without `-lilubetaall`.
 - Lilu's own header has no Darwin 26 value, so the bound needs a cast or a newer Lilu.
+
+#### Step 2 as written (2026-12-20)
+
+Built (RELEASE and DEBUG) and host-tested; **not card-run**. The default boot is unchanged.
+
+- **Own symbol reader:** `src/machsym.cpp`. It follows Lilu's `kern_mach.cpp`: the running kernel's header is found from
+  `IOLog` down in 1 MiB steps to the boot collection's `MH_FILESET` header, then at that collection's `__TEXT_EXEC`; a
+  kext's header is its `kmod_info` address; symbols come from the image's `__LINKEDIT` with every range bounds-checked.
+  `make test` runs `test/machsym-test.sh`, which checks it against `nm` on the newest KDK's kernel and kexts and on this
+  Mac's kernel collections when they are x86_64 (2026-12-20, Tahoe 26.5.2: every third exported symbol of the kernel,
+  IOSurface, IONDRVSupport, IOGraphicsFamily and IOAcceleratorFamily2, about 18,000 in all, agrees).
+- **Card check of the reader:** `sudo sysctl debug.rdna4_symcheck=1` compares it with Lilu's `solveSymbol` on 10 kernel
+  symbols we use and 9 in IONDRVSupport, IOGraphicsFamily, IOPCIFamily and IOSurface; the log says
+  `symcheck: N of M symbols as Lilu finds them`. It only reads.
+- **Own kext-load notices:** boot-arg `rdna4-kextpoll=1`. All eight watches (`rdna4WatchKexts`, `src/kextwatch.hpp`) then
+  go to one poll of the kernel's `kmod` list, lateNdrvCheck's poll made general: every 20 ms to 60 s, every 2 s to
+  120 s, then every 10 s while a watched kext is still missing; a kext is handled on the poll after the one that first
+  lists it, oldest first. None goes to Lilu's `onKextLoad`. Indices still come from Lilu's patcher (`loadKinfo`, in our
+  patcher callback, as Lilu itself would do right after it), and the routes are still Lilu's.
+- **Still Lilu's:** `_kmod` is solved by Lilu's patcher; every route; `updateRunningInfo`.
+
+Card test, in this order (one boot each):
+
+1. Default boot, then `sudo sysctl debug.rdna4_symcheck=1`: expect `19 of 19`.
+2. `rdna4-kextpoll=1`: expect a `kextpoll: ... handled at N ms` line for each loaded kext (AppleGFXHDA only after
+   `debug.rdna4_hda=1`), both displays, the accelerator, Metal and the PV host as on a default boot, then sleep and wake.
+3. `rdna4-kextpoll=1 rdna4-ndrvdelay=56000`: what design B would face (section 7.4, step 4).
