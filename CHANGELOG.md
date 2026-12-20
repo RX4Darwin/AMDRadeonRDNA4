@@ -3,6 +3,56 @@
 What each version adds, and what of it has run on the card (RX 9070 XT, macOS Big Sur 11.6.6 unless a line says
 otherwise). The newest version is on top. How versions and branches work is in `CONTRIBUTING.md`.
 
+## 0.5.9 (2026-12-20)
+
+**In short** (on the RX 9070 XT, macOS Tahoe 26.6.2, Samsung 4K144 over DSC and Lenovo 1080p144, unless a line says otherwise).
+Apple Music's covers draw instead of green squares (#124). Compute grids past 65535 threadgroups in Y or Z run, and a client
+gets more buffers and programs, for MLX and ggml (#128, #129). A large game built with an older Metal toolchain loads and draws
+(#47), and Mixxx starts with an empty config (#125). The boot display gets a vertical-blank interrupt behind `rdna4-headvbl=1`
+(#46), and two monitors get their fast modes (#127, #46). Each change ran on the card as its entry says; the release build
+itself did not run on the card before publishing.
+
+- **Apple Music covers draw (#124).** A copy from an IOSurface plane that WindowServer keeps only in VRAM reads the
+  pixels from the surface itself; Apple Music's HEIF covers stayed green. Probe `test/planar-surface-copy-probe.m`;
+  card-run on Tahoe 26.6.2.
+- **75 and 100 Hz for an MSI MP243X (#127).** Request timings for this 1920x1080 DisplayPort monitor in the boot
+  display's table. Host-tested only.
+- **Compute grids past 65535 threadgroups in Y or Z (#128, shaderforge).** The excess is folded into X and unfolded in
+  the kernel; before, the groups past the limit never ran (ggml's copies). Also: constant-table lookups through the
+  table's own pointer count all its entries, and `install.sh` restarts the translator daemon. Card-run on Tahoe
+  26.6.2 (grid probe, daemon restart, suite).
+- **More buffers and programs a client (#129, shaderforge).** 24576 buffers and 4096 programs a client (were 8192 and 256),
+  for MLX and ggml; a buffer the kext refuses for want of slots waits for the command buffers committed before it (3 s at
+  most, not in WindowServer) instead of failing at once. Card-run on Tahoe 26.6.2 (cap and wait probes, suite).
+- **A large game built with an older Metal toolchain loads and draws (#47, b4rightnow).** Reported on a Radeon AI PRO R9700
+  in a Proxmox VM (Sequoia 15.8.1). Changes:
+  - Render pipeline reflection, from an argument record the translator now writes.
+  - macOS 10.11 AIR: texel-only texture calls, cube arrays, 3D integer reads, `[[base_vertex]]`.
+  - BC4, BC5 and BC7 textures, and BC blits from buffers.
+  - A disk cache of translated shaders (`RDNA4_SHADER_CACHE=0` turns it off).
+  - Uniform depth uploads from buffers.
+  - Copies the driver can't do are left out, so the command buffer survives.
+  - Pipelines' code in shared slabs; buffers up to 1 MiB in slabs.
+  - Host memory scaled to the Mac's (6 GiB a client, all clients half the memory, at most 10 GiB).
+  - The translator spawned without the app's exception ports.
+
+  The merge with `next` is mine:
+  - Explicit LODs of textures 16-30 sample level 0 (`next` records level tables for textures 0-15 only).
+  - `next`'s 16 GiB of VA a client is kept.
+  - The cache key includes the translator's MRT and scratch switches.
+  - The slabs keep `next`'s L2-generation reuse.
+
+  Card-run on Tahoe 26.6.2 on an RX 9070 XT (suite); the game itself not run here.
+- **Mixxx with an empty config (#125, jclsn).** An import page rebound for the display link gets its own protection
+  back instead of read-only; Mixxx's writable `__DATA` faulted. Fixed on Sequoia 15.8.2 by the author; on Tahoe the
+  crash did not happen and Mixxx still runs.
+- **The boot display's vertical blank paces its display links (#46, b4rightnow).** The boot display had no VBL interrupt,
+  so apps' display links ran at 60 Hz whatever its mode (an LG at 100 Hz on an R9700; 10.7 % of video frames dropped at
+  59.95 Hz on an RX 9070 XT, #112). It now gets the extra displays' blank timer, on the GOP's pipe. Same switch as theirs,
+  `rdna4-headvbl` (off on Tahoe by default). Ported onto `next`'s VBL timer; host-tested only.
+- **3440x1440 at 60 and 100 Hz for an LG ULTRAGEAR as the boot display (#46, b4rightnow).** Its two timings in the boot
+  display's table. Run by the author on an R9700; host-tested here.
+
 ## 0.5.8 (2026-12-17)
 
 **In short** (on the RX 9070 XT, macOS Tahoe 26.6.2, Samsung 4K144 over DSC and Lenovo 1080p144, unless a line says otherwise).

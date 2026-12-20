@@ -1311,6 +1311,43 @@ static uint64_t headPeriodUs(Head2 *h) {
 	return milliHz >= 20000 ? 1000000000ull / milliHz : 16667;
 }
 
+// A blank of timing generator `otg` for the VBL state `s` (a Head2, or bootVbl): its handlers called once a frame, at the blank read
+// from the scan position (`scan` false: none, a period after the last), and the timer set for the next one.
+template <class S>
+static void vblTick(S *s, const RDNA4Device &dev, uint8_t otg, bool scan, bool connected, OSObject *owner, IOTimerEventSource *timer) {
+	const uint64_t periodUs = s->vblPeriodUs;
+	const uint64_t now = uptimeUs();
+	uint32_t line = 0, lines = 0, blankStart = 0;
+	uint64_t blankAt = now;   // (no scan position: a blank a period after the last)
+
+	if (scan && dev.scanPosition(otg, line, lines, blankStart))
+		blankAt = now - static_cast<uint64_t>((line + lines - blankStart) % lines) * periodUs / lines;
+
+	// this frame's blank signalled already: woken early for the next one, or twice in a frame
+	if (s->vblLastUs && blankAt < s->vblLastUs + periodUs / 2) {
+		const uint64_t next = s->vblLastUs + periodUs;
+
+		timer->setTimeoutUS(static_cast<UInt32>(next > now + 100 ? next - now : 100));
+
+		return;
+	}
+
+	s->vblLate += now - blankAt > periodUs / 4;
+	s->vblLastUs = blankAt;
+	s->vblTicks++;
+
+	for (Head2::VblHandler &v : s->vbl) {
+		if (v.proc && (v.on || v.target == owner || (gVblForce >> (&v - s->vbl) & 1)) && connected) {
+			v.calls++;
+			v.proc(v.target, v.ref);
+		}
+	}
+
+	const uint64_t next = blankAt + periodUs + 50;   // (a little after it: woken a little early, it would wait another 100 us)
+
+	timer->setTimeoutUS(static_cast<UInt32>(next > now + 100 ? next - now : 100));
+}
+
 void headVblTick(OSObject *owner, IOTimerEventSource *timer) {
 	Head2 *h = headFor(owner);
 
@@ -1325,37 +1362,74 @@ void headVblTick(OSObject *owner, IOTimerEventSource *timer) {
 		HLOG(h, "vbl: a frame of the timing generator is %llu us", h->vblPeriodUs);
 	}
 
-	const uint64_t periodUs = h->vblPeriodUs;
-	const uint64_t now = uptimeUs();
-	uint32_t line = 0, lines = 0, blankStart = 0;
-	uint64_t blankAt = now;   // (no scan position: a blank a period after the last)
+	const bool scan = h->connected && h->slot < RDNA4Device::kMaxExtra;
 
-	if (h->connected && h->slot < RDNA4Device::kMaxExtra && h->dev->scanPosition(h->dev->extra[h->slot].pipe, line, lines, blankStart))
-		blankAt = now - static_cast<uint64_t>((line + lines - blankStart) % lines) * periodUs / lines;
+	vblTick(h, *h->dev, scan ? h->dev->extra[h->slot].pipe : 0, scan, h->connected, owner, timer);
+}
 
-	// this frame's blank signalled already: woken early for the next one, or twice in a frame
-	if (h->vblLastUs && blankAt < h->vblLastUs + periodUs / 2) {
-		const uint64_t next = h->vblLastUs + periodUs;
+// The boot display's the same way: its IOBootNDRV has no interrupt service either, so its display links went at 60 Hz whatever its
+// mode (an LG ULTRAGEAR at 3440x1440@100 on an R9700: a browser drew 60 frames a second, 2026-12-04; #46, b4rightnow). Its frame is
+// the timing its pipe runs (liveTiming), not macOS's mode, which can be a scaled one.
+struct BootVbl {
+	FbState            *state { nullptr };
+	Head2::VblHandler   vbl[4] {};
+	uint32_t            vblTicks { 0 }, vblLate { 0 };
+	uint64_t            vblLastUs { 0 }, vblPeriodUs { 0 };
+	const void         *vblMode { nullptr };
+	IOTimerEventSource *vblTimer { nullptr };
+} bootVbl;
 
-		timer->setTimeoutUS(static_cast<UInt32>(next > now + 100 ? next - now : 100));
+void bootVblTick(OSObject *owner, IOTimerEventSource *timer) {
+	FbState *st = bootVbl.state;
 
+	if (!st)
 		return;
+
+	const Modes::Mode *mode = st->ndrv.runningMode();
+
+	if (!bootVbl.vblPeriodUs || mode != bootVbl.vblMode) {
+		const Edid::DetailedTiming *t = st->dev.liveMode();
+		const uint32_t milliHz = t ? t->refreshMilliHz() : 0;
+
+		bootVbl.vblPeriodUs = milliHz >= 20000 ? 1000000000ull / milliHz : 16667;
+		bootVbl.vblMode = mode;
+		FBLOG("vbl: a frame of the boot display's timing generator is %llu us", bootVbl.vblPeriodUs);
 	}
 
-	h->vblLate += now - blankAt > periodUs / 4;
-	h->vblLastUs = blankAt;
-	h->vblTicks++;
+	vblTick(&bootVbl, st->dev, st->dev.bootOtg(), true, true, owner, timer);
+}
 
-	for (Head2::VblHandler &v : h->vbl) {
-		if (v.proc && (v.on || v.target == owner || (gVblForce >> (&v - h->vbl) & 1)) && h->connected) {
-			v.calls++;
-			v.proc(v.target, v.ref);
+Head2::VblHandler *startBootVbl(FbState *state, IOService *fb, void (*proc)(OSObject *, void *), OSObject *target, void *ref) {
+	IOWorkLoop *loop = fb->getWorkLoop();
+	Head2::VblHandler *slot = nullptr;
+
+	for (Head2::VblHandler &v : bootVbl.vbl) {
+		if (!v.proc && !slot)
+			slot = &v;
+	}
+
+	if (!slot)
+		return nullptr;
+
+	if (!bootVbl.vblTimer) {
+		bootVbl.vblTimer = loop ? IOTimerEventSource::timerEventSource(fb, bootVblTick) : nullptr;
+
+		if (!bootVbl.vblTimer || loop->addEventSource(bootVbl.vblTimer) != kIOReturnSuccess) {
+			FBLOG("vbl: no timer on the boot display's work loop: no VBL interrupt");
+			OSSafeReleaseNULL(bootVbl.vblTimer);
+
+			return nullptr;
 		}
+
+		bootVbl.state = state;
+		bootVbl.vblTimer->setTimeoutUS(16667);
 	}
 
-	const uint64_t next = blankAt + periodUs + 50;   // (a little after it: woken a little early, it would wait another 100 us)
+	*slot = { proc, target, ref, true };
+	FBLOG("vbl: the boot display's vertical blank (OTG%u) is a VBL interrupt of its framebuffer (handler %ld)", state->dev.bootOtg(),
+	      static_cast<long>(slot - bootVbl.vbl));
 
-	timer->setTimeoutUS(static_cast<UInt32>(next > now + 100 ? next - now : 100));
+	return slot;
 }
 
 Head2::VblHandler *startHeadVbl(Head2 *h, IOService *fb, void (*proc)(OSObject *, void *), OSObject *target, void *ref) {
@@ -1390,6 +1464,11 @@ Head2::VblHandler *startHeadVbl(Head2 *h, IOService *fb, void (*proc)(OSObject *
 }
 
 Head2::VblHandler *headVblHandler(void *interruptRef) {
+	for (Head2::VblHandler &v : bootVbl.vbl) {
+		if (&v == interruptRef)
+			return &v;
+	}
+
 	for (size_t i = 0; i < headCount; i++) {
 		for (Head2::VblHandler &v : heads[i]->vbl) {
 			if (&v == interruptRef)
@@ -1436,6 +1515,13 @@ IOReturn wrapRegisterForInterruptType(void *fb, IOSelect type, void (*proc)(OSOb
 	if (type == kIOFBVBLInterruptType && ret != kIOReturnSuccess && gHeadVbl && proc) {
 		Head2 *h = headFor(fb);
 		Head2::VblHandler *slot = h && h->dev ? startHeadVbl(h, service, proc, target, ref) : nullptr;
+
+		if (!h) {
+			FbEntry *e = fbEntry(fb);
+
+			if (e && e->ours && e->state && e->state == bootState)
+				slot = startBootVbl(e->state, service, proc, target, ref);
+		}
 
 		if (slot) {
 			if (interruptRef)
@@ -1988,6 +2074,8 @@ int headVblSysctl SYSCTL_HANDLER_ARGS
 	size_t at = 0;
 
 	text[0] = 0;
+	if (bootVbl.vblTimer)
+		at += static_cast<size_t>(snprintf(text, sizeof(text), "boot: %u blanks (%u woken late)\n", bootVbl.vblTicks, bootVbl.vblLate));
 	for (size_t i = 0; i < headCount && at < sizeof(text); i++) {
 		const Head2 *h = heads[i];
 

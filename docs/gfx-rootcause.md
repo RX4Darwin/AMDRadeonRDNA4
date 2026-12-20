@@ -24,6 +24,12 @@ The round-4 readback `VGT_SHADER_STAGES_EN=0xfd1ffe88` has bits where gfx12 defi
 - `gfxMapVa0` (`rdna4-gfxprobe=1`, after the single-packet probe has looked at the faults): VMID0 VA 0 (context 0 page 0) becomes a private zeroed VRAM page (PTE `VALID|READABLE|WRITEABLE`) and the GC TLB is flushed
   (`VA 0: VMID0 page 0 mapped ...`). `gfxDumpVa0` prints the non-zero dwords after the baseline draw and after the ladder: what the CPG writes at VA 0 fingerprints the structure (rptr, fence, MQD-like).
   Mapping the page makes the fault disappear, which is why it comes after the single-packet probe.
+- **Card-run 2026-12-20: the stray VA-0 access is ring 0's MQD.** Ring 0's `CP_GFX_MQD_BASE` pointed at a zeroed 2 KiB pool page
+  (as queue 1's): the 0x0d3d status was gone from the boot draw, the IB test and the runtime's checks (all 0x00000000), confirming
+  issue #42's comparison (a queue with a real MQD base shows none). But within two minutes of boot ring 0 stopped: client IBs did not
+  finish (fence 237 of 239..242) and the paravirtual host's draws timed out. The same kext with the base left at 0 ran normally and
+  the 0x0d3d came back. So the CP (or the RLC, likely at a GFXOFF exit) loads ring 0's state from its MQD: a zeroed one restores
+  zeros. A real fix fills ring 0's MQD as `gfx_v12_0_gfx_mqd_init` does (ring base, rptr/wptr addresses, CNTL, doorbell); not done.
 
 ## 3. #4: where the primitive is lost
 

@@ -1112,13 +1112,13 @@ private:
 	// 16384: and at 4096 after a login that brought 11 apps back (2803 allocations and the windows' imports, 2026-11-20). Handles hold 16 bits.
 	static constexpr uint32_t kMaxBuffers  = 16384;
 	static constexpr uint32_t kMaxPrograms = 32;
-	static constexpr uint32_t kBufferSlots  = 16384;       // rdna4-vmshared=2: array sizes; the cap is per client (accounting), not global
-	static constexpr uint32_t kProgramSlots = 1024;
+	static constexpr uint32_t kBufferSlots  = 32768;       // rdna4-vmshared=2: array sizes (a handle holds slot + 1 in 16 bits: 65535 at most); the cap is per client (accounting), not global
+	static constexpr uint32_t kProgramSlots = 8192;
 	// Per client in mode 2: a share, not the whole table. 128 buffers and 16 programs fitted the bench, not a desktop: WindowServer on the
 	// native device keeps thousands of buffers (a texture, IOSurface or pipeline each) and loads a kernel pair per render pipeline, and
 	// with our own accelerator every app with Metal is a client (eight static VMIDs were all taken before Metalterm asked, 2026-11-21).
-	static constexpr uint32_t kClientBuffers  = 8192;
-	static constexpr uint32_t kClientPrograms = 256;
+	static constexpr uint32_t kClientBuffers  = 24576;   // MLX (Qwen3-8B): 2560 buffers of weights and 5000+ of one prefill graph, alive until its command buffer completes
+	static constexpr uint32_t kClientPrograms = 4096;
 	uint32_t bufferCap() const { return vmShared == 2 ? kBufferSlots : kMaxBuffers; }
 	// The paravirtual host's compiler service (PVGPU builds) loads a vertex and a fragment kernel for every render pipeline WindowServer
 	// makes: dozens. Its code takes heap space, which is checked on its own.
@@ -1158,8 +1158,13 @@ private:
 	static constexpr uint64_t kHostMaxBuffer = 256ull << 20;
 	// With 1 GiB a client WindowServer ran out on three 3840x2160 displays (its surfaces' shadows alone were 1066 MiB), and MPS
 	// retried the failed allocation without end on WindowServer's main thread: the desktop froze (2026-11-29).
-	static constexpr uint64_t kHostMaxClient = 4ull << 30;
-	static constexpr uint64_t kHostMaxTotal = 8ull << 30;
+	// A game keeps about 3 GiB of textures in host memory (2026-12-04): 6 GiB leaves it room, as the page tables' 8 GiB of VA does.
+	// Both are ceilings: all clients together get half the Mac's memory, at most kHostMaxTotal (hostMaxTotal), and one client never
+	// more than that (hostMaxClient): host memory is wired, and a fixed 10 GiB would pin most of a 16 GB Mac's.
+	static constexpr uint64_t kHostMaxClient = 6ull << 30;
+	static constexpr uint64_t kHostMaxTotal = 10ull << 30;
+	static uint64_t hostMaxTotal();
+	static uint64_t hostMaxClient() { return kHostMaxClient < hostMaxTotal() ? kHostMaxClient : hostMaxTotal(); }
 	static constexpr uint32_t kMaxIbOutstanding = 16;
 	static constexpr uint32_t kMaxGfxIbOutstanding = 128;  // a client's gfx IBs in flight: the paravirtual host submits draws without waiting,
 	                                                       // the native device up to 64 (its draws' slots)
