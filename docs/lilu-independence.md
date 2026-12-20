@@ -338,10 +338,20 @@ what that changes. It is based on reading third-party material on 2026-12-20; no
   - Its `docs/COMMUNITY-DRIVERS.md` lists our driver (`AMDRadeonRDNA4.kext`, release 0.5.0, "Lilu plugin") as an
     experimental opt-in. Its RX 9000 package (`kit/driver_rdna4/install-rdna4.sh`) links two card kexts, named
     RDNA4FB and Navi48Accel, into the auxiliary collection.
-- **Stela** booted Apple's **arm64** macOS 27 on x86 PCs. A UEFI program translated the whole system, kernel included,
-  to x86-64 and presented the PC as an M2 Mac mini. It had its own NVIDIA-only Metal driver and no kexts. Per
-  kextcache.com, its author withdrew it on 2026-11-22. On such a system our driver cannot run at all: there is no x86_64
-  kernel, no IONDRVSupport, and the Apple-silicon display stack is different. It is out of scope for this question.
+- **Stela and Stambha** run Apple's **arm64** macOS 27 on x86 PCs. A resident UEFI program translates the whole
+  system, kernel included, to x86-64, and models an Apple-silicon Mac (an M2 Mac mini). Stela's author withdrew it on
+  2026-11-22, per kextcache.com. **Stambha** (github.com/garvitsurana271/stambha) carries it on: GPL-2.0, release 0.6.6,
+  last pushed 2026-12-17. Its README calls AMD graphics experimental: RX 6000 and RX 7000 boot, RX 9000 is "in testing".
+  I read its README and its source tree.
+  - **The GPU is driven on the host side, by Linux's amdgpu.** The UEFI program vendors Linux's `drivers/gpu/drm/amd`
+    (`third_party/linux.sparse`, `crates/stela-linux`). Its own comments name Navi 48 (GC 12.0.1), and amdgpu already
+    supports RDNA 4.
+  - **Metal also runs on the host.** Metal work is compiled from AIR for AMD with Mesa's ACO and LLVM back ends
+    (`crates/stela-driver-gpu/src/amd/hosted`).
+  - **macOS sees only a stand-in GPU.** The guest has an **arm64** kext, `StelaGPU` (`guest/stela-gpu/kext`, provider
+    `AppleARMIODevice`, links IOGraphicsFamily), and a Metal bundle that forwards to the host.
+  - **There is nothing for our kext or for Lilu there.** The kernel is not x86_64, there is no IONDRVSupport, and the
+    card belongs to the host, not to macOS.
 - **Hao** (lythka/hao-patcher) targets real Intel Macs with Tahoe's Intel kexts and OpenCore Legacy Patcher. It is not
   a PC path.
 
@@ -396,3 +406,7 @@ How to handle the macOS 27 kernel version:
   path above, and it does not change the OpenCore setup.
 - **On macOS 27 today:** Liberator still starts the PC with OpenCore and Lilu. Our Lilu plugin therefore keeps working
   there, given `-lilubetaall`, until its loader replaces OpenCore.
+- **On the translated arm64 path (Stela, Stambha):** the question of dropping Lilu does not arise. Neither Lilu nor this kext
+  can run there. Work for the RX 9070 on that path would go into Stambha's host stack (Rust, Linux's amdgpu, Mesa;
+  GPL-2.0). What we know about this card and about Metal on RADV still applies there, but none of the kext's code does.
+  Only one of the two paths keeps our kext relevant: an x86_64 kernel, as Liberator has it.
