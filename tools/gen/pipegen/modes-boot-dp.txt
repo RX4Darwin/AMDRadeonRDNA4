@@ -24,3 +24,7 @@
 # Issue #127's monitor, MSI MP243X, EDID product 0x40b5 (DisplayPort, 1920x1080 up to 100 Hz): its CTA DTDs above 60 Hz.
 1920 48 32 80  1080 3 5 31  232750 1 1 0   # 1920x1080@99.999
 1920 48 32 80  1080 3 5 31  174500 1 0 0   # 1920x1080@74.973
+# An LG ULTRAGEAR (product 0x774b, DisplayPort) as a boot display: its 3440x1440 modes, from its EDID's base block
+# and CTA extension (the GOP lights the 60 Hz one). #46 (b4rightnow, bac58167).
+3440 144 800 416  1440 3 10 39  429700 1 0 0   # 3440x1440@60.001
+3440 48 32 128  1440 3 10 37  543500 1 0 0   # 3440x1440@99.990
