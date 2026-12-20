@@ -14,6 +14,9 @@ otherwise). The newest version is on top. How versions and branches work is in `
   the kernel; before, the groups past the limit never ran (ggml's copies). Also: constant-table lookups through the
   table's own pointer count all its entries, and `install.sh` restarts the translator daemon. Card-run on Tahoe
   26.6.2 (grid probe, daemon restart, suite).
+- **More buffers and programs a client (#129, shaderforge).** 24576 buffers and 4096 programs a client (were 8192 and 256),
+  for MLX and ggml; a buffer the kext refuses for want of slots waits for the command buffers committed before it (3 s at
+  most, not in WindowServer) instead of failing at once. Card-run on Tahoe 26.6.2 (cap and wait probes, suite).
 - **Mixxx with an empty config (#125, jclsn).** An import page rebound for the display link gets its own protection
   back instead of read-only; Mixxx's writable `__DATA` faulted. Fixed on Sequoia 15.8.2 by the author; on Tahoe the
   crash did not happen and Mixxx still runs.
