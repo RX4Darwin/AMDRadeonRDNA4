@@ -136,6 +136,20 @@ static std::atomic<uint64_t> gLargeMipBytes, gLargeMipCount;
 static std::atomic<uint64_t> gLargeMipHostPeak, gMipTailBytes, gMipTailCount;
 static std::atomic<int64_t> gHeapBytes, gHeapTaken;   // heaps' memory, and their buffers' pieces of it
 static uint64_t nowUs(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1000; }
+// The workgroup id is 16 bits in Y and Z on this hardware (DISPATCH_DIRECT counts too: 65535 at most), Metal's threadgroup grids are not
+// (ggml's cpy dispatches one group per row in Y, 524281 of them). A larger count is folded into X: gx * ny * nz groups in X and
+// min(gy, 65535) x min(gz, 65535) in Y and Z, ny and nz being the number of 65535-chunks; the wrapper kernel unfolds the id
+// (air2amdgpu.cpp). False when X would not fit 32 bits. Without a fold the counts stay as they are.
+static bool foldGroups(uint32_t g[3])
+{
+	if (g[1] <= 65535u && g[2] <= 65535u)
+		return true;
+	const uint64_t x = (uint64_t)g[0] * ((g[1] + 65534u) / 65535u) * ((g[2] + 65534u) / 65535u);
+	if (x > 0xffffffffull)
+		return false;
+	g[0] = (uint32_t)x, g[1] = MIN(g[1], 65535u), g[2] = MIN(g[2], 65535u);
+	return true;
+}
 static void statAdd(RDNA4Stat s, uint64_t v) { gStats[s] += v; }
 static void statMax(std::atomic<uint64_t> &m, uint64_t v)
 {
@@ -7349,7 +7363,10 @@ static NSError *indirectGroups(RDNA4MTLDevice *device, id<MTLBuffer> b, NSUInteg
 				return why;
 			if (none)
 				return nil;
-			const uint32_t *g = step->groups, *s = step->size;
+			uint32_t g[3] = { step->groups[0], step->groups[1], step->groups[2] };
+			const uint32_t *s = step->size;
+			if (!foldGroups(g))
+				return rdna4Error([NSString stringWithFormat:@"a dispatch of %u x %u x %u threadgroups: too many to fold into X", step->groups[0], step->groups[1], step->groups[2]], 0);
 			// Shadows refreshed by the card are copied on the gfx ring, and the dispatch goes to a compute queue: not drained, the copy of
 			// the surface ran after the kernel and put the surface's old pixels over what it wrote (VideoToolbox's 420v -> BGRA into HEIC
 			// thumbnails, 356 pixels at 1440 bytes a row: the Wallpaper settings' previews black, 2026-12-01)
@@ -12006,9 +12023,12 @@ enum { kCopyLayouts = 2 * kSlots };
 	return [self dispatchOnRing:k groups:groups size:size args:args length:argsLength indices:job privateBytes:privateBytes concurrent:NO vramOnly:NO];
 }
 
-- (NSError *)dispatchOnRing:(const rdna4_program_t *)k groups:(const uint32_t[3])groups size:(const uint32_t[3])size args:(const uint8_t *)args length:(uint32_t)argsLength
+- (NSError *)dispatchOnRing:(const rdna4_program_t *)k groups:(const uint32_t[3])requested size:(const uint32_t[3])size args:(const uint8_t *)args length:(uint32_t)argsLength
                      indices:(RDNA4IndexJob)job privateBytes:(uint32_t)privateBytes concurrent:(BOOL)concurrent vramOnly:(BOOL)vramOnly
 {
+	uint32_t groups[3] = { requested[0], requested[1], requested[2] };
+	if (!foldGroups(groups))
+		return rdna4Error([NSString stringWithFormat:@"a dispatch of %u x %u x %u threadgroups: too many to fold into X", requested[0], requested[1], requested[2]], 0);
 	_batchPreambleSet = NO; _batchPrimResetDirty = NO;
 	const uint64_t kernargBytes = MAX((uint64_t)argsLength, k->kernargBytes);
 	if (kernargBytes > kMiscBytes - 0x100)

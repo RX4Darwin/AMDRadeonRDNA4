@@ -26,3 +26,9 @@ chown -R root:wheel "$dest"
 mkdir -p "$alias/Contents/MacOS"
 ln -sf "$dest/Contents/MacOS/AMDRadeonRDNA4MTLDriver" "$alias/Contents/MacOS/AMDRadeonVADriver2"
 echo "installed $dest"
+# The translator daemon (org.rdna4.air2amdgpu, tools/package/package.sh) runs the bundle's Contents/Helpers/air2amdgpu. A running one keeps
+# the translator it started with until it is restarted, and WindowServer translates through it alone (its sandbox may not start the helper):
+# without a restart a new bundle's translator reached WindowServer only at the next boot, and a rollback did not help before one either.
+if launchctl print system/org.rdna4.air2amdgpu > /dev/null 2>&1; then
+	launchctl kickstart -k system/org.rdna4.air2amdgpu && echo "restarted org.rdna4.air2amdgpu"
+fi
