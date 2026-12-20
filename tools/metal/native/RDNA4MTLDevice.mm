@@ -331,6 +331,47 @@ static void missingCall(id obj, NSInvocation *inv)
 - (uint64_t)l2InvGen;
 @end
 
+// Committed command buffers until their handlers have run and their buffers are released: a buffer allocation the kext refuses for want of
+// slots (kIOReturnNoResources) waits only for those already committed at the time of the refusal, so a client that keeps submitting new work
+// does not stall for the full timeout. Skipped in WindowServer.
+static std::mutex gInFlightMu;
+static std::condition_variable gInFlightCv;
+static uint64_t gInFlightNext = 1;
+static std::vector<uint64_t> gInFlightIds;   // sorted ascending (pushed at commit)
+
+static uint64_t noteCommittedCb(void)
+{
+	std::lock_guard<std::mutex> lock(gInFlightMu);
+	const uint64_t id = gInFlightNext++;
+	gInFlightIds.push_back(id);
+	return id;
+}
+
+static void noteDoneCb(uint64_t id)
+{
+	if (!id)
+		return;
+	{
+		std::lock_guard<std::mutex> lock(gInFlightMu);
+		auto it = std::lower_bound(gInFlightIds.begin(), gInFlightIds.end(), id);
+		if (it != gInFlightIds.end() && *it == id)
+			gInFlightIds.erase(it);
+	}
+	gInFlightCv.notify_all();
+}
+
+static bool waitPriorCbs(void)
+{
+	std::unique_lock<std::mutex> lock(gInFlightMu);
+	if (gInFlightIds.empty())
+		return false;
+	const uint64_t cutoff = gInFlightIds.back();
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+	return gInFlightCv.wait_until(lock, deadline, [cutoff] {
+		return gInFlightIds.empty() || gInFlightIds.front() > cutoff;
+	});
+}
+
 static NSError *rdna4Error(NSString *what, kern_return_t kr)
 {
 	NSString *text = kr ? [NSString stringWithFormat:@"%@: %s (0x%x)", what, rdna4_error(kr), kr] : what;
@@ -1467,6 +1508,16 @@ static bool vramPoolPurge(rdna4_t *gpu)
 
 	if (outOfMemory(kr) && dropKept(device.gpu))
 		kr = take();
+	// No slots left: wait only for command buffers committed before this refusal (3 s at most; skipped in WindowServer and when nothing is in
+	// flight, so a busy loop submitting new command buffers never stalls for 3 s and a completion handler never waits on itself).
+	if (!isWindowServer()) {
+		for (int tries = 0; kr == kIOReturnNoResources && tries < 8; tries++) {
+			if (!waitPriorCbs())
+				break;
+			dropKept(device.gpu);
+			kr = take();
+		}
+	}
 
 	_reusedSameL2Gen = sameGen ? YES : NO;
 
@@ -9412,6 +9463,7 @@ static BOOL drawnBeforeScheduled(void)
 	NSMutableArray *_signals, *_waits;   // encodeSignalEvent: {event, value}: signalled once the work has run; encodeWaitForEvent: waited
 	                                     // for before it runs (its queue's gate)
 	dispatch_group_t _scheduledGroup, _done;
+	uint64_t _inFlightId;
 	BOOL _writesSurface;   // a pass, copy or kernel of it may write an IOSurface's texture (writesTo:)
 	NSMutableIndexSet *_surfacesWritten;   // their surface ids (handoverCommitted)
 	NSIndexSet *_handedOver;               // those it was committed with, until it is done with them (handoverDrawn)
@@ -9963,6 +10015,7 @@ static int64_t earlyBacklog(void)
 	gUnscheduled++;
 	gUndone++;
 	dispatch_group_enter(_done);
+	_inFlightId = noteCommittedCb();
 	if (_surfacesWritten) {
 		_handedOver = [_surfacesWritten copy];
 		handoverCommitted(_handedOver);
@@ -10183,16 +10236,19 @@ static int64_t earlyBacklog(void)
 			NSArray<MTLCommandBufferHandler> *completed = [self->_completed copy];
 			[self->_completed removeAllObjects];
 			[self dropSlot];   // (before the handlers: one of them may take a new command buffer)
+			const uint64_t inFlightId = self->_inFlightId;
 			if (completed.count) {
 				dispatch_async(handlers, ^{
 					for (MTLCommandBufferHandler h in completed)
 						h(self);
 					[self letGo];
 					dispatch_group_leave(self->_done);
+					noteDoneCb(inFlightId);
 				});
 			} else {
-				dispatch_group_leave(self->_done);
 				[self letGo];
+				dispatch_group_leave(self->_done);
+				noteDoneCb(inFlightId);
 			}
 			// (on the work queue: an overlapped command buffer ends on the finishing queue, and the write-back writes the gfx ring)
 			if (heldOn() || appHeld())
