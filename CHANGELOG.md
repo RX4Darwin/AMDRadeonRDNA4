@@ -17,6 +17,25 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **More buffers and programs a client (#129, shaderforge).** 24576 buffers and 4096 programs a client (were 8192 and 256),
   for MLX and ggml; a buffer the kext refuses for want of slots waits for the command buffers committed before it (3 s at
   most, not in WindowServer) instead of failing at once. Card-run on Tahoe 26.6.2 (cap and wait probes, suite).
+- **A large game built with an older Metal toolchain loads and draws (#47, b4rightnow).** Reported on a Radeon AI PRO R9700
+  in a Proxmox VM (Sequoia 15.8.1). Changes:
+  - Render pipeline reflection, from an argument record the translator now writes.
+  - macOS 10.11 AIR: texel-only texture calls, cube arrays, 3D integer reads, `[[base_vertex]]`.
+  - BC4, BC5 and BC7 textures, and BC blits from buffers.
+  - A disk cache of translated shaders (`RDNA4_SHADER_CACHE=0` turns it off).
+  - Uniform depth uploads from buffers.
+  - Copies the driver can't do are left out, so the command buffer survives.
+  - Pipelines' code in shared slabs; buffers up to 1 MiB in slabs.
+  - Host memory scaled to the Mac's (6 GiB a client, all clients half the memory, at most 10 GiB).
+  - The translator spawned without the app's exception ports.
+
+  The merge with `next` is mine:
+  - Explicit LODs of textures 16-30 sample level 0 (`next` records level tables for textures 0-15 only).
+  - `next`'s 16 GiB of VA a client is kept.
+  - The cache key includes the translator's MRT and scratch switches.
+  - The slabs keep `next`'s L2-generation reuse.
+
+  Card-run on Tahoe 26.6.2 on an RX 9070 XT (suite); the game itself not run here.
 - **Mixxx with an empty config (#125, jclsn).** An import page rebound for the display link gets its own protection
   back instead of read-only; Mixxx's writable `__DATA` faulted. Fixed on Sequoia 15.8.2 by the author; on Tahoe the
   crash did not happen and Mixxx still runs.
