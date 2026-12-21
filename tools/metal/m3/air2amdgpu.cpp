@@ -411,6 +411,45 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 	return id == Intrinsic::not_intrinsic ? nullptr : b.CreateIntrinsic(id, {t}, {x, b.getInt32(0)});
 }
 
+// simdgroup_matrix_8x8_multiply_accumulate(A, B, C) = A x B + C, 8x8 matrices spread over the 32 lanes of a SIMD group: a lane's <64 x T>
+// holds its own two elements at 0 and 1 (thread_elements), row fm and columns fn, fn + 1 with fm = 4 b4 + 2 b2 + b1, fn = 4 b3 + 2 b0 for
+// lane bits b4..b0 (Apple's layout, as MLX's steel/gemm/mma.h reads it). Each lane gathers its row of A (4 lanes) and its two columns of
+// B (8 lanes) by shuffles and sums in float: 24 shuffles, 16 FMAs. A, B and C may be float, half or bfloat (D is C's type). ponytail:
+// shuffles, not gfx12's WMMA; WMMA (16x16 tiles) when GEMM speed matters.
+static Value *matrixMultiplyAccumulate(IRBuilder<> &b, CallInst *c) {
+	Type *f32 = b.getFloatTy();
+	Value *lane = b.CreateIntrinsic(Intrinsic::amdgcn_mbcnt_lo, {}, {b.getInt32(-1), b.getInt32(0)});
+	auto bit = [&](Value *v, unsigned k) { return b.CreateAnd(b.CreateLShr(v, k), 1); };
+	Value *fm = b.CreateOr(b.CreateOr(b.CreateShl(bit(lane, 4), 2), b.CreateShl(bit(lane, 2), 1)), bit(lane, 1));
+	Value *pair = b.CreateOr(b.CreateShl(bit(lane, 3), 1), bit(lane, 0));   // fn / 2
+	auto laneOf = [&](Value *row, Value *p) {   // the lane holding (row, columns 2p and 2p + 1)
+		Value *l = b.CreateShl(b.CreateLShr(row, 2), 4);
+		l = b.CreateOr(l, b.CreateShl(b.CreateLShr(p, 1), 3));
+		l = b.CreateOr(l, b.CreateShl(bit(row, 1), 2));
+		l = b.CreateOr(l, b.CreateShl(b.CreateAnd(row, 1), 1));
+		return b.CreateOr(l, b.CreateAnd(p, 1));
+	};
+	auto element = [&](Value *m, unsigned e) -> Value * {   // a lane's own element e, as float
+		Value *x = b.CreateExtractElement(m, uint64_t(e));
+		return x->getType()->isFloatTy() ? x : b.CreateFPExt(x, f32);
+	};
+	auto from = [&](Value *x, Value *l) { return b.CreateIntrinsic(Intrinsic::amdgcn_wave_shuffle, {f32}, {x, l}); };
+	Value *a[2] = {element(c->getArgOperand(0), 0), element(c->getArgOperand(0), 1)};
+	Value *bm[2] = {element(c->getArgOperand(1), 0), element(c->getArgOperand(1), 1)};
+	Value *d[2] = {element(c->getArgOperand(2), 0), element(c->getArgOperand(2), 1)};
+	for (unsigned k = 0; k < 8; k++) {
+		Value *ak = from(a[k & 1], laneOf(fm, b.getInt32(k / 2)));   // A[fm][k]
+		Value *holder = laneOf(b.getInt32(k), pair);                  // B[k][fn], B[k][fn + 1]
+		for (unsigned e = 0; e < 2; e++)
+			d[e] = b.CreateIntrinsic(Intrinsic::fma, {f32}, {ak, from(bm[e], holder), d[e]});
+	}
+	auto *vt = cast<FixedVectorType>(c->getType());
+	Value *r = PoisonValue::get(vt);
+	for (unsigned e = 0; e < 2; e++)
+		r = b.CreateInsertElement(r, vt->getElementType()->isFloatTy() ? d[e] : b.CreateFPTrunc(d[e], vt->getElementType()), uint64_t(e));
+	return r;
+}
+
 // What AIR leaves in the inlined kernel that AMDGPU does not take, rewritten; the reason when something cannot be.
 //  - AIR's constant address space (2) is AMDGPU's GDS: constant buffers become global memory (1) again.
 //  - local arrays: AMDGPU's allocas live in address space 5 (private), seen through a flat pointer.
@@ -1418,6 +1457,8 @@ static std::string legalize(Function &k) {
 			r = packOp(b, op, c);
 			if (!r)
 				return f->getName().str() + " is not supported yet";
+		} else if (name.starts_with("simdgroup_matrix_8x8_multiply_accumulate.")) {
+			r = matrixMultiplyAccumulate(b, c);
 		} else if (op.starts_with("simd_") || op == "quad_shuffle_xor" || op == "quad_broadcast") {   // (a quad's xor: index 0-3 keeps the lane in its quad)
 			r = simdOp(b, op, c);
 			if (!r)
