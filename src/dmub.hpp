@@ -30,6 +30,7 @@ constexpr uint8_t CmdNull             = 0;
 constexpr uint8_t CmdQueryFeatureCaps = 6;    // harmless: FW reports caps
 constexpr uint8_t CmdUpdateCursorInfo = 68;   // PSR cursor mirror: FW programs cursor regs
 constexpr uint8_t CmdVbios            = 128;  // "VBIOS" services in FW
+constexpr uint8_t CmdIhc              = 95;   // DMUB_CMD__IHC: sub 0 = SET_DIG_HDCP_INTERRUPT_DEST {dig_id, to_dmu}
 
 // enum dmub_cmd_vbios_type
 constexpr uint8_t VbiosDigxEncoderControl     = 0;
@@ -50,6 +51,7 @@ inline const char *cmdLabel(uint8_t type, uint8_t subType) {
 		case CmdNull:             return "NULL";
 		case CmdQueryFeatureCaps: return "QUERY_FEATURE_CAPS";
 		case CmdUpdateCursorInfo: return "UPDATE_CURSOR_INFO";
+		case CmdIhc:              return "IHC";
 		default:                  return "?";
 		}
 	}

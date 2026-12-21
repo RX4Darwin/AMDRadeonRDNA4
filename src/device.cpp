@@ -843,6 +843,19 @@ int RDNA4Device::hdcpAddDisplay(uint8_t aux, uint8_t &dig, uint8_t &link) {
 		FBLOG("hdcp: AUX%u: no lit DisplayPort pipe", aux);
 		return -2;
 	}
+	// dcn401_init_hw: every link's HDCP I2C transfer requests go to the DMCUB (DMUB_CMD__IHC
+	// SET_DIG_HDCP_INTERRUPT_DEST, to_dmu 1), which then serves them for the DIG's HDCP engine. Writing
+	// HDCP_INTERRUPT_DEST alone did not help (docs/hdcp-plan.md); this tells the firmware too. rdna4-hdcpihc=0: not sent.
+	uint32_t ihc = 1;
+	if (!Trial::bootArg("rdna4-hdcpihc", ihc) || ihc) {
+		Dmub::Cmd cmd;
+		Dmub::clear(cmd);
+		cmd[0] = Dmub::headerWord(Dmub::CmdIhc, 0, 4);
+		Dmub::putByte(cmd, 0, dig);
+		Dmub::putByte(cmd, 1, 1);
+		FBLOG("hdcp: AUX%u: IHC HDCP interrupt destination DIG%u -> DMU: %s", aux, dig,
+		      dmubSubmit(&cmd, 1, "hdcp-ihc") ? "consumed" : "NOT consumed");
+	}
 	volatile uint8_t *dtm = compute->hdcpShm(true);
 	uint32_t st = 0;
 	shmZero(dtm);

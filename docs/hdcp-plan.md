@@ -114,6 +114,21 @@ Fedora 45 (kernel 7.3.4) on the rig, `tools/linux/hdcp-capture.sh`
   console is kmscon, which holds DRM master: switch to an empty VT
   (`chvt 6`, autovt masked) so the desktop lets go with the displays lit.
 
+## Leads for the next card run (2026-12-21, read from lib/linux, not run)
+
+- `dcn401_init_hw` sends every link's DIG a DMUB command, `DMUB_CMD__IHC` (95) /
+  `SET_DIG_HDCP_INTERRUPT_DEST` with `to_dmu` 1: "Setup corresponding HDCP XFER DEST
+  interrupt to go to DMCUB". The DIG's HDCP engine then has the firmware serve its I2C
+  transfer requests. Our earlier test only wrote `HDCP_INTERRUPT_DEST`; the firmware was
+  never told. If the TA reads R0' itself through the engine (as it would, not trusting the
+  host's copy), that read never finishes, which fits a TA failure after a matching compare.
+  `hdcpAddDisplay` now sends it for the DIG (`rdna4-hdcpihc=0`: not sent). Test with
+  `rdna4-hdcp=1`, `sysctl debug.rdna4_hdcp=<aux>`, on the GOP's firmware and on ours
+  (`rdna4-dmubload=1`); the log says whether the firmware consumed the command.
+- Linux, if that is not it: the TA's outputs with `fexit:psp_hdcp_invoke` (kretprobes never
+  fired), and the Lenovo's DTM topology, by tracing `psp_dtm_invoke` across a modeset off/on
+  on tty6 (amdgpu adds displays when their streams come up).
+
 ## What is where
 
 - `src/psp.cpp`: `loadTa`, `invokeTa` (`psp_ta_load`, `psp_ta_invoke`).
