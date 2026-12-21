@@ -11,6 +11,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Screen recordings are encoded on the card.** The Screenshot toolbar, QuickTime's New Screen Recording and
   `screencapture -v` used Apple's software H.264 encoder, because the recording daemon's sandbox kept our driver out. The
   kext's sandbox exception that already let Safari's GPU process load our driver now covers it too. Card-run on Tahoe 26.6.2.
+- **Buffer copies on the card are up to 8 times faster.** Copies of 256 KiB and more between buffers (Metal blits, GL buffer
+  uploads) run as a compute shader instead of through the command processor's DMA engine, which moved only about 200 GB/s:
+  4 MiB copies 175 -> 1344 GB/s, 256 MiB 199 -> 588 GB/s on the RX 9070 XT (`test/metal-bench.m`). Card-run on Tahoe 26.6.2,
+  every byte checked.
 - **README translations** in French, German, Russian, Chinese and Japanese (`docs/translations/`).
 
 - **Safari plays 4K60 video without dropping frames again.** Since 0.5.6 every app with a window waited up to a refresh

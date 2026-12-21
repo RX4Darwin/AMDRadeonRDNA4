@@ -5990,6 +5990,7 @@ static uint32_t readCopyMargin(void)
 // Rows copied by the bundle's rdna4_copy_plane on the gfx ring (16-byte aligned addresses and pitches); NO when that is not possible
 - (BOOL)copyRowsByKernel:(uint64_t)from pitch:(uint64_t)fromPitch to:(uint64_t)to pitch:(uint64_t)toPitch rowBytes:(uint64_t)rowBytes
                     rows:(NSUInteger)rows error:(NSError **)why;
+- (BOOL)copyBytesByKernel:(uint64_t)from to:(uint64_t)to bytes:(uint64_t)bytes error:(NSError **)why;
 - (NSError *)dispatchOnRing:(const rdna4_program_t *)k groups:(const uint32_t[3])groups size:(const uint32_t[3])size args:(const uint8_t *)args length:(uint32_t)argsLength
                      indices:(RDNA4IndexJob)job;
 - (NSError *)dispatchOnRing:(const rdna4_program_t *)k groups:(const uint32_t[3])groups size:(const uint32_t[3])size args:(const uint8_t *)args length:(uint32_t)argsLength
@@ -9025,6 +9026,9 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 			if (fromOffset > from.length || size > from.length - fromOffset || toOffset > to.length || size > to.length - toOffset)
 				return rdna4Error(@"a buffer copy past a buffer's end", 0);
 			wrote(toGpu + toOffset, toGpu + toOffset + size);
+			NSError *why = nil;
+			if ([device copyBytesByKernel:fromGpu + fromOffset to:toGpu + toOffset bytes:size error:&why])
+				return why;
 			const RDNA4Copy copy = { fromGpu + fromOffset, toGpu + toOffset, size, 0 };
 			return [device gpuBarrier:&copy count:1 fresh:YES];
 		}];
@@ -12471,6 +12475,21 @@ static void padSlot(uint32_t *page, uint32_t n)
 // layout is written before its own copy takes a slot, hence the margin). With 256, copies queued at the wallpaper animation's start read
 // layouts rewritten under them (a display tinted red for half a second, 2026-12-02).
 enum { kCopyLayouts = 2 * kSlots };
+
+// A large buffer copy as rows of the plane-copy kernel: the CP's DMA moves about 200 GB/s, a third of the card's bandwidth
+// (metal-bench blit_10x256MiB, 2026-12-21). NO (nothing copied): not 16-byte aligned, too small to be worth a dispatch, or no kernel.
+- (BOOL)copyBytesByKernel:(uint64_t)from to:(uint64_t)to bytes:(uint64_t)bytes error:(NSError **)why
+{
+	enum : uint64_t { kRow = 64 << 10, kMin = 256 << 10 };
+	if (bytes < kMin || ((from | to | bytes) & 15))
+		return NO;
+	const uint64_t rows = bytes / kRow, tail = bytes % kRow;
+	if (![self copyRowsByKernel:from pitch:kRow to:to pitch:kRow rowBytes:kRow rows:rows error:why])
+		return NO;
+	if (!*why && tail && ![self copyRowsByKernel:from + rows * kRow pitch:tail to:to + rows * kRow pitch:tail rowBytes:tail rows:1 error:why])
+		*why = rdna4Error(@"a buffer copy's last row", 0);
+	return YES;
+}
 
 - (BOOL)copyRowsByKernel:(uint64_t)from pitch:(uint64_t)fromPitch to:(uint64_t)to pitch:(uint64_t)toPitch rowBytes:(uint64_t)rowBytes
                     rows:(NSUInteger)rows error:(NSError **)why
