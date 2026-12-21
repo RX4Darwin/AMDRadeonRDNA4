@@ -2595,7 +2595,8 @@ IOReturn wrapFbSetPowerState(IOService *fb, unsigned long state, IOService *devi
 // needs the exec-map of a third-party bundle. The result is that the GPU process can read our Metal driver but not run it,
 // and WebGL/Metal in Safari fall back or fail. This turns a *denied* executable mmap into an allow, only for a WebKit
 // process mapping a file inside our own bundle; every other mmap decision is left to the system policy. It is free on the
-// common path (the vnode/path/name work runs only after the policy already said no). Opt out with rdna4-webkitgpu=0.
+// common path (the vnode/path/name work runs only after the policy already said no). replayd gets the same allowance (screen
+// recordings encoded on the card). Opt out with rdna4-webkitgpu=0.
 // Resolved by solveSymbol at patcher load, called through these: fg_get_vnode is not a KPI export, so calling it directly
 // would leave an unresolved kernel symbol and stop the kext loading. proc_best_name gives p_name when set (the full
 // "com.apple.WebKit.GPU", not p_comm's 16 chars).
@@ -2621,7 +2622,9 @@ int wrapMacFileCheckMmap(void *cred, void *fg, int prot, int flags, unsigned lon
 	if (strncmp(path, kBundle, sizeof(kBundle) - 1) != 0)
 		return r;
 	const char *name = gProcBestName(gCurrentProc());
-	if (!name || strncmp(name, "com.apple.WebKit", 16) != 0)   // WebKit's GPU (and other WebKit) processes only
+	// WebKit's GPU (and other WebKit) processes, and replayd, which writes screen recordings: its sandbox
+	// (com.apple.replayd.sb) has the same deny, so VideoToolbox there had no Metal device and no hardware encoder.
+	if (!name || (strncmp(name, "com.apple.WebKit", 16) != 0 && strcmp(name, "replayd") != 0))
 		return r;
 	static uint32_t logged = 0;
 	if (__atomic_fetch_add(&logged, 1, __ATOMIC_RELAXED) < 4)
