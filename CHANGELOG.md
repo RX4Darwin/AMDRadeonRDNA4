@@ -15,6 +15,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
   uploads) run as a compute shader instead of through the command processor's DMA engine, which moved only about 200 GB/s:
   4 MiB copies 175 -> 1344 GB/s, 256 MiB 199 -> 588 GB/s on the RX 9070 XT (`test/metal-bench.m`). Card-run on Tahoe 26.6.2,
   every byte checked.
+- **MLX starts on the card.** The driver now makes Metal residency sets, without which Apple's MLX machine-learning framework
+  would not start. Built for x86_64, 14 of the 17 operations in `test/mlx-ops.cpp` give the CPU's results on the RX 9070 XT
+  (element-wise maths, reductions, softmax, sorting, RMS norm, RoPE, matrix-vector); matrix multiply and attention still need
+  SIMD-group matrices in the translator. Card-run on Tahoe 26.6.2.
 - **README translations** in French, German, Russian, Chinese and Japanese (`docs/translations/`).
 
 - **Safari plays 4K60 video without dropping frames again.** Since 0.5.6 every app with a window waited up to a refresh

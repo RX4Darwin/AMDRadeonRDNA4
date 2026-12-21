@@ -10771,6 +10771,60 @@ enum { kSlots = 512, kBatchSlots = 128 };
 - (id<MTLDevice>)device { return _device; }
 @end
 
+// A residency set: our allocations are always resident (nothing of a process's is paged out), so a set only keeps what is in it, for
+// what it is asked (MLX makes one for every allocation, and would not start without one, 2026-12-21). Queues' and command buffers' residency
+// calls are answered by RDNA4_ANSWER_MISSING (nothing).
+API_AVAILABLE(macos(15.0)) @interface RDNA4MTLResidencySet : NSObject <MTLResidencySet>
+- (instancetype)initWithDevice:(id<MTLDevice>)device label:(NSString *)label;
+@end
+
+@implementation RDNA4MTLResidencySet {
+	id<MTLDevice> __weak _device;
+	NSString *_label;
+	NSHashTable<id<MTLAllocation>> *_allocations;   // (strong: Metal's set keeps what is added until it is removed)
+}
+- (instancetype)initWithDevice:(id<MTLDevice>)device label:(NSString *)label
+{
+	if ((self = [super init]))
+		_device = device, _label = [label copy], _allocations = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory];
+	return self;
+}
+- (id<MTLDevice>)device { return _device; }
+- (NSString *)label { return _label; }
+- (uint64_t)allocatedSize
+{
+	@synchronized(self) {
+		uint64_t bytes = 0;
+		for (id<MTLAllocation> a in _allocations)
+			bytes += a.allocatedSize;
+		return bytes;
+	}
+}
+- (void)requestResidency {}
+- (void)endResidency {}
+- (void)commit {}
+- (void)addAllocation:(id<MTLAllocation>)allocation { @synchronized(self) { [_allocations addObject:allocation]; } }
+- (void)addAllocations:(const id<MTLAllocation> _Nonnull[])allocations count:(NSUInteger)count
+{
+	@synchronized(self) {
+		for (NSUInteger i = 0; i < count; i++)
+			[_allocations addObject:allocations[i]];
+	}
+}
+- (void)removeAllocation:(id<MTLAllocation>)allocation { @synchronized(self) { [_allocations removeObject:allocation]; } }
+- (void)removeAllocations:(const id<MTLAllocation> _Nonnull[])allocations count:(NSUInteger)count
+{
+	@synchronized(self) {
+		for (NSUInteger i = 0; i < count; i++)
+			[_allocations removeObject:allocations[i]];
+	}
+}
+- (void)removeAllAllocations { @synchronized(self) { [_allocations removeAllObjects]; } }
+- (BOOL)containsAllocation:(id<MTLAllocation>)allocation { @synchronized(self) { return [_allocations containsObject:allocation]; } }
+- (NSArray<id<MTLAllocation>> *)allAllocations { @synchronized(self) { return _allocations.allObjects; } }
+- (NSUInteger)allocationCount { @synchronized(self) { return _allocations.count; } }
+@end
+
 // GL windows without the kernel's accelerator surfaces (2026-11-21). On Tahoe a GL window's surface lives in the app's own SkyLight
 // (CAWindowContent): SLSBindSurface makes an accelerator surface for it (IOAccelCreateSurface, client type 0 on our accelerator), sets its
 // shape, and each flush asks it for the buffer to show (IOAccelSurfaceControl -> an IOSurface's mach port), which becomes the window's
@@ -14019,6 +14073,10 @@ static id computeReflection(id<MTLDevice> device, id<MTLFunction> function, MTLP
 }
 
 - (id<MTLFence>)newFence { return [[RDNA4MTLFence alloc] initWithDevice:self]; }
+- (id<MTLResidencySet>)newResidencySetWithDescriptor:(MTLResidencySetDescriptor *)descriptor error:(NSError **)error API_AVAILABLE(macos(15.0))
+{
+	return [[RDNA4MTLResidencySet alloc] initWithDevice:self label:descriptor.label];
+}
 
 - (id<MTLArgumentEncoder>)newArgumentEncoderWithArguments:(NSArray<MTLArgumentDescriptor *> *)arguments
 {
