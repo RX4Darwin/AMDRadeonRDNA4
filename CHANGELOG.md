@@ -5,6 +5,14 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.5.9 (on `next`, no number yet)
 
+- **Hardware AV1 encoding.** Apps that ask VideoToolbox for AV1 (`av01`) now get the card's VCN 5 encoder: 8-bit 4:2:0, at
+  the bitrate or quality asked, MP4/MOV-ready with an `av1C` description. 1080p encodes at about 500 fps on the RX 9070 XT.
+  Card-run on Tahoe 26.6.2.
+- **Screen recordings are encoded on the card.** The Screenshot toolbar, QuickTime's New Screen Recording and
+  `screencapture -v` used Apple's software H.264 encoder, because the recording daemon's sandbox kept our driver out. The
+  kext's sandbox exception that already let Safari's GPU process load our driver now covers it too. Card-run on Tahoe 26.6.2.
+- **README translations** in French, German, Russian, Chinese and Japanese (`docs/translations/`).
+
 - **Safari plays 4K60 video without dropping frames again.** Since 0.5.6 every app with a window waited up to a refresh
   whenever AppKit asked about an image queue, because the GL swap wait from #45 was installed in every process; Safari
   dropped about 64 % of a 4K60 HEVC video's frames. The wait now applies only inside a GL window's swap. Card-run on

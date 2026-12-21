@@ -32,6 +32,8 @@ public:
 	bool ready() const;
 	// The parameter sets (H.264: SPS, PPS; HEVC: VPS, SPS, PPS), Annex B. AV1: the sequence header OBU.
 	const std::vector<uint8_t> &parameterSets() const;
+	// AV1: the sequence header's seq_level_idx (for av1C).
+	uint8_t level() const;
 	// One picture from `surface` (NV12). `out`: its access unit, Annex B (AV1: OBUs, low-overhead format), the parameter sets first when it is an IDR picture
 	// (`key`); `forceKey` makes it one. `qp` >= 0: this picture's QP (constant-QP sessions: the caller's own rate control).
 	// `refKey` / `reconKey`: opaque caller DPB handles (e.g. AppleGVAHEVCEncoder's reference and reconstructed IOSurface pointers)

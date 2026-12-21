@@ -217,7 +217,7 @@ struct Encoder::State {
 		if (!c.fpsNum || !c.fpsDen)
 			c.fpsNum = 30, c.fpsDen = 1;
 		if (!c.profile)
-			c.profile = c.hevc ? 1 : 100;
+			c.profile = c.av1 ? 0 : c.hevc ? 1 : 100;   // (AV1: Main)
 		bool queried;
 		if (c.av1) {
 			av1Profile.stdProfile = STD_VIDEO_AV1_PROFILE_MAIN;
@@ -302,6 +302,7 @@ Encoder::Encoder(const Config &c) : s_(new State) {
 Encoder::~Encoder() = default;
 bool Encoder::ready() const { return s_->ok; }
 const std::vector<uint8_t> &Encoder::parameterSets() const { return s_->parameterSets; }
+uint8_t Encoder::level() const { return s_->op1.seq_level_idx; }
 
 bool Encoder::encode(IOSurfaceRef surface, bool forceKey, std::vector<uint8_t> &out, bool &key, int qp,
                      uint64_t refKey, uint64_t reconKey) {
