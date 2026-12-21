@@ -6264,7 +6264,8 @@ static void surfacesWritten(NSSet *surfaces)
 		IOSurfaceUnlock((__bridge IOSurfaceRef)s, 0, NULL);
 	}
 
-	if (const char *size = diagEnv("RDNA4_SURFSEQ"))   // (diagnostic) when an app hands over a surface of that height (bench/phase.sh)
+	static const char *const surfSeq = diagEnv("RDNA4_SURFSEQ");
+	if (const char *size = surfSeq)   // (diagnostic) when an app hands over a surface of that height (bench/phase.sh)
 		for (id s in surfaces)
 			if (!atoi(size) || IOSurfaceGetHeight((__bridge IOSurfaceRef)s) == (size_t)atoi(size))   // (0: every one)
 				RLOG(@"RDNA4MTL surfflush: %llu %u %zux%zu", nowUs(), IOSurfaceGetID((__bridge IOSurfaceRef)s),
@@ -8644,7 +8645,8 @@ struct DrawStep { RDNA4Draw d; DrawReads reads; std::vector<uint32_t> levels; };
 				RDNA4MTLTexture *into = layerTarget(dd.attachment, l, target);
 				// (diagnostic, RDNA4_SURFSEQ=<height>) when a draw samples which IOSurface of that height: a window's frames as WindowServer
 				// composes them, a frame shown twice where one surface follows itself (bench/surfstat.sh)
-				if (const char *size = diagEnv("RDNA4_SURFSEQ")) {
+				static const char *const surfSeq = diagEnv("RDNA4_SURFSEQ");   // (read once: a lookup a draw took a lock and built a string)
+				if (const char *size = surfSeq) {
 					const uint32_t h = (uint32_t)atoi(size), h2 = strchr(size, ',') ? (uint32_t)atoi(strchr(size, ',') + 1) : h;   // (one or two)
 					for (size_t i = 0; i < step->reads.size(); i++) {
 						RDNA4MTLTexture *t = step->reads[i].texture;
@@ -10373,7 +10375,7 @@ static int64_t earlyBacklog(void)
 			const uint64_t t0 = nowUs();
 			if (!draw)
 				why = [device drainGfx] ?: heldWriteBackAll(device);   // (a CPU step may read a held surface's memory)
-			const uint64_t t1 = nowUs();
+			const uint64_t t1 = draw ? t0 : nowUs();
 			if (!why)
 				why = self->_ops[i]();
 			const uint64_t t2 = nowUs();
@@ -11760,6 +11762,10 @@ RDNA4_ANSWER_MISSING
 	BOOL _overlapRun;                    // draws overlapping on the card since the last barrier, in this batch: their caches unflushed
 	BOOL _batchRingsSet;                 // current batch has already programmed the GE attribute/pos/prim rings
 	BOOL _batchPreambleSet, _batchPrimResetDirty;
+	// (draw:) the last draw's state, for a continuation: its key, its fence packet, and _queuedSeq after it was queued
+	uint32_t _contKey[256], _contKeyLen, _contRelease[8];
+	uint64_t _contSeq, _queuedSeq;
+	BOOL _contValid;
 	BOOL _clComputeRun;                  // OpenCL dispatches chaining across slots in this batch (L0/L1 invalidated per dispatch, idleBarrier at batch end)
 	BOOL _clRunInvalidatedL2;
 	BOOL _clRunTouchedHost;
@@ -12356,6 +12362,7 @@ static void padSlot(uint32_t *page, uint32_t n)
 {
 	padSlot((uint32_t *)(_ibCpu + (uint64_t)slot * RDNA4_TRIRUN_PAGE), n);
 	_pendingBatch.store(1, std::memory_order_release);
+	_queuedSeq++;
 	if (!_batchCount)
 		_batchFirst = slot;
 	if (!_batchCount && _slotKind[slot])
@@ -13319,11 +13326,6 @@ enum { kCopyLayouts = 2 * kSlots };
 	if (sx >= sx2 || sy >= sy2)
 		return nil;   // nothing inside the scissor rectangle
 	const uint64_t rings = self.gfxRings;
-	const rdna4_tri_va where = { p.code, t.gpuBase, rings, miscGpu, p.psCode };
-	const rdna4_tricol_va whereCol = { p.code, t.gpuBase, rings, miscGpu, p.psCode };
-	const uint32_t n = outs ? rdna4_tricol_record(ib, &whereCol) : rdna4_tri_record(ib, &where);
-	if (!n)
-		return rdna4Error(@"the stream builder refused the draw's addresses", 0);
 	const uint32_t width = (uint32_t)t.width, height = (uint32_t)t.height, pitch = (uint32_t)(t.rowBytes / t.bpp);
 	const float *v = d->viewport;
 	// Metal's point, line, line strip, triangle, triangle strip: DI_PT_* and the NGG stage's output primitive
@@ -13363,17 +13365,6 @@ enum { kCopyLayouts = 2 * kSlots };
 		{ 0x69, 0x2fc, kCentroid[logSamples] }, { 0x69, 0x2fd, kCentroid[logSamples] }, { 0x69, 0x2fe, kLocs[logSamples] },
 		{ 0x69, 0x302, kLocs[logSamples] }, { 0x69, 0x306, kLocs[logSamples] }, { 0x69, 0x30a, kLocs[logSamples] }, { 0x69, 0x317, kMaxDist[logSamples] },
 	};
-	for (size_t i = 0; i < sizeof patch / sizeof patch[0]; i++) {
-		static uint16_t places[2][sizeof patch / sizeof patch[0]];   // where each register is in a stream of this kind: walking there 60 times a draw was slow
-		uint16_t &place = places[outs ? 1 : 0][i];
-		if (!place) {
-			const uint32_t *at = streamReg(ib, n, patch[i].opcode, patch[i].reg);
-			if (!at)
-				return rdna4Error([NSString stringWithFormat:@"the stream lacks register 0x%x", patch[i].reg], 0);
-			place = (uint16_t)(at - ib);
-		}
-		ib[place] = patch[i].value;
-	}
 	// The stages' tables in the state page (unbound buffers: a zeroed spare, as the PV host), the fence word at +0 zeroed.
 	const BOOL levels = (vs[7] | ps[7]) >> 16 & 1;   // a stage samples at explicit LODs: levels 1-7 of each texture (one level: level 0's T#)
 	// the whole page for those and for textures past 15 (+0x4200) or texture handles (+0x4c00), else the tables
@@ -13465,6 +13456,7 @@ enum { kCopyLayouts = 2 * kSlots };
 			PUT(p.inputCntl[k]);
 	}
 	PUT(0xc0016900u), PUT(0x191), PUT(p.sprite ? 0x86bu : 0x869u);   // SPI_INTERP_CONTROL_0
+	const uint32_t seqState = m;   // the state above, the dynamic part below (the tables' addresses, the draw)
 	for (unsigned st = 0; st < 2; st++) {
 		const uint64_t table = miscGpu + 0x400 + 0x400 * st;
 		PUT(0xc0027600u), PUT(st ? 0x0c : 0x8c), PUT((uint32_t)table), PUT((uint32_t)(table >> 32));
@@ -13514,7 +13506,62 @@ enum { kCopyLayouts = 2 * kSlots };
 			PUT(0xc0012d00u), PUT(d->count), PUT(2);
 	}
 #undef PUT
+	const int overlapMode = needLeading
+	                      ? (skipBatchRingsOn() && _batchCount > 0 && _batchRingsSet ? 1 : 0)
+	                      : (_overlapRun ? 2 : (skipBatchRingsOn() && _batchCount > 0 && _batchRingsSet ? 1 : 0));
+	// a shader with scratch (SCRATCH_EN in either stage's RSRC2): the ring set first (SPI_TMPRING_SIZE, SPI_GFX_SCRATCH_BASE_LO, _HI).
+	// One whose lanes need more than the ring's slot holds for a wave of 64 is refused: it would write into the next wave's.
+	const BOOL scratchUsed = (vs[4] | ps[4]) & 1;
+	// A continuation: a draw in a run whose state is the last draw's in this batch, nothing queued between them (_queuedSeq), emits only the
+	// dynamic part of its packets and its fence; the registers still hold the rest. Its key is everything the full stream is made of but those:
+	// the template's addresses, the patched registers and the state packets. The full stream of 305 dwords, built and scanned, was 1.5 us of
+	// a draw's 3.1 (2026-12-21). One target, one blend pass, no scratch, no timing. RDNA4_DRAWCONT=0 builds every draw in full.
+	static const BOOL contOn = rdna4EnvOn("RDNA4_DRAWCONT");
+	BOOL anyOther = NO;
+	for (uint32_t k = 1; k < exports; k++)
+		anyOther |= other[k] != nil;
+	const BOOL contShape = contOn && overlap && overlapMode == 2 && !needLeading && !finishBarrier && !drawTimeOn() && !scratchUsed && !anyOther &&
+	                       !split && !besideAlpha && 10 + sizeof patch / sizeof patch[0] + seqState <= sizeof _contKey / 4;
+	uint32_t key[sizeof _contKey / 4], keyLen = 0;
+	if (contShape) {
+		const uint64_t addresses[4] = { p.code, p.psCode, t.gpuBase, rings };
+		for (uint64_t a : addresses)
+			key[keyLen++] = (uint32_t)a, key[keyLen++] = (uint32_t)(a >> 32);
+		key[keyLen++] = outs;
+		key[keyLen++] = (d->indexGpu ? 1u : 0u) | d->indexBytes << 8;
+		for (size_t i = 0; i < sizeof patch / sizeof patch[0]; i++)
+			key[keyLen++] = patch[i].value;
+		memcpy(key + keyLen, seq, seqState * 4);
+		keyLen += seqState;
+	}
+	const BOOL cont = contShape && _contValid && _contSeq == _queuedSeq && _batchCount && keyLen == _contKeyLen && !memcmp(key, _contKey, keyLen * 4);
 	uint32_t total = 0;
+	BOOL stripped = NO, contSaved = NO;
+	const BOOL primResetStrip = d->indexGpu && (d->type == 2 || d->type == 4);
+	if (cont) {
+		total = m - seqState;
+		memcpy(ib, seq + seqState, total * 4);
+		memcpy(ib + total, _contRelease, sizeof _contRelease);   // the fence packet, at this slot's fence word
+		ib[total + 3] = (uint32_t)miscGpu, ib[total + 4] = (uint32_t)(miscGpu >> 32);
+		total += 8;
+		stripped = YES;   // (_batchPrimResetDirty as it was)
+	} else {
+	const rdna4_tri_va where = { p.code, t.gpuBase, rings, miscGpu, p.psCode };
+	const rdna4_tricol_va whereCol = { p.code, t.gpuBase, rings, miscGpu, p.psCode };
+	const uint32_t n = outs ? rdna4_tricol_record(ib, &whereCol) : rdna4_tri_record(ib, &where);
+	if (!n)
+		return rdna4Error(@"the stream builder refused the draw's addresses", 0);
+	for (size_t i = 0; i < sizeof patch / sizeof patch[0]; i++) {
+		static uint16_t places[2][sizeof patch / sizeof patch[0]];   // where each register is in a stream of this kind: walking there 60 times a draw was slow
+		uint16_t &place = places[outs ? 1 : 0][i];
+		if (!place) {
+			const uint32_t *at = streamReg(ib, n, patch[i].opcode, patch[i].reg);
+			if (!at)
+				return rdna4Error([NSString stringWithFormat:@"the stream lacks register 0x%x", patch[i].reg], 0);
+			place = (uint16_t)(at - ib);
+		}
+		ib[place] = patch[i].value;
+	}
 	for (uint32_t i = 0; i + 3 <= n; i++)
 		if (ib[i] == 0xc0012d00u && n - 3 + m <= sizeof ib / 4) {
 			memmove(&ib[i + m], &ib[i + 3], (n - i - 3) * 4);
@@ -13524,14 +13571,8 @@ enum { kCopyLayouts = 2 * kSlots };
 		}
 	if (!total)
 		return rdna4Error(@"the stream has no draw to replace, or the draw does not fit its page", 0);
-	const int overlapMode = needLeading
-	                      ? (skipBatchRingsOn() && _batchCount > 0 && _batchRingsSet ? 1 : 0)
-	                      : (_overlapRun ? 2 : (skipBatchRingsOn() && _batchCount > 0 && _batchRingsSet ? 1 : 0));
 	if (overlap && (total + 16 > RDNA4_TRIRUN_PAGE / 4 || !overlapStream(ib, total, overlapMode)))   // (the run's end barrier fits behind it)
 		return rdna4Error([NSString stringWithFormat:@"a draw's stream of %u dwords cannot overlap", total], 0);
-	// a shader with scratch (SCRATCH_EN in either stage's RSRC2): the ring set first (SPI_TMPRING_SIZE, SPI_GFX_SCRATCH_BASE_LO, _HI).
-	// One whose lanes need more than the ring's slot holds for a wave of 64 is refused: it would write into the next wave's.
-	const BOOL scratchUsed = (vs[4] | ps[4]) & 1;
 
 	if (scratchUsed && 64ull * p.scratchBytes > kGfxScratchWaveBytes)
 		return rdna4Error([NSString stringWithFormat:@"%@: %u bytes of scratch a lane, more than the ring's %u", p.names, p.scratchBytes,
@@ -13548,11 +13589,19 @@ enum { kCopyLayouts = 2 * kSlots };
 		total += 5;
 	}
 
-	const BOOL primResetStrip = d->indexGpu && (d->type == 2 || d->type == 4);
 	const uint32_t beforeStrip = total;
 	if (overlap && overlapMode >= 1 && _batchPreambleSet && !_batchPrimResetDirty && preambleSkipOn())
 		total = stripBatchPreamble(ib, total, overlapMode);
-	const BOOL stripped = (total != beforeStrip);
+	stripped = (total != beforeStrip);
+	// kept for the draws after it: its key and its fence packet (the stream's last: RELEASE_MEM writing 1 to this slot's fence word)
+	if (contShape && total >= 8 && ib[total - 8] == 0xc0064900u && ib[total - 5] == (uint32_t)miscGpu && ib[total - 4] == (uint32_t)(miscGpu >> 32) &&
+	    ib[total - 3] == 1) {
+		memcpy(_contKey, key, keyLen * 4);
+		_contKeyLen = keyLen;
+		memcpy(_contRelease, ib + total - 8, sizeof _contRelease);
+		contSaved = YES;
+	}
+	}
 	const uint32_t finishReserve = finishBarrier ? 15u : 16u;
 	if (needLeading) {
 		if (total + 15u + finishReserve > RDNA4_TRIRUN_PAGE / 4)
@@ -13639,6 +13688,8 @@ enum { kCopyLayouts = 2 * kSlots };
 	_slotVerts[slot] = (uint64_t)d->count * MAX(d->instances, 1u);
 	[self queueSlot:slot dwords:total];
 	pad.queued = true;
+	_contValid = cont || contSaved;
+	_contSeq = _queuedSeq;
 	if (!overlap || overlapMode == 0)
 		_batchRingsSet = YES;
 	_batchPreambleSet = YES;

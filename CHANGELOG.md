@@ -27,6 +27,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
   (macOS 26.5 and 26.6); `rdna4-rebar=0` turns it off. Card-run on Tahoe 26.6.2. `efi.sh` keeps `-1` on macOS 26.5 and 26.6 and still
   sets 10 (1 GiB) on other versions.
 
+- **Draws cost less on the CPU.** A draw whose state is the same as the draw before it (same pipeline, target, viewport, scissor,
+  blending, depth and stencil) now sends only its own packets to the card: about 20 dwords instead of a 305-dword stream rebuilt and
+  scanned each time. 1000 draws in a pass take 1.9 µs a draw instead of 2.3; vkQuake2 runs at 136-141 fps instead of 127-130.
+  `RDNA4_DRAWCONT=0` builds every draw in full. Card-run: mtlprobe and the suite pass, the desktop, Safari and the games draw correctly.
+
 - **Command buffers finish faster.** An empty command buffer took 12.6 µs from commit to the end of `waitUntilCompleted`; it now
   takes 1.3 µs. Each command buffer set up a 100 ms timer and a thread switch for held-surface write-backs, even in apps that never
   had a held surface, and command buffers with nothing left on the card still went through the finishing thread. Card-run: metal-bench
