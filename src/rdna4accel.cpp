@@ -928,6 +928,7 @@ uintptr_t writePerformanceStats(OSObject *self, OSDictionary *d, bool reset)
 		putNumber(d, "Fan Speed(RPM)", gStats.s.fanRpm);
 		putNumber(d, "Core Clock(MHz)", gStats.s.gfxClockMHz);
 		putNumber(d, "Memory Clock(MHz)", gStats.s.memoryClockMHz);
+		putNumber(d, "Fabric Clock(MHz)", gStats.ex.avgFclkPostDsMHz);   // (the Infinity Cache runs at it)
 		putNumber(d, "inUseVidMemoryBytes", gStats.heapBytes - gStats.heapFree);
 		putNumber(d, "vramUsedBytes", gStats.heapBytes - gStats.heapFree);   // (the family writes its own inUseVidMemoryBytes after these)
 		putNumber(d, "vramFreeBytes", gStats.heapFree);

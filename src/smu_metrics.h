@@ -21,6 +21,9 @@
 #define RDNA4_SMU_METRICS_CURR_CLOCK           0u    /* uint32_t[PPCLK_COUNT] */
 #define RDNA4_SMU_METRICS_PPCLK_GFXCLK         0u    /* PPCLK_GFXCLK (:456) */
 #define RDNA4_SMU_METRICS_AVG_GFXCLK_PRE_DS   46u
+#define RDNA4_SMU_METRICS_AVG_FCLK_POST_DS    52u
+#define RDNA4_SMU_METRICS_PPCLK_UCLK           2u    /* PPCLK_UCLK */
+#define RDNA4_SMU_METRICS_PPCLK_FCLK           3u    /* PPCLK_FCLK */
 #define RDNA4_SMU_METRICS_MOVING_AVG_GFX_ACT  90u
 #define RDNA4_SMU_METRICS_COUNTER            104u    /* uint32_t */
 #define RDNA4_SMU_METRICS_AVG_VOLTAGE        108u    /* uint16_t[SVI_PLANE_COUNT], mV */

@@ -115,6 +115,8 @@ static void printSensorsPm(int n, const RDNA4SensorsEx *s) {
 	       s->gfxActivity, s->uclkActivity, s->vddGfxMv,
 	       s->socketPowerW, s->hotspotTempC, s->metricsCounter,
 	       (s->flags & RDNA4_SENSORS_EX_LIVE) ? "" : " (STALE: table not rewritten)");
+	printf("sensors-pm[%d]: FCLK avg post-DS %u MHz (CurrClock %u), MEMCLK avg post-DS %u MHz (UCLK CurrClock %u)\n", n,
+	       s->avgFclkPostDsMHz, s->currFclkMHz, s->avgMemclkPostDsMHz, s->currUclkMHz);
 	printf("sensors-pm[%d]: throttling %%", n);
 	int any = 0;
 	for (int i = 0; i < RDNA4_SENSORS_THROTTLERS; i++) {
