@@ -184,6 +184,7 @@ private:
 	bool     scanGiveBack();
 	void     unmapTable(const Map &m);
 	bool     carve(uint64_t va, uint64_t bytes, bool room);
+	void     refit(const Map &m, uint64_t from, uint64_t to);
 	void     record(const Map &m, bool join);
 	void     reset();
 };

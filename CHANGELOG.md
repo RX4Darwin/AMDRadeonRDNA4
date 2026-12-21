@@ -3,6 +3,82 @@
 What each version adds, and what of it has run on the card (RX 9070 XT, macOS Big Sur 11.6.6 unless a line says
 otherwise). The newest version is on top. How versions and branches work is in `CONTRIBUTING.md`.
 
+## 0.5.10 (2026-12-21)
+
+**In short** (on the RX 9070 XT, macOS Tahoe 26.6.2, unless a line says otherwise). Dock icons no longer vanish while their menu
+is open (#131). The full 16 GiB VRAM BAR works with `ResizeAppleGpuBars` at `-1`, and write-only upload buffers live in VRAM through
+it. Draws cost much less on the CPU (1000 draws in a pass: 2.3 µs a draw before, 1.05-1.1 µs now; vkQuake2 127-130 -> 157-161 fps),
+command buffers finish in 1.3 µs instead of 12.6, and Metal kernels with threadgroup memory run up to 1.6 times faster. Hardware AV1
+encoding, screen recordings encoded on the card, faster large buffer copies, and MLX starting on the card (experimental). Safari
+plays 4K60 video without dropping frames again. The release build ran on the card before publishing.
+
+
+- **Hardware AV1 encoding.** Apps that ask VideoToolbox for AV1 (`av01`) now get the card's VCN 5 encoder: 8-bit 4:2:0, at
+  the bitrate or quality asked, MP4/MOV-ready with an `av1C` description. 1080p encodes at about 500 fps on the RX 9070 XT.
+  Card-run on Tahoe 26.6.2.
+- **Screen recordings are encoded on the card.** The Screenshot toolbar, QuickTime's New Screen Recording and
+  `screencapture -v` used Apple's software H.264 encoder, because the recording daemon's sandbox kept our driver out. The
+  kext's sandbox exception that already let Safari's GPU process load our driver now covers it too. Card-run on Tahoe 26.6.2.
+- **Buffer copies on the card are up to 8 times faster.** Copies of 256 KiB and more between buffers (Metal blits, GL buffer
+  uploads) run as a compute shader instead of through the command processor's DMA engine, which moved only about 200 GB/s:
+  4 MiB copies 175 -> 1344 GB/s, 256 MiB 199 -> 588 GB/s on the RX 9070 XT (`test/metal-bench.m`). Card-run on Tahoe 26.6.2,
+  every byte checked.
+- **MLX starts on the card.** The driver now makes Metal residency sets, without which Apple's MLX machine-learning framework
+  would not start. Built for x86_64, 14 of the 17 operations in `test/mlx-ops.cpp` give the CPU's results on the RX 9070 XT
+  (element-wise maths, reductions, softmax, sorting, RMS norm, RoPE, matrix-vector), and with SIMD-group matrix multiplies in
+  the translator, matrix multiply and attention too: all 17. Matrix multiplies are slow for now (SIMD-group shuffles,
+  about 0.6 TFLOPS in FP32), and repeated 4096x4096 multiplies can hang the card (open). Card-run on Tahoe 26.6.2.
+- **README translations** in French, German, Russian, Chinese and Japanese (`docs/translations/`).
+- **The full 16 GiB VRAM BAR works.** With Resizable BAR on and OpenCore's `ResizeAppleGpuBars` at `-1`, macOS used to lose
+  the card's BAR (no desktop), because Apple's PCI driver caps a BAR at 1 GiB. The kext now lifts that cap before PCI is set
+  up: BAR0 comes up at 16384 MiB. It patches only when it finds the cap where it expects it in the loaded IOPCIFamily
+  (macOS 26.5 and 26.6); `rdna4-rebar=0` turns it off. Card-run on Tahoe 26.6.2. `efi.sh` keeps `-1` on macOS 26.5 and 26.6 and still
+  sets 10 (1 GiB) on other versions.
+
+- **Dock icons stay visible while their menu is open (#131).** A fragment shader that samples at a LOD it computes for each
+  pixel (Core Animation's Lanczos downscale of a Dock icon) lost every pixel after the sample: the compiler's loop over the
+  per-pixel level descriptors left the shader running for no pixel. The translator now samples such a LOD one level at a time
+  with a uniform descriptor. Card-run on Tahoe 26.6.2: the dimmed Finder icon shows with its menu open.
+
+- **Large compute kernels that use threadgroup memory go to a compute queue.** The graphics ring ran them up to a third slower; small
+  kernels stay on the ring, which starts them ten times sooner. The f32 matrix multiply now runs at 4.1-4.7 TFLOP/s instead of 3.25.
+  `RDNA4_BIGQUEUE=0` keeps everything on the ring.
+
+- **Metal kernels that use threadgroup memory run faster.** Their workgroups now run on one compute unit, as RADV runs them, and
+  threadgroup arrays are 16-byte aligned so the card reads four words at a time. A simple tiled matrix multiply went from 2.7-2.9 to
+  4.2 TFLOP/s (f32) and from 3.3 to 4.2 (f16).
+
+- **Recording a draw costs less.** Samplers are copied into a draw as one block kept up to date when they are set, a draw's record no
+  longer zeroes its 2 KB of texture slots, and its state page is built where the card reads it instead of copied there. 1000 draws in
+  a pass take 1.05-1.1 µs a draw instead of 1.2; vkQuake2 runs at 157-160 fps.
+
+- **Draws reach the card faster.** A batch's draws are now chained IBs of their exact length instead of 4 KB pages padded with NOPs
+  that the command processor still fetched, and a run of same-state draws is one stream in one page, with one fence at its end. Only
+  the used part of a draw's table page is written, and a draw no longer reads the clock for statistics (`RDNA4_DRAWSTATS=1` brings
+  those times back). 1000 draws in a pass take 1.2 µs a draw instead of 1.9; vkQuake2 runs at 150-153 fps instead of 136-141.
+  `RDNA4_IBCHAIN=0` submits whole pages as before.
+
+- **Draws cost less on the CPU.** A draw whose state is the same as the draw before it (same pipeline, target, viewport, scissor,
+  blending, depth and stencil) now sends only its own packets to the card: about 20 dwords instead of a 305-dword stream rebuilt and
+  scanned each time. 1000 draws in a pass take 1.9 µs a draw instead of 2.3; vkQuake2 runs at 136-141 fps instead of 127-130.
+  `RDNA4_DRAWCONT=0` builds every draw in full. Card-run: mtlprobe and the suite pass, the desktop, Safari and the games draw correctly.
+
+- **Command buffers finish faster.** An empty command buffer took 12.6 µs from commit to the end of `waitUntilCompleted`; it now
+  takes 1.3 µs. Each command buffer set up a 100 ms timer and a thread switch for held-surface write-backs, even in apps that never
+  had a held surface, and command buffers with nothing left on the card still went through the finishing thread. Card-run: metal-bench
+  and the suite pass.
+
+- **Upload buffers live in VRAM with the full BAR.** A Metal Shared buffer the app marks write-only
+  (`MTLResourceCPUCacheModeWriteCombined`, 64 KiB or larger) now sits in VRAM, and the CPU writes it through the BAR, instead of in
+  host memory the card reads over PCIe. A matrix multiply reading such buffers runs at 2.7 TFLOP/s instead of 0.9. It needs the BAR
+  to cover VRAM; with a 1 GiB BAR these buffers stay in host memory as before. `RDNA4_SHARED_VRAM=<bytes>` puts every Shared buffer
+  from that size in VRAM, for testing. Card-run: all mtlprobe checks and the suite pass with every Shared buffer in VRAM.
+
+- **Safari plays 4K60 video without dropping frames again.** Since 0.5.6 every app with a window waited up to a refresh
+  whenever AppKit asked about an image queue, because the GL swap wait from #45 was installed in every process; Safari
+  dropped about 64 % of a 4K60 HEVC video's frames. The wait now applies only inside a GL window's swap. Card-run on
+  Tahoe 26.6.2 (0 of 1681 frames dropped); Mixxx keeps the hook, its swap timing not re-measured.
+
 ## 0.5.9 (2026-12-20)
 
 **In short** (on the RX 9070 XT, macOS Tahoe 26.6.2, Samsung 4K144 over DSC and Lenovo 1080p144, unless a line says otherwise).

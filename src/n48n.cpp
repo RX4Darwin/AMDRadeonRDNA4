@@ -15,6 +15,7 @@ namespace {
 constexpr uint64_t kPage = GpuVm::kPageBytes;
 constexpr uint64_t kVaMask = (1ull << kVaBits) - 1;
 constexpr uint64_t kMaxAlign = 2ull << 20;
+constexpr uint64_t kFragmentSpan = 2ull << 20;   // the largest fragment VmTree::map writes
 // AMDGPU_PTE_MTYPE_GFX12(MTYPE_UC): uncached. Everything else is NC, zero.
 constexpr uint64_t kMtypeUc = 2ull << 54;
 
@@ -253,6 +254,15 @@ bool Client::carve(uint64_t va, uint64_t bytes, bool room) {
 	}
 	if (free < needed)
 		return false;
+	// A piece whose start or end moved: its entries in the fragment span at that edge written again.
+	auto refitStart = [this](const Map &m) {
+		const uint64_t end = m.va + m.bytes, to = (m.va | (kFragmentSpan - 1)) + 1;
+		refit(m, m.va, to < end ? to : end);
+	};
+	auto refitEnd = [this](const Map &m) {
+		const uint64_t end = m.va + m.bytes, from = (end - 1) & ~(kFragmentSpan - 1);
+		refit(m, from < m.va ? m.va : from, end);
+	};
 	Map split {};
 	for (Map &m : maps) {
 		const uint64_t mEnd = m.va + m.bytes;
@@ -264,19 +274,34 @@ bool Client::carve(uint64_t va, uint64_t bytes, bool room) {
 			m = Map {};
 		} else if (m.va < va) {
 			m.bytes = va - m.va;
+			refitEnd(m);
 		} else {
 			m.offset += end - m.va;
 			m.bytes = mEnd - end;
 			m.va = end;
+			refitStart(m);
 		}
 	}
-	if (split.bytes)
+	if (split.bytes) {
+		refitStart(split);
 		for (Map &m : maps)
 			if (!m.bytes) {
 				m = split;
 				break;
 			}
+	}
 	return true;
+}
+
+// A mapping that carve() cut: the entries within a fragment span of the cut written again against its new bounds, so no
+// fragment field still claims pages past them (deeper entries' runs lie inside the piece). PRT ranges and system memory have
+// no fragments.
+void Client::refit(const Map &m, uint64_t from, uint64_t to) {
+	const Buffer *b = buffer(m.handle);
+	if (!b || b->memory.system || from >= to)
+		return;
+	(void)VmTree::map(be.tables, rootPage, from, b->memory.physical + m.offset + (from - m.va), (to - from) / kPage,
+	                  leafFlags(m.flags, b->uncached, false), m.va, m.va + m.bytes);
 }
 
 // Record a mapping; with `join`, joined to a neighbour that continues it (the same buffer, its next bytes, the same

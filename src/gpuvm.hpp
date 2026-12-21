@@ -49,7 +49,7 @@ constexpr uint64_t kPdePte     = 1ull << 63;  // AMDGPU_PDE_PTE_GFX12: a directo
 constexpr uint64_t kIsPte      = 1ull << 63;
 
 /* Flags are intentionally explicit at call sites: no hidden permission policy. */
-uint64_t encodePte(uint64_t physical, uint64_t flags, bool fragment64K);
+uint64_t encodePte(uint64_t physical, uint64_t flags, uint32_t fragment = 0);   // fragment: log2 of the run in 4 KiB pages
 uint64_t encodePde(uint64_t physical, uint64_t flags, uint32_t level);
 
 /* Convert a VRAM MC address to the GPU-physical address gfx12 puts in VM

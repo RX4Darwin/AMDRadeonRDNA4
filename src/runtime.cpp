@@ -1662,7 +1662,7 @@ bool RDNA4Compute::vmBootSelfTest() {
 					for (uint32_t i = 0; i < 8; i++) {
 						const uint64_t pte = GpuVm::encodePte(c.rootPhys + i * 0x1000ull,
 						                                      GpuVm::kValid | GpuVm::kReadable |
-						                                      GpuVm::kWritable, false);
+						                                      GpuVm::kWritable);
 						*poolDw(kPtOffset + i * 8) = static_cast<uint32_t>(pte);
 						*poolDw(kPtOffset + i * 8 + 4) = static_cast<uint32_t>(pte >> 32);
 					}
@@ -2679,6 +2679,30 @@ uint64_t RDNA4Compute::vaTake(RtClient &c, uint64_t bytes)
 		return 0;
 
 	const uint64_t startAt = c.vaFirstFree < granules ? c.vaFirstFree : 0;
+	// 2 MiB or more: first a 2 MiB-aligned start (32 granules), so that with its VRAM aligned too (allocLocked) the page-table
+	// entries carry 2 MiB fragments (gpuvmtable.cpp vramLeaf) and the TLB holds 512 pages as one entry. Everything below
+	// vaFirstFree is taken, so it moves only when this range covers it.
+	if (size >= (2ull << 20))
+		for (uint64_t g = (startAt + 31) & ~31ull; g + n <= granules;) {
+			uint64_t run = 0;
+			while (run < n && !(bits[(g + run) / 64] >> ((g + run) % 64) & 1))
+				run++;
+			if (run < n) {
+				g = (g + run + 32) & ~31ull;   // past the taken granule
+				continue;
+			}
+			for (uint64_t i = g; i < g + n; i++)
+				bits[i / 64] |= 1ull << (i % 64);
+			const uint64_t va = GpuVm::kVaStart + (g << 16);
+			c.nextVa = va + size > c.nextVa ? va + size : c.nextVa;
+			if (c.vaFirstFree >= g && c.vaFirstFree < g + n) {
+				uint64_t next = g + n;
+				while (next < granules && (bits[next / 64] >> (next % 64) & 1))
+					next++;
+				c.vaFirstFree = static_cast<uint32_t>(next);
+			}
+			return va;
+		}
 	uint64_t firstFree = granules;
 	for (uint64_t g = startAt; g + n <= granules;) {
 		if (!(g % 64) && bits[g / 64] == ~0ull) {   // a word all taken
@@ -2792,7 +2816,8 @@ IOReturn RDNA4Compute::allocLocked(const void *owner, uint64_t bytes, uint64_t &
 	if (slot == bufferCap() || clientOverQuota(owner, false))
 		return kIOReturnNoResources;
 	uint64_t off;
-	if (!h.alloc(bytes, off)) {
+	const uint64_t big = bytes >= (2ull << 20) ? 2ull << 20 : 0;   // a 2 MiB-aligned start when there is room (vaTake)
+	if (!(big && h.alloc(bytes, off, big)) && !h.alloc(bytes, off)) {
 		uint64_t repeats;
 		if (c && reportHostRefusal(c->hostRefusals.videoMemory, repeats))
 			RLOG("no video memory: unix_us=%llu pid %d (%s) %llu bytes, %llu of %llu MiB free repeats=%llu",
@@ -2844,6 +2869,8 @@ IOReturn RDNA4Compute::allocLocked(const void *owner, uint64_t bytes, uint64_t &
 IOReturn RDNA4Compute::rtAllocHost(const void *owner, task_t task, uint64_t bytes,
                                    uint64_t flags, uint64_t &handle, uint64_t &gpu,
                                    uint64_t &user) {
+	if (flags == RDNA4_HOST_VRAM)
+		return rtAllocVramCpu(owner, task, bytes, handle, gpu, user);
 	{
 		Locked g(rtLock);
 		IOReturn r = hostChecks(owner, bytes, flags);
@@ -2865,6 +2892,44 @@ IOReturn RDNA4Compute::rtAllocHost(const void *owner, task_t task, uint64_t byte
 		return kIOReturnNoMemory;
 	}
 	return mapHostUnlocked(owner, memory, map, map->getAddress(), false, bytes, flags, handle, gpu, user);
+}
+
+// Device-heap VRAM that BAR0 reaches, mapped into the caller as well as into its GPU address space (RDNA4_HOST_VRAM): Metal's
+// write-only Shared buffers in VRAM without a copy in host memory. kIOReturnUnsupported unless the BAR covers the device heap. CPU writes go through the HDP, which every submission flushes (pm4Kick).
+IOReturn RDNA4Compute::rtAllocVramCpu(const void *owner, task_t task, uint64_t bytes, uint64_t &handle, uint64_t &gpu, uint64_t &user) {
+	Locked g(rtLock);
+	checkPresentationTimeoutLocked();
+	IOReturn r = ownerStateLocked(owner);
+	if (r != kIOReturnSuccess)
+		return r;
+	if (!dmaReady || !devHeap.size() || devHeap.base() + devHeap.size() > sv.bar0Size)
+		return kIOReturnUnsupported;
+	if ((r = allocLocked(owner, bytes, handle, gpu)) != kIOReturnSuccess)
+		return r;
+	RtBuffer *b = bufferFor(owner, handle);
+	const uint64_t length = b ? devHeap.lengthOf(b->offset) : 0;
+	// A subrange of the device's BAR0 memory, as mapPool maps the pool. Asked write-combined, but on the rig every cache mode of the BAR
+	// writes at 1-2 GB/s and reads at 8-21 MB/s (rdna4-vrambench, rdna4-run vramcpu, 2026-12-21): CPU reads of it stay rare.
+	IODeviceMemory *bar0 = b && b->device ? env.pci->getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0) : nullptr;
+	IOMemoryDescriptor *memory = bar0 ? IODeviceMemory::withSubRange(bar0, b->offset, length) : nullptr;
+	IOMemoryMap *map = memory ? memory->createMappingInTask(task, 0, kIOMapAnywhere | kIOMapWriteCombineCache) : nullptr;
+	OSSafeReleaseNULL(memory);
+	if (!map) {
+		DetachedHost none {};
+		if (b)
+			(void)freeBufferLocked(owner, handle, b, vmClientFor(owner), none, kIOReturnSuccess);
+		return kIOReturnNoMemory;
+	}
+	b->vramMap = map;
+	user = map->getAddress();
+	return kIOReturnSuccess;
+}
+
+void RDNA4Compute::dropVramMap(RtBuffer &b) {
+	if (b.vramMap) {
+		b.vramMap->release();
+		b.vramMap = nullptr;
+	}
 }
 
 // A range of the caller's own memory (an IOSurface's, the native Metal device's drawables: docs/native-metal-spike.md) wired and mapped
@@ -3147,6 +3212,7 @@ IOReturn RDNA4Compute::freeBufferLocked(const void *owner, uint64_t handle, RtBu
 
 	if (c && b->va && forgotten)
 		vaGive(*c, b->va, b->bytes);   // after the invalidation: nothing cached reaches the range when it is mapped again
+	dropVramMap(*b);   // the owner's CPU view (RDNA4_HOST_VRAM) goes with the buffer, even when its memory is kept
 	if (host) {
 		if (c && !b->mapped && !b->hostImported) {
 			const uint64_t rounded = (b->bytes + GpuVm::kPageBytes - 1) &
@@ -5247,6 +5313,7 @@ void RDNA4Compute::rtRelease(const void *owner) {
 		RtBuffer &b = buffers[i];
 		if (b.owner != owner)
 			continue;
+		dropVramMap(b);
 		if (b.host) {
 			const uint64_t rounded = b.mapped || b.hostImported ? 0 : (b.bytes + GpuVm::kPageBytes - 1) &
 			                                                          ~(GpuVm::kPageBytes - 1);
@@ -5487,6 +5554,7 @@ void RDNA4Compute::discardRuntimeLocked() {
 	for (RtBuffer &b : buffers) {
 		if (!b.owner)
 			continue;
+		dropVramMap(b);
 		if (b.host)
 			releaseHost(b);
 		else if (b.foreign)

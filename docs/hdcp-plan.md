@@ -76,6 +76,44 @@ Opt-in: `rdna4-hdcp=1`. Off by default.
 6. **Tell macOS**: report the link's real protection level where
    IOFramebuffer asks for it. Never report protection the link does not have.
 
+## Linux on this card (2026-12-21)
+
+Fedora 45 (kernel 7.3.4) on the rig, `tools/linux/hdcp-capture.sh`
+(captures in `Build/linux-captures/`, not in git):
+
+- amdgpu enables HDCP on both monitors in about 2.5 s: the Samsung (DP-1)
+  with content type 0 and 1 (HDCP 2.2), the Lenovo (DP-2) with type 0
+  (HDCP 1.4: CREATE_SESSION, FIRST_PART, ENABLE_ENCRYPTION, all pass; no
+  second part, it is no repeater). Type 1 on the Lenovo never enables (1.4
+  only), as expected.
+- Same TAs as ours: HDCP 0x17000053, DTM 0x1200001f (psp_14_0_3_ta.bin).
+- Linux's TA inputs match ours byte for byte in layout: CREATE_SESSION
+  display_handle = the DTM display index (0 Samsung, 1 Lenovo; we pass the
+  AUX number, the same values if the Lenovo is AUX1); FIRST_PART session 0,
+  Bksv at in+4, Bcaps (0x01) at in+14, R0' at in+16, low byte first. The
+  Samsung's DTM TOPOLOGY_UPDATE_V3 (left in the DTM buffer from boot):
+  handle 0, active 1, controller 1, ddc_line 1, link_enc 0, stream_enc 0,
+  max version 23, encoder DIG (16), phy 0, link_hdcp_cap 1, DIO direct,
+  dio_output_id 0: exactly what hdcpAddDisplay sends for AUX0/OTG0/DIG0.
+- amdgpu adds displays to the DTM topology when their streams come up
+  (boot), not when protection is asked for.
+- HDCP 2.2: Linux calls it enabled on SET_ENCRYPTION's success, the same
+  signal our path already gets on the Samsung; it never asks
+  GET_ENCRYPTION_STATUS. So our 2.2 result stands at Linux's evidence level.
+- Registers read by the host (HDCP_LINK0_STATUS 0x30000300, I2C_CONTROL,
+  DIG_BE_CLK_CNTL 0x1810, HDCP_CLK_STATUS 0x202) are the same with HDCP off
+  and on: they do not show the TA's state. DIG1-3 have no HDCP_LINK0_STATUS
+  in dcn_4_1_0; our log's 0x20c1 + DIG * 0x124 is only right for DIG0.
+- Not captured: the TA's outputs (kretprobes on psp_hdcp_invoke never
+  fired; try fexit next time).
+- So the HDCP 1.4 FIRST_PART failure is not in the buffers we send. Left:
+  what happens before them (TA load and initialisation, the PSP's state)
+  and the DIG/DIO programming the TA relies on.
+- Warning: the full DCN snapshot (`linux-capture.sh --snap-only`) froze
+  Linux at 4K144 DSC; `dsc-snap.py` (248 registers) is safe. Fedora's
+  console is kmscon, which holds DRM master: switch to an empty VT
+  (`chvt 6`, autovt masked) so the desktop lets go with the displays lit.
+
 ## What is where
 
 - `src/psp.cpp`: `loadTa`, `invokeTa` (`psp_ta_load`, `psp_ta_invoke`).

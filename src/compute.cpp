@@ -1208,6 +1208,10 @@ bool RDNA4Compute::readMetricsTable(RDNA4Sensors *basic, RDNA4SensorsEx *ex, uin
 		sx.avgGfxclkPreDsMHz = u16(RDNA4_SMU_METRICS_AVG_GFXCLK_PRE_DS);
 		sx.avgGfxclkPostDsMHz = s.gfxClockMHz;
 		sx.gfxActivity = u16(RDNA4_SMU_METRICS_AVG_GFX_ACTIVITY);
+		sx.avgFclkPostDsMHz = u16(RDNA4_SMU_METRICS_AVG_FCLK_POST_DS);
+		sx.avgMemclkPostDsMHz = s.memoryClockMHz;
+		sx.currFclkMHz = u32(RDNA4_SMU_METRICS_CURR_CLOCK + RDNA4_SMU_METRICS_PPCLK_FCLK * 4);
+		sx.currUclkMHz = u32(RDNA4_SMU_METRICS_CURR_CLOCK + RDNA4_SMU_METRICS_PPCLK_UCLK * 4);
 		sx.uclkActivity = u16(RDNA4_SMU_METRICS_AVG_UCLK_ACTIVITY);
 		sx.vddGfxMv = u16(RDNA4_SMU_METRICS_AVG_VOLTAGE + RDNA4_SMU_METRICS_SVI_VDD_GFX * 2);
 		sx.vddGfxCurrentA = u16(RDNA4_SMU_METRICS_AVG_CURRENT + RDNA4_SMU_METRICS_SVI_VDD_GFX * 2);

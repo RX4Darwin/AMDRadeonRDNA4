@@ -938,8 +938,10 @@ void registerDecoders() {
 	void *plugin = dlopen(path.c_str(), RTLD_LAZY | RTLD_LOCAL);
 	auto add = plugin ? reinterpret_cast<OSStatus (*)(FourCharCode)>(dlsym(plugin, "RDNA4RegisterVideoDecoder")) : nullptr;
 	const OSStatus h264 = add ? add('avc1') : -1, av1 = add ? add('av01') : -1, mjpeg = add ? add('jpeg') : -1;
-	os_log_error(va_log(), "rdna4va: vt: decoders registered in %{public}s: H.264 %d, AV1 %d, JPEG %d%{public}s%{public}s", getprogname(),
-	             int(h264), int(av1), int(mjpeg), plugin ? "" : ", plug-in not loaded: ", plugin ? "" : dlerror());
+	auto addEncoder = plugin ? reinterpret_cast<OSStatus (*)(FourCharCode)>(dlsym(plugin, "RDNA4RegisterVideoEncoder")) : nullptr;
+	const OSStatus av1Encoder = addEncoder ? addEncoder('av01') : -1;
+	os_log_error(va_log(), "rdna4va: vt: decoders registered in %{public}s: H.264 %d, AV1 %d, JPEG %d; AV1 encoder %d%{public}s%{public}s",
+	             getprogname(), int(h264), int(av1), int(mjpeg), int(av1Encoder), plugin ? "" : ", plug-in not loaded: ", plugin ? "" : dlerror());
 	if (!h264 || !av1)
 		joinLookupInProgress();   // (AV1's: a first JPEG lookup that misses ours gets Apple's software decoder)
 }

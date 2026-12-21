@@ -125,6 +125,9 @@ enum {
 /* ImportHost: memory the caller may only read (another process's, shared read-only: Core Animation's in WindowServer), mapped for the GPU
  * to read only (no PTE WRITEABLE): its updates seen, never written through. */
 #define RDNA4_HOST_READ_ONLY  (1u << 1)
+/* AllocHost: VRAM instead of host memory, mapped into the caller through BAR0 (a BAR that covers VRAM: OpenCore's ResizeAppleGpuBars -1).
+ * kIOReturnUnsupported when the VRAM given is past the BAR. For buffers the CPU only writes: its reads of it are slow (uncached). */
+#define RDNA4_HOST_VRAM       (1u << 2)
 
 #define RDNA4_FLAG_READY   (1u << 0)   /* bring-up reached a dispatching stage */
 #define RDNA4_FLAG_WEDGED  (1u << 1)   /* a dispatch timed out: no more work */
@@ -182,12 +185,19 @@ typedef struct {
 	uint32_t hotspotTempC;
 	uint32_t throttlingMask;    /* bit n set when throttler n reports > 0 % */
 	uint8_t  throttlingPercent[24]; /* ThrottlingPercentage[21], zero padded */
+	/* Appended 0.6.0 (a kext accepts the old, shorter struct too): the fabric and memory clocks, whose DPM levels set what the
+	 * Infinity Cache and DRAM deliver. */
+	uint32_t avgFclkPostDsMHz;  /* AverageFclkFrequencyPostDs */
+	uint32_t avgMemclkPostDsMHz;/* AverageMemclkFrequencyPostDs */
+	uint32_t currFclkMHz;       /* CurrClock[PPCLK_FCLK] */
+	uint32_t currUclkMHz;       /* CurrClock[PPCLK_UCLK] */
 } RDNA4SensorsEx;
+#define RDNA4_SENSORS_EX_V1_SIZE (12 * 4 + 24)   /* before the clocks were appended */
 
 #ifdef __cplusplus
-static_assert(sizeof(RDNA4SensorsEx) == 12 * sizeof(uint32_t) + 24, "RDNA4SensorsEx layout");
+static_assert(sizeof(RDNA4SensorsEx) == 16 * sizeof(uint32_t) + 24, "RDNA4SensorsEx layout");
 #else
-_Static_assert(sizeof(RDNA4SensorsEx) == 12 * sizeof(uint32_t) + 24, "RDNA4SensorsEx layout");
+_Static_assert(sizeof(RDNA4SensorsEx) == 16 * sizeof(uint32_t) + 24, "RDNA4SensorsEx layout");
 #endif
 
 typedef struct {

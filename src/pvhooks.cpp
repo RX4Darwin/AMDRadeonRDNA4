@@ -15,6 +15,7 @@
 #include "trial.hpp"
 
 #include <Headers/kern_api.hpp>
+#include "kextwatch.hpp"
 #include <IOKit/IOReturn.h>
 #include <IOKit/IOService.h>
 #include <IOKit/IOWorkLoop.h>
@@ -585,6 +586,6 @@ void PvHooks::hideFramebuffers(void *fb)
 
 void PvHooks::start()
 {
-	lilu.onKextLoadForce(&kextAccel, 1, processAccel, nullptr);
-	lilu.onKextLoadForce(&kextGraphics, 1, processGraphics, nullptr);
+	rdna4WatchKexts(&kextAccel, 1, processAccel, nullptr);
+	rdna4WatchKexts(&kextGraphics, 1, processGraphics, nullptr);
 }

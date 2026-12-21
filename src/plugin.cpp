@@ -19,6 +19,7 @@
 //
 
 #include <Headers/plugin_start.hpp>
+#include "pcibar.hpp"
 #include "klog.hpp"
 #include "sku.hpp"
 #include "trial.hpp"
@@ -51,6 +52,8 @@
 #include "compute.hpp"
 #include "buildrev.h"   // AMDRADEONRDNA4_BUILD, written by the Makefile
 #include "device.hpp"
+#include "kextwatch.hpp"
+#include "machsym.hpp"
 #include "ndrv.hpp"
 
 uint32_t rdna4TraceLevel { 0 };
@@ -2593,7 +2596,8 @@ IOReturn wrapFbSetPowerState(IOService *fb, unsigned long state, IOService *devi
 // needs the exec-map of a third-party bundle. The result is that the GPU process can read our Metal driver but not run it,
 // and WebGL/Metal in Safari fall back or fail. This turns a *denied* executable mmap into an allow, only for a WebKit
 // process mapping a file inside our own bundle; every other mmap decision is left to the system policy. It is free on the
-// common path (the vnode/path/name work runs only after the policy already said no). Opt out with rdna4-webkitgpu=0.
+// common path (the vnode/path/name work runs only after the policy already said no). replayd gets the same allowance (screen
+// recordings encoded on the card). Opt out with rdna4-webkitgpu=0.
 // Resolved by solveSymbol at patcher load, called through these: fg_get_vnode is not a KPI export, so calling it directly
 // would leave an unresolved kernel symbol and stop the kext loading. proc_best_name gives p_name when set (the full
 // "com.apple.WebKit.GPU", not p_comm's 16 chars).
@@ -2619,7 +2623,9 @@ int wrapMacFileCheckMmap(void *cred, void *fg, int prot, int flags, unsigned lon
 	if (strncmp(path, kBundle, sizeof(kBundle) - 1) != 0)
 		return r;
 	const char *name = gProcBestName(gCurrentProc());
-	if (!name || strncmp(name, "com.apple.WebKit", 16) != 0)   // WebKit's GPU (and other WebKit) processes only
+	// WebKit's GPU (and other WebKit) processes, and replayd, which writes screen recordings: its sandbox
+	// (com.apple.replayd.sb) has the same deny, so VideoToolbox there had no Metal device and no hardware encoder.
+	if (!name || (strncmp(name, "com.apple.WebKit", 16) != 0 && strcmp(name, "replayd") != 0))
 		return r;
 	static uint32_t logged = 0;
 	if (__atomic_fetch_add(&logged, 1, __ATOMIC_RELAXED) < 4)
@@ -2910,6 +2916,138 @@ void processSurface(KernelPatcher &patcher, size_t index, mach_vm_address_t addr
 
 #endif
 
+// rdna4-kextpoll=1 (test; docs/lilu-independence.md 7.4 step 2): kext loads seen by our own poll of the kernel's kext list alone,
+// none by Lilu's notices; Lilu's patcher still solves and routes. The poll is lateNdrvCheck's (card-verified for IONDRVSupport,
+// d740b98) for every watched kext: a kext is handled on the poll after the one that first lists it. Off (the default): Lilu's
+// notices, with lateNdrvCheck behind them for IONDRVSupport.
+bool gKextPoll = false;
+struct KextWatch {
+	KernelPatcher::KextInfo *infos;
+	size_t num;
+	LiluAPI::t_kextLoaded handler;
+	void *user;
+	uint32_t seen[4];
+	bool done[4];
+};
+KextWatch gWatches[8];
+size_t gWatchCount = 0;
+thread_call_t gKextPollCall = nullptr;
+
+void kextPoll(thread_call_param_t, thread_call_param_t) {
+	uint64_t up = 0;
+	absolutetime_to_nanoseconds(mach_absolute_time(), &up);
+	static kmod_info_t **kmods;
+	if (!kmods) {
+		kmods = reinterpret_cast<kmod_info_t **>(gPatcher->solveSymbol(KernelPatcher::KernelID, "_kmod"));
+		gPatcher->clearError();
+	}
+	// The list is newest first: the kexts due are gathered in its order and handled oldest first (a family before the kexts
+	// that depend on it, as they loaded).
+	struct Due { KextWatch *w; size_t k; kmod_info_t *kmod; } due[16];
+	size_t n = 0;
+	for (kmod_info_t *m = kmods ? *kmods : nullptr; m; m = m->next)
+		for (size_t i = 0; i < gWatchCount; i++)
+			for (size_t k = 0; k < gWatches[i].num; k++)
+				if (!gWatches[i].done[k] && !strncmp(m->name, gWatches[i].infos[k].id, KMOD_MAX_NAME) && ++gWatches[i].seen[k] >= 2 &&
+				    n < sizeof(due) / sizeof(due[0]))
+					due[n++] = { &gWatches[i], k, m };
+	while (n--) {
+		KextWatch &w = *due[n].w;
+		KernelPatcher::KextInfo &info = w.infos[due[n].k];
+		w.done[due[n].k] = true;
+		if (info.loadIndex == KernelPatcher::KextInfo::Unloaded) {
+			FBLOG("kextpoll: %s loaded, but Lilu's patcher has no index for it: not handled", info.id);
+			continue;
+		}
+		// As Lilu before its load callbacks (and lateNdrvCheck): the kext's running symbols, and its whole size.
+		const size_t size = gPatcher->updateRunningInfo(info.loadIndex, due[n].kmod->address, due[n].kmod->size);
+		gPatcher->clearError();
+		FBLOG("kextpoll: %s handled at %llu ms", info.id, up / NSEC_PER_MSEC);
+		w.handler(w.user, *gPatcher, info.loadIndex, due[n].kmod->address, size);
+	}
+	bool left = false;
+	for (size_t i = 0; i < gWatchCount; i++)
+		for (size_t k = 0; k < gWatches[i].num; k++)
+			left |= !gWatches[i].done[k];
+	if (!left)
+		return;
+	// ponytail: polls every 10 s for good after 120 s while a watched kext (AppleGFXHDA, a family never loaded) is still
+	// missing; a kext-load hook of our own would end that, and is the next step anyway.
+	uint64_t deadline;
+	clock_interval_to_deadline(up < 60ull * NSEC_PER_SEC ? 20 : up < 120ull * NSEC_PER_SEC ? 2000 : 10000, kMillisecondScale, &deadline);
+	thread_call_enter_delayed(gKextPollCall, deadline);
+}
+
+// From Lilu's patcher callback: our watched kexts given Lilu indices (as Lilu's own loadKinfo would, right after this callback),
+// then the poll started. ponytail: its first look waits 200 ms, for the rest of Lilu's activation pass (other plugins' kexts
+// added to the same patcher) to be over; a ready signal from Lilu would be exact.
+void kextPollStart(KernelPatcher &patcher) {
+	for (size_t i = 0; i < gWatchCount; i++)
+		for (size_t k = 0; k < gWatches[i].num; k++)
+			patcher.loadKinfo(&gWatches[i].infos[k]);
+	patcher.clearError();
+	if (!gWatchCount || !(gKextPollCall = thread_call_allocate(kextPoll, nullptr)))   // (never freed: once a boot)
+		return;
+	uint64_t deadline;
+	clock_interval_to_deadline(200, kMillisecondScale, &deadline);
+	thread_call_enter_delayed(gKextPollCall, deadline);
+	FBLOG("kextpoll: %zu kext watches on our own poll, none on Lilu's notices (rdna4-kextpoll=1)", gWatchCount);
+}
+
+// debug.rdna4_symcheck (write 1, root; docs/lilu-independence.md 7.4 step 2): our own symbol lookup (machsym.cpp) against
+// Lilu's, for the kernel and kexts in both kernel collections; the result goes to the log. It only reads.
+int symcheckSysctl(struct sysctl_oid *oidp, void *, int, struct sysctl_req *req) {
+	int value = 0;
+	const int err = sysctl_handle_int(oidp, &value, 0, req);
+	if (err || !req->newptr)
+		return err;
+	if (value != 1 || !gPatcher)
+		return EINVAL;
+	unsigned checked = 0, agree = 0;
+	auto check = [&](const char *where, size_t index, uint64_t header, const char *name) {
+		const uint64_t lilu = gPatcher->solveSymbol(index, name), own = header ? MachSym::findRunning(header, name) : 0;
+		gPatcher->clearError();
+		checked++;
+		if (own == lilu && own)
+			agree++;
+		else
+			FBLOG("symcheck: %s %s: ours 0x%llx, Lilu's 0x%llx", where, name, own, lilu);
+	};
+	const uint64_t kernel = MachSym::kernelHeader();
+	static const char *const kKernel[] = {
+		"_kmod", "_physmap_base", "_physmap_max", "_fg_get_vnode", "_proc_best_name", "_cs_validate_page", "_mac_file_check_mmap",
+		"_is_io_service_open_extended", "_is_io_object_get_class", "__ZN9IOService13matchInternalEP12OSDictionaryjPj"};
+	for (const char *name : kKernel)
+		check("kernel", KernelPatcher::KernelID, kernel, name);
+	const struct { KernelPatcher::KextInfo *info; const char *names[3]; } kexts[] = {
+		{ &kextIONDRVSupport, { "__ZN17IONDRVFramebuffer10doDriverIOEjPvjj", "__ZN17IONDRVFramebuffer12getVRAMRangeEv",
+		                        "__ZN17IONDRVFramebuffer16getApertureRangeEi" } },
+		{ &kextIOGraphics, { "__ZN13IOFramebuffer4openEv", "__ZN13IOFramebuffer11handleEventEiPv", "__ZN13IOFramebuffer12notifyServerEh" } },
+		{ &kextIOPCIFamily, { "__ZN11IOPCIDevice20extendedConfigRead16Ey" } },
+#ifdef AMDRadeonRDNA4_PVGPU
+		{ &kextIOSurface, { "__ZN13IOSurfaceRoot13lookupSurfaceEjP4task", "__ZNK9IOSurface8getWidthEv" } },
+#endif
+	};
+	auto **kmods = reinterpret_cast<kmod_info_t **>(gPatcher->solveSymbol(KernelPatcher::KernelID, "_kmod"));
+	gPatcher->clearError();
+	for (const auto &e : kexts) {
+		kmod_info_t *m = kmods ? *kmods : nullptr;
+		while (m && strncmp(m->name, e.info->id, KMOD_MAX_NAME))
+			m = m->next;
+		if (!m || e.info->loadIndex == KernelPatcher::KextInfo::Unloaded) {
+			FBLOG("symcheck: %s not loaded or not known to Lilu: left out", e.info->id);
+			continue;
+		}
+		for (const char *name : e.names)
+			if (name)
+				check(e.info->id, e.info->loadIndex, m->address, name);
+	}
+	FBLOG("symcheck: %u of %u symbols as Lilu finds them (kernel header 0x%llx)", agree, checked, kernel);
+	return 0;
+}
+SYSCTL_PROC(_debug, OID_AUTO, rdna4_symcheck, CTLTYPE_INT | CTLFLAG_RW | CTLFLAG_LOCKED, nullptr, 0, symcheckSysctl, "I",
+            "AMDRadeonRDNA4: write 1 to check our own symbol lookup against Lilu's (the log has the result)");
+
 void pluginStart() {
 	// Keep the isolation switch genuinely inert: even the log ring and its
 	// sysctls must not be initialised when testing whether this plugin is
@@ -2919,8 +3057,11 @@ void pluginStart() {
 		IOLog("AMDRadeonRDNA4: disabled by rdna4-off boot-arg\n");
 		return;
 	}
+	// First, while PCI is not configured yet: lift IOPCIFamily's 1 GiB BAR cap, so a full VRAM BAR keeps its size (pcibar.cpp).
+	pciBarCompatStart();
 	rdna4LogInit();
 	FBLOG("version " AMDRADEONRDNA4_BUILD);
+	FBLOG("pcibar: %s", pciBarCompatStatus());
 	uint32_t trace = 0;
 	const bool traceArg = PE_parse_boot_argn("rdna4-trace", &trace, sizeof(trace));
 	rdna4TraceLevel = traceArg ? trace : 0;
@@ -2932,6 +3073,8 @@ void pluginStart() {
 		traceEnabled = true;
 	}
 #endif
+	uint32_t kextPollArg = 0;
+	gKextPoll = PE_parse_boot_argn("rdna4-kextpoll", &kextPollArg, sizeof(kextPollArg)) && kextPollArg;
 	computeStage = RDNA4Compute::requestedStage();
 	if (!PE_parse_boot_argn("rdna4-accelcensus", &accelCensus, sizeof(accelCensus)) || accelCensus > 2)
 		accelCensus = 0;
@@ -2947,14 +3090,15 @@ void pluginStart() {
 	Ndrv::vslInit();
 	FBLOG("Lilu plugin started (trace %s, compute stage %u%s%s)", traceEnabled ? "on" : "off",
 	      computeStage, accelCensus ? ", ACCEL CENSUS (emulator only)" : "", pvGpu ? ", FAKE PARAVIRT GPU (VM only)" : "");
-	lilu.onKextLoadForce(&kextIONDRVSupport, 1, processKext, nullptr);
-	lilu.onKextLoadForce(&kextIOGraphics, 1, processGraphics, nullptr);
-	lilu.onKextLoadForce(&kextIOPCIFamily, 1, [](void *, KernelPatcher &, size_t, mach_vm_address_t, size_t) {}, nullptr);   // (its index, for debug.rdna4_hda)
-	lilu.onKextLoadForce(&kextAppleGFXHDA, 1, processGfxHda, nullptr);   // (loads only after debug.rdna4_hda=1)
+	sysctl_register_oid(&sysctl__debug_rdna4_symcheck);
+	rdna4WatchKexts(&kextIONDRVSupport, 1, processKext, nullptr);
+	rdna4WatchKexts(&kextIOGraphics, 1, processGraphics, nullptr);
+	rdna4WatchKexts(&kextIOPCIFamily, 1, [](void *, KernelPatcher &, size_t, mach_vm_address_t, size_t) {}, nullptr);   // (its index, for debug.rdna4_hda)
+	rdna4WatchKexts(&kextAppleGFXHDA, 1, processGfxHda, nullptr);   // (loads only after debug.rdna4_hda=1)
 	RDNA4Accel::start();   // our own accelerator: nothing published unless debug.rdna4_accel=1 (rdna4accel.cpp)
 #ifdef AMDRadeonRDNA4_PVGPU
 	// whether this boot has the fake GPU is only known once NVRAM is (rdna4-trial): the functions are resolved in any case
-	lilu.onKextLoadForce(&kextIOSurface, 1, [](void *, KernelPatcher &patcher, size_t index, mach_vm_address_t address, size_t size) {
+	rdna4WatchKexts(&kextIOSurface, 1, [](void *, KernelPatcher &patcher, size_t index, mach_vm_address_t address, size_t size) {
 		if (index == kextIOSurface.loadIndex)
 			processSurface(patcher, index, address, size);
 	}, nullptr);
@@ -3002,8 +3146,10 @@ void pluginStart() {
 		FBLOG("pvgpu: physmap %s", base && max ? "found" : "NOT found: guest memory through mappings of each page");
 		pvgpu::routeGlPages(patcher);
 #endif
+		if (gKextPoll)
+			kextPollStart(patcher);
 	});
-	if ((gLateNdrv = thread_call_allocate(lateNdrvCheck, nullptr))) {   // ponytail: never freed, it lives for the boot
+	if (!gKextPoll && (gLateNdrv = thread_call_allocate(lateNdrvCheck, nullptr))) {   // ponytail: never freed, it lives for the boot
 		uint64_t deadline;
 		clock_interval_to_deadline(1, kSecondScale, &deadline);   // (the poll: lateNdrvCheck)
 		thread_call_enter_delayed(gLateNdrv, deadline);
@@ -3013,6 +3159,14 @@ void pluginStart() {
 const char *bootargDebug[] { "-rdna4dbg" };
 
 } // namespace
+
+void rdna4WatchKexts(KernelPatcher::KextInfo *infos, size_t num, LiluAPI::t_kextLoaded handler, void *user) {
+	if (!gKextPoll || num > 4 || gWatchCount >= sizeof(gWatches) / sizeof(gWatches[0])) {
+		lilu.onKextLoadForce(infos, num, handler, user);
+		return;
+	}
+	gWatches[gWatchCount++] = { infos, num, handler, user, {}, {} };
+}
 
 #ifdef AMDRadeonRDNA4_PVGPU
 // Called where a surface is needed (our display pipes' transactions): IOSurface is loaded by then (IOAcceleratorFamily2 depends on it).
@@ -3059,7 +3213,9 @@ PluginConfiguration ADDPR(config) {
 	bootargDebug, 1,     // debug args
 	nullptr, 0,          // beta args
 	KernelVersion::BigSur,
-	KernelVersion::Tahoe,
+	// Darwin 26 = macOS 27 (the 0.6.0 milestone, docs/lilu-independence.md section 7): our vendored Lilu headers end at
+	// Tahoe (25). Lilu checks its own bound as well, so a Lilu without Darwin 26 still needs -lilubetaall there.
+	static_cast<KernelVersion>(26),
 	pluginStart,
 };
 

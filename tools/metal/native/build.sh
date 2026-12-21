@@ -7,6 +7,7 @@
 #                                         headers and its Info.plist (version, the kext ABI it was built for)
 #       Frameworks/libvulkan_radeon.dylib RADV, when `make mesa` built it; Resources/radeon_icd.json names it where it is installed
 #       PlugIns/RDNA4VideoDecoders.bundle the VideoToolbox decoder plug-in (H.264, VP9, AV1 on the VCN, motion JPEG on the JPEG decoder)
+#       and the AV1 encoder (RDNA4VTEncoder.mm)
 #       Helpers/                          air2amdgpu (when `make metal-helper` built it), rdna4-run, rdna4-iop, rdna4-logd
 #       Resources/rdna4.metallib          the driver's own functions (rdna4.metal)
 #       Resources/fsr3.metallib           AMD FSR 3.1's upscaler for MetalFX's temporal scaler (tools/gen/build-fsr3.sh)
@@ -53,7 +54,7 @@ p=$c/PlugIns/RDNA4VideoDecoders.bundle/Contents
 mkdir -p "$p/MacOS"
 sed "s/@VERSION@/$version/" tools/metal/native/VTDecoder-Info.plist > "$p/Info.plist"
 clang++ -std=c++17 -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -O2 -Wall -bundle -undefined dynamic_lookup -Ilib/Mesa/include \
-	tools/metal/native/RDNA4VTDecoder.mm tools/metal/native/RDNA4H264.cpp tools/metal/native/RDNA4H264Decoder.mm tools/metal/native/RDNA4VP9.cpp tools/metal/native/RDNA4VP9Decoder.mm tools/metal/native/RDNA4AV1.cpp tools/metal/native/RDNA4VkVideo.mm \
+	tools/metal/native/RDNA4VTDecoder.mm tools/metal/native/RDNA4VTEncoder.mm tools/metal/native/RDNA4Encoder.mm tools/metal/native/RDNA4H264.cpp tools/metal/native/RDNA4H264Decoder.mm tools/metal/native/RDNA4VP9.cpp tools/metal/native/RDNA4VP9Decoder.mm tools/metal/native/RDNA4AV1.cpp tools/metal/native/RDNA4VkVideo.mm \
 	tools/metal/native/RDNA4JPEG.cpp tools/metal/native/RDNA4JpegDecoder.mm \
 	-framework Foundation -framework CoreMedia -framework CoreVideo -framework VideoToolbox -framework IOSurface -framework IOKit -o "$p/MacOS/RDNA4VideoDecoders"
 

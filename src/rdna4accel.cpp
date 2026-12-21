@@ -14,6 +14,7 @@
 //  (IOService::start only) passed on the card on 2026-11-20.
 //
 #include <Headers/kern_api.hpp>
+#include "kextwatch.hpp"
 #include <Headers/kern_patcher.hpp>
 #include <IOKit/IOLib.h>
 #include <IOKit/IODeviceTreeSupport.h>
@@ -927,6 +928,7 @@ uintptr_t writePerformanceStats(OSObject *self, OSDictionary *d, bool reset)
 		putNumber(d, "Fan Speed(RPM)", gStats.s.fanRpm);
 		putNumber(d, "Core Clock(MHz)", gStats.s.gfxClockMHz);
 		putNumber(d, "Memory Clock(MHz)", gStats.s.memoryClockMHz);
+		putNumber(d, "Fabric Clock(MHz)", gStats.ex.avgFclkPostDsMHz);   // (the Infinity Cache runs at it)
 		putNumber(d, "inUseVidMemoryBytes", gStats.heapBytes - gStats.heapFree);
 		putNumber(d, "vramUsedBytes", gStats.heapBytes - gStats.heapFree);   // (the family writes its own inUseVidMemoryBytes after these)
 		putNumber(d, "vramFreeBytes", gStats.heapFree);
@@ -1860,7 +1862,7 @@ void RDNA4Accel::start()
 		gKextPath[k] = kKexts[k].path;
 		gKextInfo[k] = { kKexts[k].bundle, &gKextPath[k], 1, { true }, {}, KernelPatcher::KextInfo::Unloaded };
 	}
-	lilu.onKextLoadForce(gKextInfo, kKextCount, [](void *, KernelPatcher &patcher, size_t index, mach_vm_address_t address, size_t size) {
+	rdna4WatchKexts(gKextInfo, kKextCount, [](void *, KernelPatcher &patcher, size_t index, mach_vm_address_t address, size_t size) {
 		for (uint32_t k = 0; k < kKextCount; k++)
 			if (index == gKextInfo[k].loadIndex)
 				familyLoaded(k, patcher, index, address, size);

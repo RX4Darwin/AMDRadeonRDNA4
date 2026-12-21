@@ -411,6 +411,45 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 	return id == Intrinsic::not_intrinsic ? nullptr : b.CreateIntrinsic(id, {t}, {x, b.getInt32(0)});
 }
 
+// simdgroup_matrix_8x8_multiply_accumulate(A, B, C) = A x B + C, 8x8 matrices spread over the 32 lanes of a SIMD group: a lane's <64 x T>
+// holds its own two elements at 0 and 1 (thread_elements), row fm and columns fn, fn + 1 with fm = 4 b4 + 2 b2 + b1, fn = 4 b3 + 2 b0 for
+// lane bits b4..b0 (Apple's layout, as MLX's steel/gemm/mma.h reads it). Each lane gathers its row of A (4 lanes) and its two columns of
+// B (8 lanes) by shuffles and sums in float: 24 shuffles, 16 FMAs. A, B and C may be float, half or bfloat (D is C's type). ponytail:
+// shuffles, not gfx12's WMMA; WMMA (16x16 tiles) when GEMM speed matters.
+static Value *matrixMultiplyAccumulate(IRBuilder<> &b, CallInst *c) {
+	Type *f32 = b.getFloatTy();
+	Value *lane = b.CreateIntrinsic(Intrinsic::amdgcn_mbcnt_lo, {}, {b.getInt32(-1), b.getInt32(0)});
+	auto bit = [&](Value *v, unsigned k) { return b.CreateAnd(b.CreateLShr(v, k), 1); };
+	Value *fm = b.CreateOr(b.CreateOr(b.CreateShl(bit(lane, 4), 2), b.CreateShl(bit(lane, 2), 1)), bit(lane, 1));
+	Value *pair = b.CreateOr(b.CreateShl(bit(lane, 3), 1), bit(lane, 0));   // fn / 2
+	auto laneOf = [&](Value *row, Value *p) {   // the lane holding (row, columns 2p and 2p + 1)
+		Value *l = b.CreateShl(b.CreateLShr(row, 2), 4);
+		l = b.CreateOr(l, b.CreateShl(b.CreateLShr(p, 1), 3));
+		l = b.CreateOr(l, b.CreateShl(bit(row, 1), 2));
+		l = b.CreateOr(l, b.CreateShl(b.CreateAnd(row, 1), 1));
+		return b.CreateOr(l, b.CreateAnd(p, 1));
+	};
+	auto element = [&](Value *m, unsigned e) -> Value * {   // a lane's own element e, as float
+		Value *x = b.CreateExtractElement(m, uint64_t(e));
+		return x->getType()->isFloatTy() ? x : b.CreateFPExt(x, f32);
+	};
+	auto from = [&](Value *x, Value *l) { return b.CreateIntrinsic(Intrinsic::amdgcn_wave_shuffle, {f32}, {x, l}); };
+	Value *a[2] = {element(c->getArgOperand(0), 0), element(c->getArgOperand(0), 1)};
+	Value *bm[2] = {element(c->getArgOperand(1), 0), element(c->getArgOperand(1), 1)};
+	Value *d[2] = {element(c->getArgOperand(2), 0), element(c->getArgOperand(2), 1)};
+	for (unsigned k = 0; k < 8; k++) {
+		Value *ak = from(a[k & 1], laneOf(fm, b.getInt32(k / 2)));   // A[fm][k]
+		Value *holder = laneOf(b.getInt32(k), pair);                  // B[k][fn], B[k][fn + 1]
+		for (unsigned e = 0; e < 2; e++)
+			d[e] = b.CreateIntrinsic(Intrinsic::fma, {f32}, {ak, from(bm[e], holder), d[e]});
+	}
+	auto *vt = cast<FixedVectorType>(c->getType());
+	Value *r = PoisonValue::get(vt);
+	for (unsigned e = 0; e < 2; e++)
+		r = b.CreateInsertElement(r, vt->getElementType()->isFloatTy() ? d[e] : b.CreateFPTrunc(d[e], vt->getElementType()), uint64_t(e));
+	return r;
+}
+
 // What AIR leaves in the inlined kernel that AMDGPU does not take, rewritten; the reason when something cannot be.
 //  - AIR's constant address space (2) is AMDGPU's GDS: constant buffers become global memory (1) again.
 //  - local arrays: AMDGPU's allocas live in address space 5 (private), seen through a flat pointer.
@@ -794,11 +833,12 @@ static std::string legalize(Function &k) {
 		{"add", AtomicRMWInst::Add}, {"sub", AtomicRMWInst::Sub}, {"and", AtomicRMWInst::And}, {"or", AtomicRMWInst::Or},
 		{"xor", AtomicRMWInst::Xor}, {"xchg", AtomicRMWInst::Xchg}, {"min.s", AtomicRMWInst::Min}, {"max.s", AtomicRMWInst::Max},
 		{"min.u", AtomicRMWInst::UMin}, {"max.u", AtomicRMWInst::UMax}};
-	for (Instruction &i : instructions(k)) {
-		auto *c = dyn_cast<CallInst>(&i);
-		Function *f = c ? c->getCalledFunction() : nullptr;
-		if (!f || !f->getName().starts_with("air."))
-			continue;
+	SmallVector<CallInst *, 64> airCalls;   // (taken first: an explicit-LOD sample splits its block, perLevel)
+	for (Instruction &i : instructions(k))
+		if (auto *c = dyn_cast<CallInst>(&i); c && c->getCalledFunction() && c->getCalledFunction()->getName().starts_with("air."))
+			airCalls.push_back(c);
+	for (CallInst *c : airCalls) {
+		Function *f = c->getCalledFunction();
 		StringRef name = f->getName().drop_front(4);
 		const bool fast = name.consume_front("fast_");
 		IRBuilder<> b(c);
@@ -862,6 +902,33 @@ static std::string legalize(Function &k) {
 			Value *at = b.CreateSelect(b.CreateICmpEQ(level, b.getInt32(0)), b.getInt32(0), past);
 			return descriptor(b.CreateGEP(b.getInt8Ty(), texture, b.CreateSExt(at, b.getInt64Ty())), 8);
 		};
+		// sampleAt(level) for a level that may differ between a wave's lanes, one level at a time: each pass takes the first remaining
+		// lane's level (readfirstlane), so the level's T# is loaded as a scalar, and samples for the lanes at that level. Left to the
+		// backend, the per-lane T# became a waterfall loop around the sample that SIWholeQuadMode then broke: it saved EXEC for WQM right
+		// after the loop, where EXEC is 0, and later restored that 0, so the rest of the shader ran for no lane (Core Animation's Lanczos
+		// downscale: a Dock icon gone while its menu was open, issue #131).
+		auto perLevel = [&](Value *level, function_ref<Value *(Value *)> sampleAt) -> Value * {
+			BasicBlock *head = b.GetInsertBlock();
+			BasicBlock *after = head->splitBasicBlock(b.GetInsertPoint(), "level.after");
+			BasicBlock *loop = BasicBlock::Create(ctx, "level.loop", &k, after), *one = BasicBlock::Create(ctx, "level.one", &k, after);
+			BasicBlock *next = BasicBlock::Create(ctx, "level.next", &k, after);
+			head->getTerminator()->setSuccessor(0, loop);
+			b.SetInsertPoint(loop);
+			Value *first = b.CreateIntrinsic(Intrinsic::amdgcn_readfirstlane, {b.getInt32Ty()}, {level});
+			Value *mine = b.CreateICmpEQ(level, first);
+			b.CreateCondBr(mine, one, next);
+			b.SetInsertPoint(one);
+			Value *texel = sampleAt(first);
+			BasicBlock *sampled = b.GetInsertBlock();
+			b.CreateBr(next);
+			b.SetInsertPoint(next);
+			PHINode *got = b.CreatePHI(texel->getType(), 2);
+			got->addIncoming(PoisonValue::get(texel->getType()), loop);
+			got->addIncoming(texel, sampled);
+			b.CreateCondBr(mine, after, loop);
+			b.SetInsertPoint(after, after->begin());
+			return got;
+		};
 		// An explicit LOD sampled as levels floor(lod) and the next, each at its level 0, blended by the LOD's fraction (a linear mip filter).
 		// ponytail: always blended (a nearest mip filter too), the sampler's LOD clamps ignored.
 		auto sampleLevels = [&](Value *lod, function_ref<Value *(Value *)> sampleAt) {
@@ -871,7 +938,7 @@ static std::string legalize(Function &k) {
 			Value *whole = b.CreateUnaryIntrinsic(Intrinsic::floor, l), *fraction = b.CreateFSub(l, whole);
 			Value *l0 = b.CreateFPToUI(whole, b.getInt32Ty());
 			Value *l1 = b.CreateBinaryIntrinsic(Intrinsic::umin, b.CreateAdd(l0, b.getInt32(1)), b.getInt32(RDNA4_MTLC_LEVELS - 1));
-			Value *s0 = sampleAt(l0), *s1 = sampleAt(l1);
+			Value *s0 = perLevel(l0, sampleAt), *s1 = perLevel(l1, sampleAt);
 			return b.CreateFAdd(s0, b.CreateFMul(b.CreateFSub(s1, s0), b.CreateVectorSplat(4, fraction)));
 		};
 		// What a texture call returns: {texel, i8 0}, or in older AIR the texel alone (a game's shaders, macOS 10.11 AIR,
@@ -1418,6 +1485,8 @@ static std::string legalize(Function &k) {
 			r = packOp(b, op, c);
 			if (!r)
 				return f->getName().str() + " is not supported yet";
+		} else if (name.starts_with("simdgroup_matrix_8x8_multiply_accumulate.")) {
+			r = matrixMultiplyAccumulate(b, c);
 		} else if (op.starts_with("simd_") || op == "quad_shuffle_xor" || op == "quad_broadcast") {   // (a quad's xor: index 0-3 keeps the lane in its quad)
 			r = simdOp(b, op, c);
 			if (!r)
@@ -1862,6 +1931,26 @@ static void guardNullLoads(Function &k, unsigned tableArg) {
 // no store to memory a device sees can reach it: not earlier in its own block (no branch goes around it) and not in any block a path from
 // it arrives from (a loop's own store reaches every barrier of the loop). Attached after the optimiser, so that the optimiser itself never
 // moves a global load across a barrier that is still a workgroup one. RDNA4_AIR2AMDGPU_LOCAL_BARRIER=0: none relaxed.
+// Whether a kernel reads or writes LDS (threadgroup memory).
+static bool accessesLds(Function &k) {
+	for (Instruction &i : instructions(k)) {
+		unsigned as = ~0u;
+		if (auto *l = dyn_cast<LoadInst>(&i))
+			as = l->getPointerAddressSpace();
+		else if (auto *st = dyn_cast<StoreInst>(&i))
+			as = st->getPointerAddressSpace();
+		else if (auto *m = dyn_cast<MemIntrinsic>(&i))
+			as = m->getDestAddressSpace();
+		else if (auto *r = dyn_cast<AtomicRMWInst>(&i))
+			as = r->getPointerAddressSpace();
+		else if (auto *x = dyn_cast<AtomicCmpXchgInst>(&i))
+			as = x->getPointerAddressSpace();
+		if (as == 3)
+			return true;
+	}
+	return false;
+}
+
 static void relaxLocalBarriers(Function &k) {
 	const char *off = getenv("RDNA4_AIR2AMDGPU_LOCAL_BARRIER");
 	if (off && off[0] && !atoi(off))
@@ -1902,24 +1991,10 @@ static void relaxLocalBarriers(Function &k) {
 		return true;
 	};
 	SmallVector<FenceInst *, 8> fences;
-	bool lds = false;
-	for (Instruction &i : instructions(k)) {
+	for (Instruction &i : instructions(k))
 		if (auto *f = dyn_cast<FenceInst>(&i); f && f->getSyncScopeID() == wg)
 			fences.push_back(f);
-		unsigned as = ~0u;
-		if (auto *l = dyn_cast<LoadInst>(&i))
-			as = l->getPointerAddressSpace();
-		else if (auto *st = dyn_cast<StoreInst>(&i))
-			as = st->getPointerAddressSpace();
-		else if (auto *m = dyn_cast<MemIntrinsic>(&i))
-			as = m->getDestAddressSpace();
-		else if (auto *r = dyn_cast<AtomicRMWInst>(&i))
-			as = r->getPointerAddressSpace();
-		else if (auto *x = dyn_cast<AtomicCmpXchgInst>(&i))
-			as = x->getPointerAddressSpace();
-		lds |= as == 3;
-	}
-	if (fences.empty() || !lds)   // (no LDS: such a barrier could only order memory a device sees)
+	if (fences.empty() || !accessesLds(k))   // (no LDS: such a barrier could only order memory a device sees)
 		return;
 	// The blocks a path from a visible write arrives at: its successors', through the CFG, loops included.
 	SmallPtrSet<const BasicBlock *, 32> written;
@@ -2026,6 +2101,11 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 	for (GlobalVariable &g : m.globals())
 		if (g.getAddressSpace() == 3 && g.hasInitializer() && !isa<UndefValue>(g.getInitializer()))
 			g.setInitializer(UndefValue::get(g.getValueType()));
+	// ... and 16-byte aligned (AIR says the element's): the backend then reads four consecutive words with one ds_load_b128, not two
+	// ds_load_2addr_b32 (a tiled GEMM's row of its LDS tile, 2026-12-21)
+	for (GlobalVariable &g : m.globals())
+		if (g.getAddressSpace() == 3 && g.getAlign().valueOrOne() < Align(16) && m.getDataLayout().getTypeAllocSize(g.getValueType()) >= 16)
+			g.setAlignment(Align(16));
 	for (bool again = true; again;) {
 		again = false;
 		for (Instruction &i : instructions(*entry))
@@ -2081,7 +2161,10 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 		if (!pal)
 			topt.NoTrappingFPMath = true;
 	}
-	std::unique_ptr<TargetMachine> tm(target->createTargetMachine(triple, "gfx1201", "", topt, std::nullopt, std::nullopt,
+	// A kernel that uses LDS runs a workgroup's waves on one CU (WGP_MODE 0), as RADV runs it: LDS spread over a WGP's two CUs made a
+	// tiled GEMM 1.4x slower (2026-12-21). (Compiled so too: the backend then knows the waves share one L0.)
+	const std::string cuMode = !pal && accessesLds(*entry) ? "+cumode" : "";
+	std::unique_ptr<TargetMachine> tm(target->createTargetMachine(triple, "gfx1201", cuMode, topt, std::nullopt, std::nullopt,
 	                                                              pal ? CodeGenOptLevel::Default : CodeGenOptLevel::Aggressive));
 	if (!pal && denormsDisable)
 		entry->addFnAttr("denormal-fp-math-f32", "preserve-sign,preserve-sign");
@@ -2284,7 +2367,7 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 		std::string desc;
 		uint32_t scratch = 0, rsrc1 = 0, props = 0;
 		if (kernelDesc(*entry, object, scratch, rsrc1, props, desc) && !scratch && (rsrc1 & 0x3fu) <= 3u) {
-			std::unique_ptr<TargetMachine> tm64(target->createTargetMachine(triple, "gfx1201", "+wavefrontsize64", topt, std::nullopt, std::nullopt,
+			std::unique_ptr<TargetMachine> tm64(target->createTargetMachine(triple, "gfx1201", "+wavefrontsize64" + (cuMode.empty() ? "" : "," + cuMode), topt, std::nullopt, std::nullopt,
 			                                                              CodeGenOptLevel::Aggressive));
 			SmallVector<char, 0> object64;
 			bool emitted = false;

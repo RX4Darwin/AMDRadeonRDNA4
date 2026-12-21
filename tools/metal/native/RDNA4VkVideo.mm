@@ -139,8 +139,8 @@ bool initLocked() {
 		                     VK_KHR_VIDEO_DECODE_H264_EXTENSION_NAME, VK_KHR_VIDEO_DECODE_H265_EXTENSION_NAME,
 		                     VK_KHR_VIDEO_DECODE_AV1_EXTENSION_NAME, "VK_KHR_video_decode_vp9", VK_KHR_VIDEO_ENCODE_QUEUE_EXTENSION_NAME,
 		                     VK_KHR_VIDEO_ENCODE_H264_EXTENSION_NAME, VK_KHR_VIDEO_ENCODE_H265_EXTENSION_NAME,
-		                     VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME };
-	const char *extensions[10];
+		                     VK_KHR_VIDEO_ENCODE_AV1_EXTENSION_NAME, VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME };
+	const char *extensions[11];
 	uint32_t extensionCount = 0;
 	for (const char *e : wanted)
 		for (uint32_t i = 0; i < haveCount; i++)

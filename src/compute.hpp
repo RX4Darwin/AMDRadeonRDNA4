@@ -1019,6 +1019,7 @@ public:
 	IOReturn allocLocked(const void *owner, uint64_t bytes, uint64_t &handle, uint64_t &gpu);
 	IOReturn rtAllocHost(const void *owner, task_t task, uint64_t bytes, uint64_t flags,
 	                     uint64_t &handle, uint64_t &gpu, uint64_t &user);
+	IOReturn rtAllocVramCpu(const void *owner, task_t task, uint64_t bytes, uint64_t &handle, uint64_t &gpu, uint64_t &user);
 	// Pages that are not the runtime's (the paravirtual host's guest memory, pvgpu.cpp) at a fresh GPU VA of the client, by bus address; rtFree
 	// unmaps them. The caller keeps the pages alive meanwhile.
 	// A page-aligned range of the client's own memory into its GPU address space (an IOSurface's: the native Metal device's drawables).
@@ -1182,6 +1183,7 @@ private:
 		IODMACommand *hostDma { nullptr };
 		IOMemoryMap *hostMap { nullptr };
 		uint64_t    hostUser { 0 };
+		IOMemoryMap *vramMap { nullptr };      // RDNA4_HOST_VRAM: the device memory's BAR0 range in the owner's task
 	};
 	struct RtProgram { const void *owner; uint64_t offset, va; CodeObj::Kernel k; uint16_t gen; uint64_t vaBytes; };
 	// Sparse page tables (rdna4-vmshared=2; ptpages.hpp, gpuvmtable.hpp): root, PDB1, PDB0 and PT pages exist only where VA is mapped, so a client's VA
@@ -1480,6 +1482,7 @@ private:
 	static void releaseDetachedHost(DetachedHost &detached);
 	void releaseHost(RtBuffer &buffer);
 	void leakHost(RtBuffer &buffer);
+	static void dropVramMap(RtBuffer &buffer);
 	void retireIbFences(RtClient &client);
 	IOReturn submitIbLocked(RtClient &client, uint64_t ibVa, uint64_t dwords, uint64_t &fence);
 	// W12k (runtime.cpp): the client side of the gfx ring. The kernel's own gfx users (stageGfxRing/stageGfxDraw, gfxPark) run on the

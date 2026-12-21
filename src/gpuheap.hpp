@@ -28,8 +28,9 @@ public:
 	// `mapBytes`. A heap without a map is empty.
 	void init(uint64_t base, uint64_t size, uint32_t granule, uint8_t *map, uint32_t mapBytes);
 
-	// Granule-aligned offset of a new allocation of at least `bytes` (> 0).
-	bool alloc(uint64_t bytes, uint64_t &offset);
+	// Granule-aligned offset of a new allocation of at least `bytes` (> 0); with `align` (a power of two above the granule), an
+	// offset that is a multiple of it.
+	bool alloc(uint64_t bytes, uint64_t &offset, uint64_t align = 0);
 
 	// Allocate exactly [offset, offset + bytes) (granule-aligned offset, bytes > 0); false if any of it is taken
 	// or outside the heap. For memory that must stay out of a heap made anew.

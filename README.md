@@ -70,6 +70,7 @@ froze the machine at `ODM_MEM_PWR_CTRL2`; the kext never reads it, and `docs/emu
 
 | macOS | Status |
 |---|---|
+| <sub>macOS 27 (x86_64 kernel, e.g. Liberator)</sub> | <sub>**Not run yet** (the 0.6.0 goal). The kext accepts Darwin 26; Lilu itself needs `-lilubetaall` there until a Lilu release supports it.</sub> |
 | <sub>**Tahoe 26.6.2**</sub> | <sub>**Tested**: the main test system. Everything in *Features* runs here, Metal, OpenGL and Vulkan included.</sub> |
 | <sub>Tahoe 26.7.2 - 26.7.4</sub> | <sub>**Reported by users**: the desktop on the driver's accelerator on RX 9070 XTs (26.7.3, issues #23 and #40 and a contributor's PRs), an RX 9070 (26.7.3, issues #106 and #124), an RX 9070 GRE (26.7.2, issue #10); an RX 9060 XT's displays (26.7.4, issue #127) and bring-up (26.7.2, issue #42). Not run here.</sub> |
 | <sub>Tahoe 26.0 - 26.6.1, 26.8 and later</sub> | <sub>**Needs testing.** The displays and compute should run as on 26.6.2. OpenGL on the card needs Tahoe 26.6.2's renderer (the kext patches it as it loads; any other version stays in software), and the driver's IOSurface lookup follows 26.6.2's IOSurface internals.</sub> |
@@ -187,6 +188,15 @@ sysctl debug.rdna4_n48nmes=1` (or `rdna4-n48nmes`) gives Vulkan apps MES queues 
 `rdna4-run` and `librdna4` run gfx1201 kernels (as clang builds them) on the card from programs run as root: buffers
 in VRAM, DMA transfers, a 3-D dispatch, each client in an address space of its own. SGEMM at 10-12 TFLOPS, the matrix
 units (WMMA) at 53 TFLOPS in FP16. See *Compute runtime* below.
+
+### Machine learning (MLX)
+
+**Experimental, not in a release yet.** Apple's [MLX](https://github.com/ml-explore/mlx), built for x86_64 with its Metal
+backend on (one line of its `CMakeLists.txt`), runs on the driver's Metal device: element-wise maths, reductions,
+softmax, sorting, RMS norm, RoPE, matrix multiply and scaled dot-product attention all match MLX on the CPU
+(`test/mlx-ops.cpp`). Matrix multiplies use SIMD-group shuffles for now, not the card's matrix units, so they are slow
+(about 0.6 TFLOPS in FP32), and repeated 4096x4096 multiplies can hang the card until a reboot (being investigated).
+MLX's random numbers (`mx.random`) do not translate yet.
 
 ### Power
 
@@ -307,7 +317,7 @@ driver from the package. Then enable the kext and install the package.
 | `boot-args` | `amfi_get_out_of_my_way=0x1` (or AMFIPass), no old `rdna4-*` options | The defaults need no driver options |
 | `NVRAM → Delete → 7C436110-AB2A-4BBB-A880-FE41995C9F82` | list `boot-args` and `csr-active-config` | Otherwise OpenCore keeps the stored value and logs `ignored, exists` |
 | BIOS | Above 4G Decoding on, CSM off | The card's apertures need it |
-| Resizable BAR | On or off in the BIOS. With it on, `Booter → Quirks → ResizeAppleGpuBars` = `10` (1 GiB; `0` gives 256 MiB) | macOS gives a VRAM BAR above 1 GiB no address: with `-1` and Resizable BAR on there is no desktop. 256 MiB and 1 GiB are tested |
+| Resizable BAR | On or off in the BIOS. With it on, `Booter → Quirks → ResizeAppleGpuBars` = `-1` (the full 16 GiB) on macOS 26.5 and 26.6, `10` (1 GiB) on others; `0` gives 256 MiB | Apple's PCI driver caps a BAR at 1 GiB; the kext lifts that cap on macOS 26.5 and 26.6 (`rdna4-rebar=0` leaves it). Elsewhere `-1` with Resizable BAR on leaves no desktop. With the full BAR, upload buffers live in VRAM. 256 MiB, 1 GiB and 16 GiB are tested |
 | USB | A port map (on Tahoe, USBToolBox 1.2.0 or newer) | Without one the keyboard and mouse may not work at all |
 | System sleep | If USB does not wake the machine: USBWakeFixup and an `SSDT-USBW` for your board's GPE | Some boards wake USB through a GPE nothing claims (GPE 8 on the main test system) |
 
@@ -446,7 +456,7 @@ Diagnostics and experiments (`rdna4-modedump`, `rdna4-dmubping`, `rdna4-dmubhist
 `rdna4-ihdump`, `rdna4-ih`, `rdna4-pspdump`, `rdna4-dptrain`, `rdna4-wakediff`, `rdna4-clocks`, `rdna4-coldprobe`,
 `rdna4-lutbypass`, `rdna4-8bpc`, `rdna4-pm`, `rdna4-sleeptest`, `rdna4-gfx*`, `rdna4-vm-*`, `rdna4-cursor*`,
 `rdna4-pvgpu-class`, `rdna4-pvgpu-match`, `rdna4-accelcensus`, `rdna4-dscboot`, `rdna4-flip`, `rdna4-vbl`,
-`rdna4-faultpage`, `rdna4-sleepkeep`, `rdna4-sleepabort`, `rdna4-steptrace`, `rdna4-ndrvdelay`, `rdna4-jpegprobe`,
+`rdna4-faultpage`, `rdna4-sleepkeep`, `rdna4-sleepabort`, `rdna4-steptrace`, `rdna4-ndrvdelay`, `rdna4-kextpoll`, `rdna4-jpegprobe`,
 `rdna4-vpanub`, `rdna4-vrambench`, `rdna4-vrrprobe`, `rdna4-nativeapps`, ...) are described where they are used in `src/` and
 in `docs/` ([docs/index.md](docs/index.md)).
 

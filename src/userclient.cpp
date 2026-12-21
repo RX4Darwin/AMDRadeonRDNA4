@@ -179,7 +179,7 @@ const IOExternalMethodDispatch RDNA4ComputeClient::kMethods[kRDNA4MethodCount] =
 	{ sWaitPresent,  2,        0,                          1,           0 },
 	{ sSubmitIb,   3,          0,                          1,           0 },
 	{ sWaitFence,  2,          0,                          1,           0 },
-	{ sSensorsEx,  0,          0,                          0,           sizeof(RDNA4SensorsEx) },
+	{ sSensorsEx,  0,          0,                          0,           kIOUCVariableStructureSize },
 	{ sSubmitGfxIb, 3,         0,                          1,           0 },
 	{ sWaitGfxFence, 2,        0,                          1,           0 },
 	{ sImportHost, 3,          0,                          2,           0 },
@@ -244,9 +244,13 @@ IOReturn RDNA4ComputeClient::sSensors(OSObject *t, void *, IOExternalMethodArgum
 }
 
 IOReturn RDNA4ComputeClient::sSensorsEx(OSObject *t, void *, IOExternalMethodArguments *a) {
-	if (!a->structureOutput || a->structureOutputSize != sizeof(RDNA4SensorsEx))
+	// The current struct, or the one before the clocks were appended (an older rdna4-run): the first part of it.
+	if (!a->structureOutput || (a->structureOutputSize != sizeof(RDNA4SensorsEx) && a->structureOutputSize != RDNA4_SENSORS_EX_V1_SIZE))
 		return kIOReturnBadArgument;
-	return self(t)->compute->rtSensorsEx(t, *static_cast<RDNA4SensorsEx *>(a->structureOutput));
+	RDNA4SensorsEx s {};
+	const IOReturn r = self(t)->compute->rtSensorsEx(t, s);
+	memcpy(a->structureOutput, &s, a->structureOutputSize);
+	return r;
 }
 
 IOReturn RDNA4ComputeClient::sSleepTest(OSObject *t, void *, IOExternalMethodArguments *a) {
