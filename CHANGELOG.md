@@ -5,6 +5,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.5.9 (on `next`, no number yet)
 
+- **Safari plays 4K60 video without dropping frames again.** Since 0.5.6 every app with a window waited up to a refresh
+  whenever AppKit asked about an image queue, because the GL swap wait from #45 was installed in every process; Safari
+  dropped about 64 % of a 4K60 HEVC video's frames. The wait now applies only inside a GL window's swap. Card-run on
+  Tahoe 26.6.2 (0 of 1681 frames dropped); Mixxx keeps the hook, its swap timing not re-measured.
+
 ## 0.5.9 (2026-12-20)
 
 **In short** (on the RX 9070 XT, macOS Tahoe 26.6.2, Samsung 4K144 over DSC and Lenovo 1080p144, unless a line says otherwise).
