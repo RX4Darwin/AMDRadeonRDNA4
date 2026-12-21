@@ -1,6 +1,6 @@
 <div align="center">
 
-[English](README.md) | [Français](docs/translations/README.fr.md) | [Deutsch](docs/translations/README.de.md) | [Русский](docs/translations/README.ru.md) | [简体中文](docs/translations/README.zh-CN.md) | [日本語](docs/translations/README.ja.md)
+[English](README.md) | [Français](docs/translations/README.fr.md) | [Deutsch](docs/translations/README.de.md) | [Русский](docs/translations/README.ru.md) | [简体中文](docs/translations/README.zh-CN.md) | [日本語](docs/translations/README.ja.md) | [한국어](docs/translations/README.ko.md) | [조선말](docs/translations/README.ko-KP.md)
 
 # AMDRadeonRDNA4
 
