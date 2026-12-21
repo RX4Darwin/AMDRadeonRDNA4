@@ -3,7 +3,15 @@
 What each version adds, and what of it has run on the card (RX 9070 XT, macOS Big Sur 11.6.6 unless a line says
 otherwise). The newest version is on top. How versions and branches work is in `CONTRIBUTING.md`.
 
-## After 0.5.9 (on `next`, no number yet)
+## 0.5.10 (2026-12-21)
+
+**In short** (on the RX 9070 XT, macOS Tahoe 26.6.2, unless a line says otherwise). Dock icons no longer vanish while their menu
+is open (#131). The full 16 GiB VRAM BAR works with `ResizeAppleGpuBars` at `-1`, and write-only upload buffers live in VRAM through
+it. Draws cost much less on the CPU (1000 draws in a pass: 2.3 µs a draw before, 1.05-1.1 µs now; vkQuake2 127-130 -> 157-161 fps),
+command buffers finish in 1.3 µs instead of 12.6, and Metal kernels with threadgroup memory run up to 1.6 times faster. Hardware AV1
+encoding, screen recordings encoded on the card, faster large buffer copies, and MLX starting on the card (experimental). Safari
+plays 4K60 video without dropping frames again. The release build ran on the card before publishing.
+
 
 - **Hardware AV1 encoding.** Apps that ask VideoToolbox for AV1 (`av01`) now get the card's VCN 5 encoder: 8-bit 4:2:0, at
   the bitrate or quality asked, MP4/MOV-ready with an `av1C` description. 1080p encodes at about 500 fps on the RX 9070 XT.
