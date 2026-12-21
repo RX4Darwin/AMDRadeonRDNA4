@@ -3,7 +3,8 @@
 // Medians over 3 warm-up + 7 measured rounds. Bandwidth counts bytes read + bytes written. Run on the card:
 //
 //   clang -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -framework Metal -framework Foundation test/metal-bench.m -o metal-bench
-//   metal-bench [only=<name>] [rounds=N]   (N measured rounds, 7 by default: more to profile one test)
+//   metal-bench [only=<name>] [rounds=N] [private]   (N measured rounds, 7 by default: more to profile one test;
+//   private: the GEMMs read and write Private (VRAM) buffers instead of Shared ones)
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 #include <mach/mach_time.h>
@@ -63,16 +64,27 @@ static NSString *const kSource = @
 	"kernel void gemm_f16(device const half *a [[buffer(0)]], device const half *b [[buffer(1)]], device half *c [[buffer(2)]],\n"
 	"                     constant uint &n [[buffer(3)]], uint2 g [[thread_position_in_grid]], uint2 l [[thread_position_in_threadgroup]])\n"
 	"{ threadgroup half ta[256], tb[256]; gemm(a, b, c, n, ta, tb, g, l); }\n"
+	// Peak arithmetic: 8 independent FMA chains of 512 steps a thread, no memory traffic but one store.
+	"kernel void alu(device float *o [[buffer(0)]], uint i [[thread_position_in_grid]]) {\n"
+	"  float a0 = i, a1 = a0 + 1, a2 = a0 + 2, a3 = a0 + 3, a4 = a0 + 4, a5 = a0 + 5, a6 = a0 + 6, a7 = a0 + 7;\n"
+	"  for (int k = 0; k < 512; k++) { a0 = fma(a0, 0.999f, 0.5f); a1 = fma(a1, 0.999f, 0.5f); a2 = fma(a2, 0.999f, 0.5f);\n"
+	"    a3 = fma(a3, 0.999f, 0.5f); a4 = fma(a4, 0.999f, 0.5f); a5 = fma(a5, 0.999f, 0.5f); a6 = fma(a6, 0.999f, 0.5f);\n"
+	"    a7 = fma(a7, 0.999f, 0.5f); }\n"
+	"  o[i] = a0 + a1 + a2 + a3 + a4 + a5 + a6 + a7; }\n"
 	"struct V { float4 p [[position]]; };\n"
 	"vertex V vtx(uint v [[vertex_id]], constant float2 &o [[buffer(0)]])\n"
 	"{ V r; r.p = float4(float2((v & 1) ? 0.01 : -0.01, (v & 2) ? 0.01 : -0.01) + o, 0, 1); return r; }\n"
 	"fragment half4 frag() { return half4(1, 0.5, 0, 1); }\n";
+
+static bool gPrivate;
 
 int main(int argc, char **argv) {
 	@autoreleasepool {
 		for (int i = 1; i < argc; i++)
 			if (!strncmp(argv[i], "only=", 5))
 				gOnly = argv[i] + 5;
+			else if (!strcmp(argv[i], "private"))
+				gPrivate = true;
 			else if (!strncmp(argv[i], "rounds=", 7))
 				gRounds = atoi(argv[i] + 7) > 0 && atoi(argv[i] + 7) <= 1000 ? atoi(argv[i] + 7) : 7;
 		const double c0 = cpuSeconds(), t0 = now();
@@ -115,9 +127,15 @@ int main(int argc, char **argv) {
 		}
 
 		id<MTLComputePipelineState> copy = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"copy4"] error:&err];
+		// The sweep_* sizes: copies whose two buffers fit the 8 MiB L2, the 64 MiB Infinity Cache (MALL), or neither.
 		const struct { const char *name; size_t bytes; int n; } computes[] = { { "compute_100x4MiB", 4 << 20, 100 },
-			                                                                     { "compute_10x256MiB", 256 << 20, 10 } };
-		for (int k = 0; k < 2; k++) {
+			                                                                     { "compute_10x256MiB", 256 << 20, 10 },
+			                                                                     { "sweep_2MiB", 2 << 20, 100 },  { "sweep_8MiB", 8 << 20, 50 },
+			                                                                     { "sweep_16MiB", 16 << 20, 50 }, { "sweep_24MiB", 24 << 20, 40 },
+			                                                                     { "sweep_48MiB", 48 << 20, 20 }, { "sweep_128MiB", 128 << 20, 10 } };
+		for (int k = 0; k < (int)(sizeof computes / sizeof *computes); k++) {
+			if (!strncmp(computes[k].name, "sweep", 5) && !(gOnly && strstr(computes[k].name, gOnly)))
+				continue;   // (only when asked: only=sweep)
 			if (!want(computes[k].name))
 				continue;
 			const size_t bytes = computes[k].bytes;
@@ -237,6 +255,28 @@ int main(int argc, char **argv) {
 			       median(v, kRounds) * 1e3, cpu / kRounds * 1e3, median(v, kRounds) / draws[k] * 1e6);
 		}
 
+		if (want("alu")) {   // what the queue gets of the shader array: 64 CUs x 64 FMA lanes x ~3 GHz is ~25 TFLOP/s without dual issue
+			id<MTLComputePipelineState> p = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"alu"] error:&err];
+			const NSUInteger threads = 1u << 22;
+			id<MTLBuffer> o = [dev newBufferWithLength:threads * 4 options:MTLResourceStorageModePrivate];
+			double v[1000];
+			for (int r = 0; r < kWarm + kRounds; r++) {
+				const double s = now();
+				id<MTLCommandBuffer> cb = [q commandBuffer];
+				id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+				[e setComputePipelineState:p];
+				[e setBuffer:o offset:0 atIndex:0];
+				[e dispatchThreads:MTLSizeMake(threads, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+				[e endEncoding];
+				[cb commit];
+				[cb waitUntilCompleted];
+				if (r >= kWarm)
+					v[r - kWarm] = gpuTime(cb, now() - s);
+			}
+			const double t = median(v, kRounds);
+			printf("%-22s %8.2f TFLOP/s (%.3f ms, %lu threads x 4096 FMA)\n", "alu", 2.0 * 4096 * threads / t / 1e12, t * 1e3, (unsigned long)threads);
+		}
+
 		const char *gemms[] = { "gemm_f32", "gemm_f16" };
 		for (int k = 0; k < 2; k++) {
 			if (!want(gemms[k]))
@@ -247,6 +287,12 @@ int main(int argc, char **argv) {
 			id<MTLBuffer> a = [dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
 			id<MTLBuffer> b = [dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
 			id<MTLBuffer> c = [dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+			id<MTLBuffer> ga = a, gb = b, gc = c;   // what the kernel reads and writes: Shared, or Private copies
+			if (gPrivate) {
+				ga = [dev newBufferWithLength:bytes options:MTLResourceStorageModePrivate];
+				gb = [dev newBufferWithLength:bytes options:MTLResourceStorageModePrivate];
+				gc = [dev newBufferWithLength:bytes options:MTLResourceStorageModePrivate];
+			}
 			for (size_t i = 0; i < (size_t)n * n; i++) {   // A = 1, B = identity: C must equal A
 				const float av = (float)(i % 7), bv = (i / n == i % n) ? 1.0f : 0.0f;
 				if (k)
@@ -254,14 +300,23 @@ int main(int argc, char **argv) {
 				else
 					((float *)a.contents)[i] = av, ((float *)b.contents)[i] = bv;
 			}
+			if (gPrivate) {
+				id<MTLCommandBuffer> cb = [q commandBuffer];
+				id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+				[bl copyFromBuffer:a sourceOffset:0 toBuffer:ga destinationOffset:0 size:bytes];
+				[bl copyFromBuffer:b sourceOffset:0 toBuffer:gb destinationOffset:0 size:bytes];
+				[bl endEncoding];
+				[cb commit];
+				[cb waitUntilCompleted];
+			}
 			for (int r = 0; r < kWarm + kRounds; r++) {
 				const double s = now();
 				id<MTLCommandBuffer> cb = [q commandBuffer];
 				id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
 				[e setComputePipelineState:p];
-				[e setBuffer:a offset:0 atIndex:0];
-				[e setBuffer:b offset:0 atIndex:1];
-				[e setBuffer:c offset:0 atIndex:2];
+				[e setBuffer:ga offset:0 atIndex:0];
+				[e setBuffer:gb offset:0 atIndex:1];
+				[e setBuffer:gc offset:0 atIndex:2];
 				[e setBytes:&n length:sizeof n atIndex:3];
 				[e dispatchThreads:MTLSizeMake(n, n, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
 				[e endEncoding];
@@ -270,14 +325,22 @@ int main(int argc, char **argv) {
 				if (r >= kWarm)
 					v[r - kWarm] = gpuTime(cb, now() - s);
 			}
+			if (gPrivate) {
+				id<MTLCommandBuffer> cb = [q commandBuffer];
+				id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+				[bl copyFromBuffer:gc sourceOffset:0 toBuffer:c destinationOffset:0 size:bytes];
+				[bl endEncoding];
+				[cb commit];
+				[cb waitUntilCompleted];
+			}
 			size_t bad = 0;
 			for (size_t i = 0; i < (size_t)n * n; i++) {
 				const float want_ = (float)(i % 7), got = k ? ((__fp16 *)c.contents)[i] : ((float *)c.contents)[i];
 				bad += got != want_;
 			}
 			const double t = median(v, kRounds);
-			printf("%-22s %8.2f TFLOP/s (%.3f ms, 2048^3, simple tiled kernel), %s\n", gemms[k], 2.0 * n * n * n / t / 1e12, t * 1e3,
-			       bad ? "WRONG" : "exact");
+			printf("%-22s %8.2f TFLOP/s (%.3f ms, 2048^3, simple tiled kernel, %s), %s\n", gemms[k], 2.0 * n * n * n / t / 1e12, t * 1e3,
+			       gPrivate ? "Private" : "Shared", bad ? "WRONG" : "exact");
 		}
 		return 0;
 	}
