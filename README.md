@@ -26,8 +26,8 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 
 </div>
 
-A macOS driver for AMD Radeon **RDNA 4** graphics cards (Navi 48: RX 9070 XT, RX 9070, RX 9070 GRE; Navi 44: RX 9060 XT,
-run by users under macOS) on x86_64 Hackintosh. It is a **Lilu plugin**, injected by OpenCore, built against
+A macOS driver for AMD Radeon **RDNA 4** graphics cards (Navi 48: RX 9070 XT, RX 9070, RX 9070 GRE, Radeon AI PRO R9700;
+Navi 44: RX 9060 XT, RX 9060) on x86_64 Hackintosh. It is a **Lilu plugin**, injected by OpenCore, built against
 MacKernelSDK; it cross-compiles on Apple Silicon and on Linux/WSL.
 
 macOS has no driver for RDNA 3 or RDNA 4: Apple's AMD support ends at RDNA 2, and an RDNA 2 driver cannot be spoofed
@@ -55,7 +55,7 @@ name.
 | <sub>Radeon RX 9070</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC3`)</sub> | <sub>**Supported, run by users.** The desktop on the driver's own accelerator with Metal and OpenGL: Sequoia 15.8.2 with three 4K displays (a contributor, PRs 45, 61, 119, 125), Tahoe 26.7.3 with two DisplayPort displays and a 5K display at 240 Hz (issues #106, #124).</sub> |
 | <sub>Radeon RX 9070 GRE</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC2`)</sub> | <sub>**Supported, run by users.** On a revision `0xC2` card under Tahoe 26.7.2 the desktop composites on the card with Metal from 0.4.0 (issue #10); under Sequoia 15.8.3 the accelerated desktop runs on 0.5.4, where Weather.app aborts compiling a Metal Performance Shaders kernel (issue #108, open). Its 48 compute units are reported.</sub> |
 | <sub>Radeon AI PRO R9700</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7551`</sub> | <sub>**Supported, run by a contributor.** Passed through to Sequoia 15.8.1 in a Proxmox VM: the desktop on the driver's own accelerator at 3440x1440, Metal games, mode switches and the boot display at its own refresh rate (PRs 46-49, 55, 56). Its memory clock hold for short vertical blanks and the GFXOFF guard for VMs are in PR 54 (open). Not run on bare metal yet.</sub> |
-| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**Experimental: run by users only.** On an RX 9060 XT 8 GB (Tahoe 26.6.2, two HDMI displays, issue #34) the whole bring-up runs and WindowServer composites on the card: Liquid Glass, Metal, HDMI at 144 and 240 Hz. On an RX 9060 XT 16 GB in a machine with an Intel iGPU (Tahoe 26.7.2, issue #42) the bring-up finishes but WindowServer aborts while it sets up the displays (open). The kext carries the card's own firmware set (PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0), chosen from the GC version the card reports. Measured on an RX 9060 XT 16 GB under Linux: the same register bases and `GB_ADDR_CONFIG` as the RX 9070 XT, 2 shader engines and 32 compute units, its VBIOS's display paths (two DisplayPort, one HDMI) parsed by the host tests, and the kext's triangle and colour-triangle streams drawing right; the kext also runs through every bring-up stage in the emulator with that card's VBIOS and firmware (PR 17). Its displays, power management and the SMU 14.0.2 table layout have not been driven by the kext.</sub> |
+| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**Experimental: run by users only.** On an RX 9060 XT 8 GB (Tahoe 26.6.2, two HDMI displays, issue #34) the whole bring-up runs and WindowServer composites on the card: Liquid Glass, Metal, HDMI at 144 and 240 Hz. On an RX 9060 XT 16 GB in a machine with an Intel iGPU (Tahoe 26.7.2, issue #42) the bring-up finishes but WindowServer aborts while it sets up the displays (open). Another user's RX 9060 XT drives an MSI MP243X at 75 and 100 Hz over DisplayPort (Tahoe 26.7.4, issue #127). The kext carries the card's own firmware set (PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0), chosen from the GC version the card reports. Measured on an RX 9060 XT 16 GB under Linux: the same register bases and `GB_ADDR_CONFIG` as the RX 9070 XT, 2 shader engines and 32 compute units, its VBIOS's display paths (two DisplayPort, one HDMI) parsed by the host tests, and the kext's triangle and colour-triangle streams drawing right; the kext also runs through every bring-up stage in the emulator with that card's VBIOS and firmware (PR 17). Its displays, power management and the SMU 14.0.2 table layout have not been driven by the kext.</sub> |
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>As the RX 9060 XT, untested; it is named and counted as an RX 9060 XT (32 compute units) for now.</sub> |
 
 Everything that differs between the cards (VRAM size, shader engines, display paths, the compute pool's place) is read
@@ -160,8 +160,9 @@ The card's video engine (VCN 5.0) and JPEG decoder, through RADV's Vulkan Video:
 
 - **Decoding for macOS's own video** (VideoToolbox: QuickTime Player, Safari, Photos' previews): H.264, HEVC (Main, Main
   10, HEIC images), VP9 (8 and 10 bits) and AV1 (8 and 10 bits), up to 4K, and motion JPEG.
-- **Encoding** through VideoToolbox's own hardware encoders ("Apple H.264 (HW)", "Apple HEVC (HW)"), so AVFoundation
-  exports and apps that ask for hardware encoding use the card.
+- **Encoding** through VideoToolbox's own hardware encoders ("Apple H.264 (HW)", "Apple HEVC (HW)") and the driver's own
+  AV1 encoder (8-bit 4:2:0, about 500 fps at 1080p), so AVFoundation exports and apps that ask for hardware encoding use the
+  card. Screen recordings (the Screenshot toolbar, QuickTime, `screencapture -v`) are encoded on the card too.
 - `ffmpeg -hwaccel vulkan` decodes and encodes on the card through RADV.
 
 On by default; `rdna4-vcn=0` leaves the video engine off, `rdna4-gva=0` keeps macOS's own video in software. `docs/vcn-plan.md` and
@@ -191,7 +192,7 @@ units (WMMA) at 53 TFLOPS in FP16. See *Compute runtime* below.
 
 ### Machine learning (MLX)
 
-**Experimental, not in a release yet.** Apple's [MLX](https://github.com/ml-explore/mlx), built for x86_64 with its Metal
+**Experimental, since 0.5.10.** Apple's [MLX](https://github.com/ml-explore/mlx), built for x86_64 with its Metal
 backend on (one line of its `CMakeLists.txt`), runs on the driver's Metal device: element-wise maths, reductions,
 softmax, sorting, RMS norm, RoPE, matrix multiply and scaled dot-product attention all match MLX on the CPU
 (`test/mlx-ops.cpp`). Matrix multiplies use SIMD-group shuffles for now, not the card's matrix units, so they are slow
@@ -247,8 +248,8 @@ MLX's random numbers (`mx.random`) do not translate yet.
   frame that is already running. A draw that hangs on an app's queue still needs a reboot, as it did on the graphics ring.
 - A card that is not the boot display: the driver finds its memory from the display the firmware lit, so with another
   GPU as the firmware's primary display compute stops at the firmware stage (issue #42).
-- On one Zen 2 (AM4) machine, the compute runtime does not come up after a warm restart (SDMA's writes never land) until
-  the machine is powered off (issue #40).
+- On one Zen 2 (AM4) machine, the compute runtime did not come up after a warm restart (SDMA's writes never land) until
+  the machine was powered off (issue #40; its reporter closed it without saying whether it still happens).
 - Memory clock scaling with two 4K displays lit, a boot display mode above 600 MHz (2560x1440@144, 4K144), or a mode
   whose vertical blank is shorter than 600 us (too short to hide a memory clock switch: most high refresh rates, and
   2560x1440 at 60 Hz with reduced blanking, issue #104): the memory clock is held at its top level then (the planes
@@ -294,7 +295,7 @@ MLX's random numbers (`mx.random`) do not translate yet.
    the kext, then reboot:
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.6.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
    ```
 
    Or double-click it; the package is not signed, so the first time Finder refuses it: Control-click it and choose

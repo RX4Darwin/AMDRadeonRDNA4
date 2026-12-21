@@ -28,7 +28,7 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 
 > 本文为译文，内容以[英文版 README](../../README.md) 为准。
 
-这是一个面向 AMD Radeon **RDNA 4** 显卡的 macOS 驱动（Navi 48：RX 9070 XT、RX 9070、RX 9070 GRE；Navi 44：RX 9060 XT，已有用户在 macOS 下运行），运行于 x86_64 黑苹果。它是一个 **Lilu 插件**，由 OpenCore 注入，基于 MacKernelSDK 构建；可以在 Apple Silicon 以及 Linux/WSL 上交叉编译。
+这是一个面向 AMD Radeon **RDNA 4** 显卡的 macOS 驱动（Navi 48：RX 9070 XT、RX 9070、RX 9070 GRE、Radeon AI PRO R9700；Navi 44：RX 9060 XT、RX 9060），运行于 x86_64 黑苹果。它是一个 **Lilu 插件**，由 OpenCore 注入，基于 MacKernelSDK 构建；可以在 Apple Silicon 以及 Linux/WSL 上交叉编译。
 
 macOS 没有 RDNA 3 或 RDNA 4 的驱动：Apple 对 AMD 的支持止步于 RDNA 2，而 RDNA 2 的驱动也无法通过仿冒 ID 套用到 Navi 48 上（它的命令流属于另一种架构）。AMDRadeonRDNA4 自己驱动这张显卡：
 
@@ -46,7 +46,7 @@ macOS 没有 RDNA 3 或 RDNA 4 的驱动：Apple 对 AMD 的支持止步于 RDNA
 | <sub>Radeon RX 9070</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC3`)</sub> | <sub>**已支持，已有用户运行。** 桌面运行在驱动自己的加速器上，Metal 和 OpenGL 可用：Sequoia 15.8.2 搭配三台 4K 显示器（一位贡献者，PR 45、61、119、125），Tahoe 26.7.3 搭配两台 DisplayPort 显示器以及一台 240 Hz 的 5K 显示器（issue #106、#124）。</sub> |
 | <sub>Radeon RX 9070 GRE</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC2`)</sub> | <sub>**已支持，已有用户运行。** 在一张修订版本 `0xC2` 的卡上，Tahoe 26.7.2 自 0.4.0 起桌面即通过 Metal 在显卡上合成（issue #10）；在 Sequoia 15.8.3 上，0.5.4 的加速桌面可以运行，但 Weather.app 在编译 Metal Performance Shaders 内核时会中止（issue #108，未解决）。它的 48 个计算单元能被正确报告。</sub> |
 | <sub>Radeon AI PRO R9700</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7551`</sub> | <sub>**已支持，已有贡献者运行。** 在 Proxmox 虚拟机中直通给 Sequoia 15.8.1：桌面以 3440x1440 运行在驱动自己的加速器上，Metal 游戏、分辨率切换、启动显示器以其自身刷新率运行均可用（PR 46-49、55、56）。针对短垂直消隐的显存频率保持，以及虚拟机下的 GFXOFF 防护，在 PR 54 中（未合并）。尚未在实体机上运行过。</sub> |
-| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**实验性：仅有用户运行。** 在一张 RX 9060 XT 8 GB 上（Tahoe 26.6.2，两台 HDMI 显示器，issue #34），整个初始化流程跑通，WindowServer 在显卡上合成：Liquid Glass、Metal、144 Hz 与 240 Hz 的 HDMI。在一台带 Intel 核显的机器中的 RX 9060 XT 16 GB 上（Tahoe 26.7.2，issue #42），初始化可以完成，但 WindowServer 在设置显示器时中止（未解决）。kext 自带这张卡的整套固件（PSP 14.0.2、SMU 14.0.2、SDMA 7.0.0、GC 12.0.0），根据显卡报告的 GC 版本选用。在 Linux 下对一张 RX 9060 XT 16 GB 的实测：寄存器基址和 `GB_ADDR_CONFIG` 与 RX 9070 XT 相同，2 个着色器引擎、32 个计算单元，其 VBIOS 中的显示通路（两个 DisplayPort、一个 HDMI）可被主机端测试正确解析，kext 的三角形与彩色三角形命令流绘制正确；kext 还能在模拟器中用这张卡的 VBIOS 和固件跑完每个初始化阶段（PR 17）。它的显示输出、电源管理以及 SMU 14.0.2 的表结构尚未由 kext 实际驱动过。</sub> |
+| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**实验性：仅有用户运行。** 在一张 RX 9060 XT 8 GB 上（Tahoe 26.6.2，两台 HDMI 显示器，issue #34），整个初始化流程跑通，WindowServer 在显卡上合成：Liquid Glass、Metal、144 Hz 与 240 Hz 的 HDMI。在一台带 Intel 核显的机器中的 RX 9060 XT 16 GB 上（Tahoe 26.7.2，issue #42），初始化可以完成，但 WindowServer 在设置显示器时中止（未解决）。另一位用户的 RX 9060 XT 通过 DisplayPort 以 75 Hz 和 100 Hz 驱动一台 MSI MP243X（Tahoe 26.7.4，issue #127）。kext 自带这张卡的整套固件（PSP 14.0.2、SMU 14.0.2、SDMA 7.0.0、GC 12.0.0），根据显卡报告的 GC 版本选用。在 Linux 下对一张 RX 9060 XT 16 GB 的实测：寄存器基址和 `GB_ADDR_CONFIG` 与 RX 9070 XT 相同，2 个着色器引擎、32 个计算单元，其 VBIOS 中的显示通路（两个 DisplayPort、一个 HDMI）可被主机端测试正确解析，kext 的三角形与彩色三角形命令流绘制正确；kext 还能在模拟器中用这张卡的 VBIOS 和固件跑完每个初始化阶段（PR 17）。它的显示输出、电源管理以及 SMU 14.0.2 的表结构尚未由 kext 实际驱动过。</sub> |
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>同 RX 9060 XT，未经测试；目前按 RX 9060 XT 命名和计数（32 个计算单元）。</sub> |
 
 各张卡之间的所有差异（显存容量、着色器引擎、显示通路、计算内存池的位置）都从显卡上读取，而不是预设（`src/sku.hpp` 只保存名称和计算单元数量）。当 `lib/linux-firmware/amdgpu/` 中同时有两种芯片的固件时，一个 kext 会同时带上两套固件（`tools/build/fetch-firmware.sh` 会把两套都下载下来）；如果构建时缺少某张卡的固件，该卡会停在固件阶段，并给出相应提示。
@@ -57,6 +57,7 @@ macOS 没有 RDNA 3 或 RDNA 4 的驱动：Apple 对 AMD 的支持止步于 RDNA
 
 | macOS | 状态 |
 |---|---|
+| <sub>macOS 27（x86_64 内核，例如 Liberator）</sub> | <sub>**尚未运行**（0.6.0 的目标）。kext 接受 Darwin 26；在 Lilu 发布支持它的版本之前，Lilu 本身在那里需要 `-lilubetaall`。</sub> |
 | <sub>**Tahoe 26.6.2**</sub> | <sub>**已测试**：主要测试系统。*功能* 中的一切都在这里运行，包括 Metal、OpenGL 和 Vulkan。</sub> |
 | <sub>Tahoe 26.7.2 - 26.7.4</sub> | <sub>**用户反馈可用**：桌面运行在驱动的加速器上，涉及多张 RX 9070 XT（26.7.3，issue #23、#40 以及一位贡献者的 PR）、一张 RX 9070（26.7.3，issue #106、#124）、一张 RX 9070 GRE（26.7.2，issue #10）；一张 RX 9060 XT 的显示输出（26.7.4，issue #127）和初始化（26.7.2，issue #42）。本项目未在这些版本上运行过。</sub> |
 | <sub>Tahoe 26.0 - 26.6.1、26.8 及更高版本</sub> | <sub>**有待测试。** 显示和计算应当与 26.6.2 上一样可用。显卡上的 OpenGL 需要 Tahoe 26.6.2 的渲染器（kext 在其加载时打补丁；其他版本仍走软件渲染），驱动的 IOSurface 查找也依赖 26.6.2 的 IOSurface 内部实现。</sub> |
@@ -111,7 +112,7 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 显卡的视频引擎（VCN 5.0）和 JPEG 解码器，通过 RADV 的 Vulkan Video 使用：
 
 - **为 macOS 自身的视频解码**（VideoToolbox：QuickTime Player、Safari、照片的预览）：H.264、HEVC（Main、Main 10、HEIC 图像）、VP9（8 位和 10 位）以及 AV1（8 位和 10 位），最高 4K，还有 motion JPEG。
-- **编码**通过 VideoToolbox 自己的硬件编码器（"Apple H.264 (HW)"、"Apple HEVC (HW)"）进行，因此 AVFoundation 导出以及请求硬件编码的应用都会使用显卡。
+- **编码**通过 VideoToolbox 自己的硬件编码器（"Apple H.264 (HW)"、"Apple HEVC (HW)"）以及驱动自己的 AV1 编码器（8 位 4:2:0，1080p 下约 500 fps）进行，因此 AVFoundation 导出以及请求硬件编码的应用都会使用显卡。屏幕录制（截屏工具栏、QuickTime、`screencapture -v`）同样在显卡上编码。
 - `ffmpeg -hwaccel vulkan` 通过 RADV 在显卡上解码和编码。
 
 默认开启；`rdna4-vcn=0` 不启用视频引擎，`rdna4-gva=0` 让 macOS 自身的视频保持软件处理。详见 `docs/vcn-plan.md` 和 `docs/jpeg-plan.md`。
@@ -128,6 +129,10 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 ### 计算
 
 `rdna4-run` 和 `librdna4` 可以从以 root 身份运行的程序在显卡上执行 gfx1201 内核（即 clang 构建的形式）：缓冲区位于显存中，DMA 传输，三维调度，每个客户端拥有独立的地址空间。SGEMM 可达 10-12 TFLOPS，矩阵单元（WMMA）在 FP16 下可达 53 TFLOPS。见下文 *计算运行时*。
+
+### 机器学习（MLX）
+
+**实验性，自 0.5.10 起。** Apple 的 [MLX](https://github.com/ml-explore/mlx) 为 x86_64 构建并开启 Metal 后端（改动其 `CMakeLists.txt` 中的一行）后，可以在驱动的 Metal 设备上运行：逐元素运算、归约、softmax、排序、RMS norm、RoPE、矩阵乘法以及 scaled dot-product attention 的结果都与 CPU 上的 MLX 一致（`test/mlx-ops.cpp`）。矩阵乘法目前使用 SIMD-group shuffle，而不是显卡的矩阵单元，因此速度较慢（FP32 下约 0.6 TFLOPS），并且重复进行 4096x4096 矩阵乘法可能使显卡挂起，直到重启（正在调查）。MLX 的随机数（`mx.random`）尚无法转换。
 
 ### 电源
 
@@ -153,7 +158,7 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 - 硬件视频：尚不支持在帧间预测帧处改变尺寸（VP9 和 AV1 的参考帧缩放）；在关键帧处改变尺寸对 H.264、VP9 和 AV1 已支持（HEVC 未尝试）。
 - 抢占应用的图形任务：MES 会轮流运行各应用的队列，但没有寄存器影子（register shadow）就无法中断正在运行的帧。应用队列上挂起的绘制仍然需要重启，和在图形 ring 上时一样。
 - 非启动显示器所在的显卡：驱动根据固件点亮的显示器找到显存，因此当另一块 GPU 作为固件的主显示设备时，计算会停在固件阶段（issue #42）。
-- 在一台 Zen 2（AM4）机器上，热重启后计算运行时无法启动（SDMA 的写入始终没有落地），直到机器断电（issue #40）。
+- 在一台 Zen 2（AM4）机器上，热重启后计算运行时曾无法启动（SDMA 的写入始终没有落地），直到机器断电（issue #40；报告者关闭了它，但没有说明问题是否仍然存在）。
 - 在以下情况下显存频率无法调节：点亮两台 4K 显示器、启动显示器模式超过 600 MHz（2560x1440@144、4K144），或某个模式的垂直消隐短于 600 us（太短，无法掩盖显存频率切换：大多数高刷新率，以及带缩减消隐的 2560x1440 60 Hz，issue #104）：此时显存频率保持在最高档（频率下降时 plane 会出现下溢）；当只有一台 4K60 或更低的显示器，或一台 4K 显示器加一台较小的显示器时，显存频率可以调节，并且其深度睡眠可用（`rdna4-uclk=<MHz>` 可始终保持一个最低值）。
 - Navi 44 显卡（RX 9060 XT、RX 9060）只在用户的机器上运行过，其中一台停在 WindowServer 阶段（见 *支持的显卡*）。
 
@@ -181,7 +186,7 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 6. 从与 kext **同一发布版本**的 `AMDRadeonRDNA4-<version>.pkg` 安装用户空间驱动（Metal、OpenGL、Vulkan），然后重启：
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.6.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
    ```
 
    也可以双击安装；安装包未签名，因此第一次访达会拒绝打开：按住 Control 键点按它并选择 **打开**。它安装的内容见：[Metal、OpenGL 与 Vulkan](#metalopengl-与-vulkan)。
@@ -201,7 +206,7 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 | `boot-args` | `amfi_get_out_of_my_way=0x1`（或 AMFIPass），不要保留旧的 `rdna4-*` 选项 | 默认设置无需任何驱动选项 |
 | `NVRAM → Delete → 7C436110-AB2A-4BBB-A880-FE41995C9F82` | 列入 `boot-args` 和 `csr-active-config` | 否则 OpenCore 会保留已存储的值，并记录 `ignored, exists` |
 | BIOS | 开启 Above 4G Decoding，关闭 CSM | 显卡的地址窗口需要它 |
-| Resizable BAR | BIOS 中开启或关闭均可。开启时，设置 `Booter → Quirks → ResizeAppleGpuBars` = `10`（1 GiB；`0` 为 256 MiB） | macOS 不会为大于 1 GiB 的显存 BAR 分配地址：设为 `-1` 且开启 Resizable BAR 时没有桌面。已测试 256 MiB 和 1 GiB |
+| Resizable BAR | BIOS 中开启或关闭均可。开启时，在 macOS 26.5 和 26.6 上设置 `Booter → Quirks → ResizeAppleGpuBars` = `-1`（完整的 16 GiB），其他版本上设为 `10`（1 GiB）；`0` 为 256 MiB | Apple 的 PCI 驱动把 BAR 限制在 1 GiB；在 macOS 26.5 和 26.6 上 kext 会解除这一限制（`rdna4-rebar=0` 则保留它）。在其他版本上，设为 `-1` 且开启 Resizable BAR 时没有桌面。使用完整 BAR 时，上传缓冲区位于显存中。已测试 256 MiB、1 GiB 和 16 GiB |
 | USB | 一份 USB 端口映射（在 Tahoe 上需 USBToolBox 1.2.0 或更新版本） | 没有它，键盘和鼠标可能完全无法使用 |
 | 系统睡眠 | 如果 USB 无法唤醒机器：使用 USBWakeFixup，并为你主板的 GPE 添加 `SSDT-USBW` | 部分主板通过一个无人认领的 GPE 唤醒 USB（主要测试系统上是 GPE 8） |
 
@@ -316,7 +321,7 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 | `rdna4-pcidiag=1` | 记录驱动挂载前后显卡的 PCI 状态。 |
 | `-rdna4dbg` | 为本插件启用 Lilu 的调试日志（Lilu DEBUG 构建）。 |
 
-诊断和实验用参数（`rdna4-modedump`、`rdna4-dmubping`、`rdna4-dmubhist`、`rdna4-dmubver`、`rdna4-smuping`、`rdna4-ihdump`、`rdna4-ih`、`rdna4-pspdump`、`rdna4-dptrain`、`rdna4-wakediff`、`rdna4-clocks`、`rdna4-coldprobe`、`rdna4-lutbypass`、`rdna4-8bpc`、`rdna4-pm`、`rdna4-sleeptest`、`rdna4-gfx*`、`rdna4-vm-*`、`rdna4-cursor*`、`rdna4-pvgpu-class`、`rdna4-pvgpu-match`、`rdna4-accelcensus`、`rdna4-dscboot`、`rdna4-flip`、`rdna4-vbl`、`rdna4-faultpage`、`rdna4-sleepkeep`、`rdna4-sleepabort`、`rdna4-steptrace`、`rdna4-ndrvdelay`、`rdna4-jpegprobe`、`rdna4-vpanub`、`rdna4-vrambench`、`rdna4-vrrprobe`、`rdna4-nativeapps` 等）的说明位于 `src/` 中使用它们的地方以及 `docs/` 中（[docs/index.md](../index.md)）。
+诊断和实验用参数（`rdna4-modedump`、`rdna4-dmubping`、`rdna4-dmubhist`、`rdna4-dmubver`、`rdna4-smuping`、`rdna4-ihdump`、`rdna4-ih`、`rdna4-pspdump`、`rdna4-dptrain`、`rdna4-wakediff`、`rdna4-clocks`、`rdna4-coldprobe`、`rdna4-lutbypass`、`rdna4-8bpc`、`rdna4-pm`、`rdna4-sleeptest`、`rdna4-gfx*`、`rdna4-vm-*`、`rdna4-cursor*`、`rdna4-pvgpu-class`、`rdna4-pvgpu-match`、`rdna4-accelcensus`、`rdna4-dscboot`、`rdna4-flip`、`rdna4-vbl`、`rdna4-faultpage`、`rdna4-sleepkeep`、`rdna4-sleepabort`、`rdna4-steptrace`、`rdna4-ndrvdelay`、`rdna4-kextpoll`、`rdna4-jpegprobe`、`rdna4-vpanub`、`rdna4-vrambench`、`rdna4-vrrprobe`、`rdna4-nativeapps` 等）的说明位于 `src/` 中使用它们的地方以及 `docs/` 中（[docs/index.md](../index.md)）。
 
 ## 工作原理
 

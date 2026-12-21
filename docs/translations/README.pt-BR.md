@@ -28,8 +28,8 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 
 > Esta é uma tradução; em caso de divergência, vale o [README em inglês](../../README.md).
 
-Um driver macOS para placas de vídeo AMD Radeon **RDNA 4** (Navi 48: RX 9070 XT, RX 9070, RX 9070 GRE; Navi 44: RX 9060 XT,
-usada por usuários no macOS) em Hackintosh x86_64. É um **plugin do Lilu**, injetado pelo OpenCore e compilado com o
+Um driver macOS para placas de vídeo AMD Radeon **RDNA 4** (Navi 48: RX 9070 XT, RX 9070, RX 9070 GRE, Radeon AI PRO R9700;
+Navi 44: RX 9060 XT, RX 9060) em Hackintosh x86_64. É um **plugin do Lilu**, injetado pelo OpenCore e compilado com o
 MacKernelSDK; também pode ser compilado de forma cruzada no Apple Silicon e no Linux/WSL.
 
 O macOS não tem driver para RDNA 3 nem RDNA 4: o suporte da Apple a placas AMD termina no RDNA 2, e um driver RDNA 2 não pode ser
@@ -57,7 +57,7 @@ nome.
 | <sub>Radeon RX 9070</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC3`)</sub> | <sub>**Suportada, usada por usuários.** A área de trabalho no acelerador próprio do driver com Metal e OpenGL: Sequoia 15.8.2 com três telas 4K (um colaborador, PRs 45, 61, 119, 125), Tahoe 26.7.3 com duas telas DisplayPort e uma tela 5K a 240 Hz (issues #106, #124).</sub> |
 | <sub>Radeon RX 9070 GRE</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC2`)</sub> | <sub>**Suportada, usada por usuários.** Numa placa de revisão `0xC2` no Tahoe 26.7.2, a área de trabalho é composta na placa com Metal desde a 0.4.0 (issue #10); no Sequoia 15.8.3 a área de trabalho acelerada roda na 0.5.4, onde o Weather.app aborta ao compilar um kernel do Metal Performance Shaders (issue #108, aberta). Suas 48 unidades de computação são informadas.</sub> |
 | <sub>Radeon AI PRO R9700</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7551`</sub> | <sub>**Suportada, usada por um colaborador.** Repassada (passthrough) ao Sequoia 15.8.1 numa VM Proxmox: a área de trabalho no acelerador próprio do driver a 3440x1440, jogos Metal, trocas de modo e a tela de inicialização na sua própria taxa de atualização (PRs 46-49, 55, 56). A fixação do clock de memória para blanks verticais curtos e a proteção do GFXOFF para VMs estão na PR 54 (aberta). Ainda não rodou em bare metal.</sub> |
-| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**Experimental: usada só por usuários.** Numa RX 9060 XT 8 GB (Tahoe 26.6.2, duas telas HDMI, issue #34) toda a inicialização roda e o WindowServer compõe na placa: Liquid Glass, Metal, HDMI a 144 e 240 Hz. Numa RX 9060 XT 16 GB em uma máquina com iGPU Intel (Tahoe 26.7.2, issue #42) a inicialização termina, mas o WindowServer aborta ao configurar as telas (aberta). O kext traz o conjunto de firmware próprio da placa (PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0), escolhido pela versão de GC que a placa informa. Medido numa RX 9060 XT 16 GB no Linux: as mesmas bases de registradores e o mesmo `GB_ADDR_CONFIG` da RX 9070 XT, 2 shader engines e 32 unidades de computação, os caminhos de vídeo da sua VBIOS (dois DisplayPort, um HDMI) interpretados pelos testes no host, e os fluxos de triângulo e de triângulo colorido do kext desenhando corretamente; o kext também passa por todas as etapas da inicialização no emulador com a VBIOS e o firmware dessa placa (PR 17). Suas telas, o gerenciamento de energia e o layout da tabela do SMU 14.0.2 ainda não foram controlados pelo kext.</sub> |
+| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**Experimental: usada só por usuários.** Numa RX 9060 XT 8 GB (Tahoe 26.6.2, duas telas HDMI, issue #34) toda a inicialização roda e o WindowServer compõe na placa: Liquid Glass, Metal, HDMI a 144 e 240 Hz. Numa RX 9060 XT 16 GB em uma máquina com iGPU Intel (Tahoe 26.7.2, issue #42) a inicialização termina, mas o WindowServer aborta ao configurar as telas (aberta). A RX 9060 XT de outro usuário controla um MSI MP243X a 75 e 100 Hz por DisplayPort (Tahoe 26.7.4, issue #127). O kext traz o conjunto de firmware próprio da placa (PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0), escolhido pela versão de GC que a placa informa. Medido numa RX 9060 XT 16 GB no Linux: as mesmas bases de registradores e o mesmo `GB_ADDR_CONFIG` da RX 9070 XT, 2 shader engines e 32 unidades de computação, os caminhos de vídeo da sua VBIOS (dois DisplayPort, um HDMI) interpretados pelos testes no host, e os fluxos de triângulo e de triângulo colorido do kext desenhando corretamente; o kext também passa por todas as etapas da inicialização no emulador com a VBIOS e o firmware dessa placa (PR 17). Suas telas, o gerenciamento de energia e o layout da tabela do SMU 14.0.2 ainda não foram controlados pelo kext.</sub> |
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>Como a RX 9060 XT, não testada; por enquanto é nomeada e contada como uma RX 9060 XT (32 unidades de computação).</sub> |
 
 Tudo o que difere entre as placas (tamanho da VRAM, shader engines, caminhos de vídeo, a posição do pool de computação) é lido
@@ -72,6 +72,7 @@ travou a máquina em `ODM_MEM_PWR_CTRL2`; o kext nunca o lê, e `docs/emu-linux.
 
 | macOS | Status |
 |---|---|
+| <sub>macOS 27 (kernel x86_64, p. ex. Liberator)</sub> | <sub>**Ainda não rodado** (a meta da 0.6.0). O kext aceita o Darwin 26; o próprio Lilu precisa de `-lilubetaall` ali até que uma versão do Lilu dê suporte a ele.</sub> |
 | <sub>**Tahoe 26.6.2**</sub> | <sub>**Testado**: o principal sistema de testes. Tudo em *Recursos* roda aqui, incluindo Metal, OpenGL e Vulkan.</sub> |
 | <sub>Tahoe 26.7.2 - 26.7.4</sub> | <sub>**Relatado por usuários**: a área de trabalho no acelerador do driver em RX 9070 XTs (26.7.3, issues #23 e #40 e PRs de um colaborador), uma RX 9070 (26.7.3, issues #106 e #124), uma RX 9070 GRE (26.7.2, issue #10); as telas de uma RX 9060 XT (26.7.4, issue #127) e a inicialização (26.7.2, issue #42). Não rodado aqui.</sub> |
 | <sub>Tahoe 26.0 - 26.6.1, 26.8 e posteriores</sub> | <sub>**Precisa de testes.** As telas e a computação devem rodar como no 26.6.2. O OpenGL na placa precisa do renderizador do Tahoe 26.6.2 (o kext o corrige ao carregar; qualquer outra versão fica em software), e a busca de IOSurface do driver segue a estrutura interna do IOSurface do 26.6.2.</sub> |
@@ -161,8 +162,10 @@ O motor de vídeo da placa (VCN 5.0) e o decodificador JPEG, pelo Vulkan Video d
 
 - **Decodificação para o vídeo do próprio macOS** (VideoToolbox: QuickTime Player, Safari, as pré-visualizações do Fotos): H.264, HEVC (Main, Main
   10, imagens HEIC), VP9 (8 e 10 bits) e AV1 (8 e 10 bits), até 4K, e motion JPEG.
-- **Codificação** pelos próprios codificadores por hardware do VideoToolbox ("Apple H.264 (HW)", "Apple HEVC (HW)"), de modo que as exportações
-  do AVFoundation e os apps que pedem codificação por hardware usam a placa.
+- **Codificação** pelos próprios codificadores por hardware do VideoToolbox ("Apple H.264 (HW)", "Apple HEVC (HW)") e pelo codificador AV1 próprio
+  do driver (8 bits 4:2:0, cerca de 500 fps em 1080p), de modo que as exportações do AVFoundation e os apps que pedem
+  codificação por hardware usam a placa. As gravações de tela (a barra do Captura de Tela, QuickTime, `screencapture -v`)
+  também são codificadas na placa.
 - `ffmpeg -hwaccel vulkan` decodifica e codifica na placa pelo RADV.
 
 Ativado por padrão; `rdna4-vcn=0` deixa o motor de vídeo desligado, `rdna4-gva=0` mantém o vídeo do próprio macOS em software. `docs/vcn-plan.md` e
@@ -189,6 +192,15 @@ sysctl debug.rdna4_n48nmes=1` (ou `rdna4-n48nmes`) dá aos apps Vulkan filas MES
 `rdna4-run` e `librdna4` rodam kernels gfx1201 (como o clang os compila) na placa a partir de programas executados como root: buffers
 na VRAM, transferências DMA, um dispatch 3-D, cada cliente num espaço de endereçamento próprio. SGEMM a 10-12 TFLOPS, as unidades
 de matriz (WMMA) a 53 TFLOPS em FP16. Veja *Runtime de computação* abaixo.
+
+### Aprendizado de máquina (MLX)
+
+**Experimental, desde a 0.5.10.** O [MLX](https://github.com/ml-explore/mlx) da Apple, compilado para x86_64 com o backend
+Metal ligado (uma linha do seu `CMakeLists.txt`), roda no dispositivo Metal do driver: operações elemento a elemento,
+reduções, softmax, ordenação, RMS norm, RoPE, multiplicação de matrizes e scaled dot-product attention batem todas com o
+MLX na CPU (`test/mlx-ops.cpp`). Por enquanto as multiplicações de matrizes usam shuffles de SIMD-group, não as unidades
+de matriz da placa, então são lentas (cerca de 0,6 TFLOPS em FP32), e multiplicações 4096x4096 repetidas podem travar a
+placa até um reboot (em investigação). Os números aleatórios do MLX (`mx.random`) ainda não são traduzidos.
 
 ### Energia
 
@@ -239,8 +251,8 @@ de matriz (WMMA) a 53 TFLOPS em FP16. Veja *Runtime de computação* abaixo.
   quadro que já está rodando. Um desenho que trava na fila de um app ainda exige reinicialização, como acontecia no ring gráfico.
 - Uma placa que não é a tela de inicialização: o driver encontra sua memória a partir da tela que o firmware acendeu, então com outra
   GPU como tela principal do firmware, a computação para na etapa de firmware (issue #42).
-- Numa máquina Zen 2 (AM4), o runtime de computação não sobe após uma reinicialização a quente (as escritas do SDMA nunca chegam) até
-  a máquina ser desligada (issue #40).
+- Numa máquina Zen 2 (AM4), o runtime de computação não subia após uma reinicialização a quente (as escritas do SDMA nunca chegam) até
+  a máquina ser desligada (issue #40; quem a relatou fechou-a sem dizer se ainda acontece).
 - Escalonamento do clock de memória com duas telas 4K acesas, um modo de tela de inicialização acima de 600 MHz (2560x1440@144, 4K144), ou um modo
   cujo blank vertical seja menor que 600 us (curto demais para esconder uma troca de clock de memória: a maioria das altas taxas de atualização, e
   2560x1440 a 60 Hz com reduced blanking, issue #104): nesse caso o clock de memória é mantido no nível máximo (os planos
@@ -286,7 +298,7 @@ de matriz (WMMA) a 53 TFLOPS em FP16. Veja *Runtime de computação* abaixo.
    o kext, e então reinicie:
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.6.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
    ```
 
    Ou dê um clique duplo nele; o pacote não é assinado, então na primeira vez o Finder o recusa: clique nele com Control pressionado e escolha
@@ -309,7 +321,7 @@ Metal do pacote. Depois ative o kext e instale o pacote.
 | `boot-args` | `amfi_get_out_of_my_way=0x1` (ou AMFIPass), sem opções `rdna4-*` antigas | Os padrões não precisam de opções do driver |
 | `NVRAM → Delete → 7C436110-AB2A-4BBB-A880-FE41995C9F82` | liste `boot-args` e `csr-active-config` | Caso contrário, o OpenCore mantém o valor armazenado e registra `ignored, exists` |
 | BIOS | Above 4G Decoding ativado, CSM desativado | As aberturas da placa precisam disso |
-| Resizable BAR | Ativado ou desativado na BIOS. Com ele ativado, `Booter → Quirks → ResizeAppleGpuBars` = `10` (1 GiB; `0` dá 256 MiB) | O macOS não dá endereço a um BAR de VRAM acima de 1 GiB: com `-1` e o Resizable BAR ativado não há área de trabalho. 256 MiB e 1 GiB foram testados |
+| Resizable BAR | Ativado ou desativado na BIOS. Com ele ativado, `Booter → Quirks → ResizeAppleGpuBars` = `-1` (os 16 GiB completos) no macOS 26.5 e 26.6, `10` (1 GiB) nos demais; `0` dá 256 MiB | O driver PCI da Apple limita um BAR a 1 GiB; o kext remove esse limite no macOS 26.5 e 26.6 (`rdna4-rebar=0` o mantém). Nas outras versões, `-1` com o Resizable BAR ativado deixa sem área de trabalho. Com o BAR completo, os buffers de upload ficam na VRAM. 256 MiB, 1 GiB e 16 GiB foram testados |
 | USB | Um mapa de portas (no Tahoe, USBToolBox 1.2.0 ou mais recente) | Sem um, o teclado e o mouse podem nem funcionar |
 | Repouso do sistema | Se o USB não acordar a máquina: USBWakeFixup e um `SSDT-USBW` para o GPE da sua placa-mãe | Algumas placas-mãe acordam o USB por um GPE que nada reivindica (GPE 8 no principal sistema de testes) |
 
@@ -448,7 +460,7 @@ Diagnósticos e experimentos (`rdna4-modedump`, `rdna4-dmubping`, `rdna4-dmubhis
 `rdna4-ihdump`, `rdna4-ih`, `rdna4-pspdump`, `rdna4-dptrain`, `rdna4-wakediff`, `rdna4-clocks`, `rdna4-coldprobe`,
 `rdna4-lutbypass`, `rdna4-8bpc`, `rdna4-pm`, `rdna4-sleeptest`, `rdna4-gfx*`, `rdna4-vm-*`, `rdna4-cursor*`,
 `rdna4-pvgpu-class`, `rdna4-pvgpu-match`, `rdna4-accelcensus`, `rdna4-dscboot`, `rdna4-flip`, `rdna4-vbl`,
-`rdna4-faultpage`, `rdna4-sleepkeep`, `rdna4-sleepabort`, `rdna4-steptrace`, `rdna4-ndrvdelay`, `rdna4-jpegprobe`,
+`rdna4-faultpage`, `rdna4-sleepkeep`, `rdna4-sleepabort`, `rdna4-steptrace`, `rdna4-ndrvdelay`, `rdna4-kextpoll`, `rdna4-jpegprobe`,
 `rdna4-vpanub`, `rdna4-vrambench`, `rdna4-vrrprobe`, `rdna4-nativeapps`, ...) são descritos onde são usados em `src/` e
 em `docs/` ([docs/index.md](../index.md)).
 

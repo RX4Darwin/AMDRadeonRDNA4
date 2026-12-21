@@ -28,8 +28,8 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 
 > Esta es una traducción; si difiere del original, prevalece el [README en inglés](../../README.md).
 
-Un controlador de macOS para las tarjetas gráficas AMD Radeon **RDNA 4** (Navi 48: RX 9070 XT, RX 9070, RX 9070 GRE; Navi 44: RX 9060 XT,
-usada por usuarios con macOS) en Hackintosh x86_64. Es un **plugin de Lilu**, inyectado por OpenCore y compilado con
+Un controlador de macOS para las tarjetas gráficas AMD Radeon **RDNA 4** (Navi 48: RX 9070 XT, RX 9070, RX 9070 GRE, Radeon AI PRO R9700;
+Navi 44: RX 9060 XT, RX 9060) en Hackintosh x86_64. Es un **plugin de Lilu**, inyectado por OpenCore y compilado con
 MacKernelSDK; también se compila de forma cruzada en Apple Silicon y en Linux/WSL.
 
 macOS no tiene ningún controlador para RDNA 3 ni RDNA 4: la compatibilidad de Apple con AMD termina en RDNA 2, y un controlador de RDNA 2 no puede
@@ -57,7 +57,7 @@ nombre.
 | <sub>Radeon RX 9070</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC3`)</sub> | <sub>**Compatible, usada por usuarios.** El escritorio sobre el acelerador propio del controlador con Metal y OpenGL: Sequoia 15.8.2 con tres pantallas 4K (un colaborador, PR 45, 61, 119, 125), Tahoe 26.7.3 con dos pantallas DisplayPort y una pantalla 5K a 240 Hz (issues #106, #124).</sub> |
 | <sub>Radeon RX 9070 GRE</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC2`)</sub> | <sub>**Compatible, usada por usuarios.** En una tarjeta de revisión `0xC2` con Tahoe 26.7.2 el escritorio se compone en la tarjeta con Metal desde la 0.4.0 (issue #10); con Sequoia 15.8.3 el escritorio acelerado funciona en la 0.5.4, donde Weather.app aborta al compilar un kernel de Metal Performance Shaders (issue #108, abierto). Se informan sus 48 unidades de cómputo.</sub> |
 | <sub>Radeon AI PRO R9700</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7551`</sub> | <sub>**Compatible, usada por un colaborador.** Pasada a Sequoia 15.8.1 en una VM de Proxmox: el escritorio sobre el acelerador propio del controlador a 3440x1440, juegos Metal, cambios de modo y la pantalla de arranque a su propia frecuencia de actualización (PR 46-49, 55, 56). La retención del reloj de memoria para intervalos de borrado vertical cortos y la protección de GFXOFF para VM están en el PR 54 (abierto). Aún no se ha ejecutado en hardware físico.</sub> |
-| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**Experimental: solo usada por usuarios.** En una RX 9060 XT de 8 GB (Tahoe 26.6.2, dos pantallas HDMI, issue #34) se completa toda la puesta en marcha y WindowServer compone en la tarjeta: Liquid Glass, Metal, HDMI a 144 y 240 Hz. En una RX 9060 XT de 16 GB en un equipo con iGPU de Intel (Tahoe 26.7.2, issue #42) la puesta en marcha termina, pero WindowServer aborta mientras configura las pantallas (abierto). El kext lleva el conjunto de firmware propio de la tarjeta (PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0), elegido según la versión de GC que informa la tarjeta. Medido en una RX 9060 XT de 16 GB con Linux: las mismas bases de registros y el mismo `GB_ADDR_CONFIG` que la RX 9070 XT, 2 motores de sombreado y 32 unidades de cómputo, las rutas de pantalla de su VBIOS (dos DisplayPort, una HDMI) analizadas por las pruebas del host, y los flujos del triángulo y del triángulo de color del kext dibujando correctamente; el kext también recorre todas las etapas de la puesta en marcha en el emulador con la VBIOS y el firmware de esa tarjeta (PR 17). Sus pantallas, su gestión de energía y la disposición de la tabla de SMU 14.0.2 aún no han sido controladas por el kext.</sub> |
+| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**Experimental: solo usada por usuarios.** En una RX 9060 XT de 8 GB (Tahoe 26.6.2, dos pantallas HDMI, issue #34) se completa toda la puesta en marcha y WindowServer compone en la tarjeta: Liquid Glass, Metal, HDMI a 144 y 240 Hz. En una RX 9060 XT de 16 GB en un equipo con iGPU de Intel (Tahoe 26.7.2, issue #42) la puesta en marcha termina, pero WindowServer aborta mientras configura las pantallas (abierto). La RX 9060 XT de otro usuario maneja un MSI MP243X a 75 y 100 Hz por DisplayPort (Tahoe 26.7.4, issue #127). El kext lleva el conjunto de firmware propio de la tarjeta (PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0), elegido según la versión de GC que informa la tarjeta. Medido en una RX 9060 XT de 16 GB con Linux: las mismas bases de registros y el mismo `GB_ADDR_CONFIG` que la RX 9070 XT, 2 motores de sombreado y 32 unidades de cómputo, las rutas de pantalla de su VBIOS (dos DisplayPort, una HDMI) analizadas por las pruebas del host, y los flujos del triángulo y del triángulo de color del kext dibujando correctamente; el kext también recorre todas las etapas de la puesta en marcha en el emulador con la VBIOS y el firmware de esa tarjeta (PR 17). Sus pantallas, su gestión de energía y la disposición de la tabla de SMU 14.0.2 aún no han sido controladas por el kext.</sub> |
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>Como la RX 9060 XT, sin probar; por ahora se nombra y se cuenta como una RX 9060 XT (32 unidades de cómputo).</sub> |
 
 Todo lo que difiere entre las tarjetas (tamaño de la VRAM, motores de sombreado, rutas de pantalla, ubicación del grupo de cómputo) se lee
@@ -72,6 +72,7 @@ congeló el equipo en `ODM_MEM_PWR_CTRL2`; el kext nunca lo lee, y `docs/emu-lin
 
 | macOS | Estado |
 |---|---|
+| <sub>macOS 27 (kernel x86_64, p. ej. Liberator)</sub> | <sub>**Aún no ejecutado** (el objetivo de la 0.6.0). El kext acepta Darwin 26; el propio Lilu necesita ahí `-lilubetaall` hasta que una versión de Lilu lo admita.</sub> |
 | <sub>**Tahoe 26.6.2**</sub> | <sub>**Probado**: el sistema de pruebas principal. Todo lo de *Funciones* funciona aquí, incluidos Metal, OpenGL y Vulkan.</sub> |
 | <sub>Tahoe 26.7.2 - 26.7.4</sub> | <sub>**Informado por usuarios**: el escritorio sobre el acelerador del controlador en RX 9070 XT (26.7.3, issues #23 y #40 y los PR de un colaborador), una RX 9070 (26.7.3, issues #106 y #124), una RX 9070 GRE (26.7.2, issue #10); las pantallas de una RX 9060 XT (26.7.4, issue #127) y su puesta en marcha (26.7.2, issue #42). No ejecutado aquí.</sub> |
 | <sub>Tahoe 26.0 - 26.6.1, 26.8 y posteriores</sub> | <sub>**Falta probar.** Las pantallas y el cómputo deberían funcionar como en 26.6.2. OpenGL en la tarjeta necesita el renderizador de Tahoe 26.6.2 (el kext lo parchea al cargarse; cualquier otra versión se queda en software), y la búsqueda de IOSurface del controlador sigue los detalles internos de IOSurface de 26.6.2.</sub> |
@@ -160,8 +161,10 @@ El motor de video de la tarjeta (VCN 5.0) y el decodificador JPEG, a través de 
 
 - **Decodificación para el video propio de macOS** (VideoToolbox: QuickTime Player, Safari, las vistas previas de Fotos): H.264, HEVC (Main, Main
   10, imágenes HEIC), VP9 (8 y 10 bits) y AV1 (8 y 10 bits), hasta 4K, y motion JPEG.
-- **Codificación** a través de los propios codificadores por hardware de VideoToolbox ("Apple H.264 (HW)", "Apple HEVC (HW)"), de modo que las exportaciones de
-  AVFoundation y las aplicaciones que piden codificación por hardware usan la tarjeta.
+- **Codificación** a través de los propios codificadores por hardware de VideoToolbox ("Apple H.264 (HW)", "Apple HEVC (HW)") y el codificador AV1 propio
+  del controlador (8 bits 4:2:0, unos 500 fps a 1080p), de modo que las exportaciones de AVFoundation y las aplicaciones que
+  piden codificación por hardware usan la tarjeta. Las grabaciones de pantalla (la barra de Captura de pantalla, QuickTime,
+  `screencapture -v`) también se codifican en la tarjeta.
 - `ffmpeg -hwaccel vulkan` decodifica y codifica en la tarjeta a través de RADV.
 
 Activado de forma predeterminada; `rdna4-vcn=0` deja apagado el motor de video, `rdna4-gva=0` mantiene en software el video propio de macOS. `docs/vcn-plan.md` y
@@ -188,6 +191,16 @@ sysctl debug.rdna4_n48nmes=1` (o `rdna4-n48nmes`) da en cambio a las aplicacione
 `rdna4-run` y `librdna4` ejecutan kernels gfx1201 (tal como los compila clang) en la tarjeta desde programas ejecutados como root: búferes
 en VRAM, transferencias DMA, un despacho 3D, cada cliente en un espacio de direcciones propio. SGEMM a 10-12 TFLOPS, las unidades
 matriciales (WMMA) a 53 TFLOPS en FP16. Ver *Entorno de ejecución de cómputo* más abajo.
+
+### Aprendizaje automático (MLX)
+
+**Experimental, desde la 0.5.10.** [MLX](https://github.com/ml-explore/mlx) de Apple, compilado para x86_64 con su backend
+Metal activado (una línea de su `CMakeLists.txt`), funciona sobre el dispositivo Metal del controlador: operaciones elemento a
+elemento, reducciones, softmax, ordenación, RMS norm, RoPE, multiplicación de matrices y scaled dot-product attention
+coinciden todas con MLX en la CPU (`test/mlx-ops.cpp`). Por ahora las multiplicaciones de matrices usan shuffles de
+SIMD-group, no las unidades matriciales de la tarjeta, así que son lentas (unos 0,6 TFLOPS en FP32), y multiplicaciones de
+4096x4096 repetidas pueden colgar la tarjeta hasta reiniciar (en investigación). Los números aleatorios de MLX
+(`mx.random`) aún no se traducen.
 
 ### Energía
 
@@ -238,8 +251,8 @@ matriciales (WMMA) a 53 TFLOPS en FP16. Ver *Entorno de ejecución de cómputo* 
   fotograma que ya se está ejecutando. Un dibujado que se cuelga en la cola de una aplicación sigue necesitando un reinicio, como ocurría en el anillo gráfico.
 - Una tarjeta que no es la pantalla de arranque: el controlador encuentra su memoria a partir de la pantalla que encendió el firmware, así que con otra
   GPU como pantalla principal del firmware el cómputo se detiene en la etapa del firmware (issue #42).
-- En un equipo Zen 2 (AM4), el entorno de ejecución de cómputo no arranca tras un reinicio en caliente (las escrituras de SDMA nunca llegan) hasta que
-  se apaga el equipo (issue #40).
+- En un equipo Zen 2 (AM4), el entorno de ejecución de cómputo no arrancaba tras un reinicio en caliente (las escrituras de SDMA nunca llegan) hasta que
+  se apagaba el equipo (issue #40; quien lo informó lo cerró sin decir si sigue ocurriendo).
 - Escalado del reloj de memoria con dos pantallas 4K encendidas, un modo de pantalla de arranque por encima de 600 MHz (2560x1440@144, 4K144), o un modo
   cuyo borrado vertical dura menos de 600 us (demasiado corto para ocultar un cambio del reloj de memoria: la mayoría de las frecuencias altas, y
   2560x1440 a 60 Hz con borrado reducido, issue #104): en ese caso el reloj de memoria se mantiene en su nivel máximo (los planos
@@ -285,7 +298,7 @@ matriciales (WMMA) a 53 TFLOPS en FP16. Ver *Entorno de ejecución de cómputo* 
    el kext, y luego reinicia:
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.6.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
    ```
 
    O haz doble clic en él; el paquete no está firmado, así que la primera vez Finder lo rechaza: haz Control-clic en él y elige
@@ -308,7 +321,7 @@ Metal del paquete. Después activa el kext e instala el paquete.
 | `boot-args` | `amfi_get_out_of_my_way=0x1` (o AMFIPass), sin opciones `rdna4-*` antiguas | Los valores predeterminados no necesitan opciones del controlador |
 | `NVRAM → Delete → 7C436110-AB2A-4BBB-A880-FE41995C9F82` | incluir `boot-args` y `csr-active-config` | Si no, OpenCore conserva el valor guardado y registra `ignored, exists` |
 | BIOS | Above 4G Decoding activado, CSM desactivado | Las aperturas de la tarjeta lo necesitan |
-| Resizable BAR | Activado o desactivado en la BIOS. Si está activado, `Booter → Quirks → ResizeAppleGpuBars` = `10` (1 GiB; `0` da 256 MiB) | macOS no da dirección a un BAR de VRAM mayor de 1 GiB: con `-1` y Resizable BAR activado no hay escritorio. 256 MiB y 1 GiB están probados |
+| Resizable BAR | Activado o desactivado en la BIOS. Si está activado, `Booter → Quirks → ResizeAppleGpuBars` = `-1` (los 16 GiB completos) en macOS 26.5 y 26.6, `10` (1 GiB) en los demás; `0` da 256 MiB | El controlador PCI de Apple limita un BAR a 1 GiB; el kext quita ese límite en macOS 26.5 y 26.6 (`rdna4-rebar=0` lo deja). En otras versiones, `-1` con Resizable BAR activado deja sin escritorio. Con el BAR completo, los búferes de subida residen en VRAM. 256 MiB, 1 GiB y 16 GiB están probados |
 | USB | Un mapa de puertos (en Tahoe, USBToolBox 1.2.0 o posterior) | Sin él, el teclado y el ratón pueden no funcionar en absoluto |
 | Reposo del sistema | Si USB no reactiva el equipo: USBWakeFixup y un `SSDT-USBW` para el GPE de tu placa | Algunas placas reactivan USB a través de un GPE que nada reclama (GPE 8 en el sistema de pruebas principal) |
 
@@ -447,7 +460,7 @@ Los diagnósticos y experimentos (`rdna4-modedump`, `rdna4-dmubping`, `rdna4-dmu
 `rdna4-ihdump`, `rdna4-ih`, `rdna4-pspdump`, `rdna4-dptrain`, `rdna4-wakediff`, `rdna4-clocks`, `rdna4-coldprobe`,
 `rdna4-lutbypass`, `rdna4-8bpc`, `rdna4-pm`, `rdna4-sleeptest`, `rdna4-gfx*`, `rdna4-vm-*`, `rdna4-cursor*`,
 `rdna4-pvgpu-class`, `rdna4-pvgpu-match`, `rdna4-accelcensus`, `rdna4-dscboot`, `rdna4-flip`, `rdna4-vbl`,
-`rdna4-faultpage`, `rdna4-sleepkeep`, `rdna4-sleepabort`, `rdna4-steptrace`, `rdna4-ndrvdelay`, `rdna4-jpegprobe`,
+`rdna4-faultpage`, `rdna4-sleepkeep`, `rdna4-sleepabort`, `rdna4-steptrace`, `rdna4-ndrvdelay`, `rdna4-kextpoll`, `rdna4-jpegprobe`,
 `rdna4-vpanub`, `rdna4-vrambench`, `rdna4-vrrprobe`, `rdna4-nativeapps`, ...) se describen donde se usan en `src/` y
 en `docs/` ([docs/index.md](../index.md)).
 
