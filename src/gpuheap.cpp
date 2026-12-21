@@ -31,7 +31,7 @@ bool Heap::granuleOf(uint64_t offset, uint32_t &g) const {
 	return true;
 }
 
-bool Heap::alloc(uint64_t bytes, uint64_t &offset) {
+bool Heap::alloc(uint64_t bytes, uint64_t &offset, uint64_t align) {
 	if (!bytes || bytes > size())
 		return false;
 	const uint64_t need64 = (bytes + gran - 1) / gran;
@@ -45,6 +45,8 @@ bool Heap::alloc(uint64_t bytes, uint64_t &offset) {
 		if (map[g] == Free) {
 			if (earliestFree == count)
 				earliestFree = g;
+			if (!run && align > gran && ((start + static_cast<uint64_t>(g) * gran) & (align - 1)))
+				continue;   // (a run starts on an aligned granule only)
 			run++;
 			if (run == need) {
 				const uint32_t first = g + 1 - need;

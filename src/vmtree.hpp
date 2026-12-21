@@ -35,7 +35,22 @@ struct Pages {
 // onwards, each leaf carrying `leafFlags` (GpuVm::kValid and so on; the
 // leaf bit is added). False if a table page could not be had: what was
 // mapped of the range stays, for the caller to unmap.
-bool map(const Pages &p, uint64_t root, uint64_t va, uint64_t physical, uint64_t pages, uint64_t leafFlags);
+// Map `pages` contiguous physical pages at `va`. Each entry says, in its fragment field, the largest aligned run up to 2 MiB
+// (amdgpu's fragment_size on GC 12) that it is part of: VA and physical address equally aligned, the run whole inside the
+// mapping [lo, hi) (by default the range mapped), as amdgpu_vm_pte_fragment. The TLB then holds a run as one entry. A
+// mapping cut later must have the entries near the cut written again against its new bounds (lo, hi): see n48n.cpp carve.
+bool map(const Pages &p, uint64_t root, uint64_t va, uint64_t physical, uint64_t pages, uint64_t leafFlags, uint64_t lo = 0,
+         uint64_t hi = 0);
+
+// The fragment field (log2 of the run in 4 KiB pages, 0..9) of the page at `va`, physical `pa`, of a mapping [lo, hi).
+inline uint32_t fragmentOf(uint64_t va, uint64_t pa, uint64_t lo, uint64_t hi) {
+	for (uint32_t frag = 9; frag; frag--) {
+		const uint64_t size = GpuVm::kPageBytes << frag, block = va & ~(size - 1);
+		if (block >= lo && block + size <= hi && ((pa - (va - block)) & (size - 1)) == 0)
+			return frag;
+	}
+	return 0;
+}
 
 // The last-level table of `va`, made on the way if `make`; null if it is not there or could not be made.
 uint64_t *leafTable(const Pages &p, uint64_t root, uint64_t va, bool make);

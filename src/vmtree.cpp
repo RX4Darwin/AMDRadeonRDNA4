@@ -38,8 +38,19 @@ void destroyLevel(const Pages &p, uint64_t page, uint32_t level) {
 
 } // namespace
 
-bool map(const Pages &p, uint64_t root, uint64_t va, uint64_t physical, uint64_t pages, uint64_t leafFlags) {
-	return mapWith(p, root, va, pages, leafFlags, [physical](uint64_t i) { return physical + i * GpuVm::kPageBytes; });
+bool map(const Pages &p, uint64_t root, uint64_t va, uint64_t physical, uint64_t pages, uint64_t leafFlags, uint64_t lo, uint64_t hi) {
+	if (lo == hi)
+		lo = va, hi = va + pages * GpuVm::kPageBytes;
+	uint64_t *table = nullptr;
+	for (uint64_t i = 0; i < pages; i++) {
+		const uint64_t at = va + i * GpuVm::kPageBytes, pa = physical + i * GpuVm::kPageBytes;
+		const uint32_t index = GpuVm::index(at, GpuVm::kLevels - 1);
+		if ((!i || !index) && !(table = leafTable(p, root, at, true)))
+			return false;
+		table[index] = (pa & GpuVm::kPhysicalMask) | (leafFlags & ~(GpuVm::kPhysicalMask | GpuVm::kFragMask)) |
+		               static_cast<uint64_t>(fragmentOf(at, pa, lo, hi)) << 7 | GpuVm::kIsPte;
+	}
+	return true;
 }
 
 void unmap(const Pages &p, uint64_t root, uint64_t va, uint64_t pages) {

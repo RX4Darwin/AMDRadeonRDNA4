@@ -196,16 +196,20 @@ struct N48nBackend {
 	static bool allocVram(void *context, uint64_t bytes, uint64_t, bool highAllowed, N48N::Memory &out) {
 		RDNA4Compute &c = of(context);
 		uint64_t offset = 0, physical = 0;
+		// A buffer of 2 MiB or more starts on a 2 MiB boundary when there is room, as amdgpu_vram_mgr's blocks: RADV puts it at a
+		// 2 MiB-aligned address too (pte_fragment_size), so its page-table entries carry 2 MiB fragments and the TLB holds a
+		// run of 512 pages as one entry. Else anywhere.
+		const uint64_t big = bytes >= (2ull << 20) ? 2ull << 20 : 0;
 		// The pool the CPU reaches is small: a buffer that does not need it goes past the BAR when it can. Zeroed by the
 		// copy engine, as the CPU cannot reach it: it may hold what another client left.
-		if (highAllowed && c.devHeap.size() && c.devHeap.alloc(bytes, offset)) {
+		if (highAllowed && c.devHeap.size() && ((big && c.devHeap.alloc(bytes, offset, big)) || c.devHeap.alloc(bytes, offset))) {
 			if (c.vramZero(c.vramMc(offset), c.devHeap.lengthOf(offset)) && c.gpuPhysical(c.vramMc(offset), physical)) {
 				out = N48N::Memory { offset, physical, false, false, true, c.vramMc(offset) };
 				return true;
 			}
 			c.devHeap.free(offset);
 		}
-		if (!c.heap.alloc(bytes, offset))
+		if (!(big && c.heap.alloc(bytes, offset, big)) && !c.heap.alloc(bytes, offset))
 			return false;
 		zero(c, offset, bytes);
 		out = N48N::Memory { offset, poolPhysical(c, offset), false, true, false, c.pool.mcAddress + offset };

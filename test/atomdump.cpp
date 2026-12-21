@@ -2708,6 +2708,28 @@ static int testN48N() {
 		}
 		return entry;
 	};
+	// Fragments (amdgpu_vm_pte_fragment): a 4 MiB buffer at a 2 MiB-aligned address and physical address is two 2 MiB runs;
+	// a page cleared out of it leaves each piece's entries near the cut claiming only runs inside the piece.
+	{
+		host.nextPhysical = (host.nextPhysical + 0x1fffff) & ~0x1fffffull;
+		const uint64_t fv = 0x600000000ull;
+		auto frag = [&](uint64_t va) { return (uint32_t)((leaf(va) >> 7) & 0x1f); };
+		const bool made = create(4ull << 20, 0, N48N_GEM_DOMAIN_VRAM, 0) == N48N::kSuccess;
+		const uint32_t big = (uint32_t)out[0];
+		const bool whole = made && mapping(N48N_VA_OP_MAP, big, fv, 0, 4ull << 20, rw) == N48N::kSuccess && frag(fv) == 9 &&
+		                   frag(fv + 0x3ff000) == 9 && walk(fv + 0x3ff008, phys, flags) && phys == c.buffer(big)->memory.physical + 0x3ff008;
+		const bool cut = whole && mapping(N48N_VA_OP_CLEAR, 0, fv + 0x300000, 0, 0x1000, 0) == N48N::kSuccess && leaf(fv + 0x300000) == 0 &&
+		                 frag(fv) == 9 && frag(fv + 0x1ff000) == 9 && frag(fv + 0x200000) == 8 && frag(fv + 0x2ff000) == 8 &&
+		                 frag(fv + 0x301000) == 0 && frag(fv + 0x302000) == 1 && walk(fv + 0x2ff008, phys, flags) &&
+		                 phys == c.buffer(big)->memory.physical + 0x2ff008 && walk(fv + 0x3ff008, phys, flags) &&
+		                 phys == c.buffer(big)->memory.physical + 0x3ff008;
+		const uint64_t freeBig[1] = { big };
+		const bool gone = mapping(N48N_VA_OP_CLEAR, 0, fv, 0, 4ull << 20, 0) == N48N::kSuccess &&   // (also when a check failed)
+		                  call(N48N_SEL_BOFREE, freeBig, 1, nullptr, 0, 0, nullptr, 0) == N48N::kSuccess;
+		failures += check(cut && gone,
+		                  "n48n: fragments: 2 MiB runs (%u), and refit at a cut (%u %u %u)", frag(fv), frag(fv + 0x200000),
+		                  frag(fv + 0x301000), frag(fv + 0x302000));
+	}
 	const uint64_t prtLeaf = GpuVm::kPrt | GpuVm::kSnooped | GpuVm::kSystem | GpuVm::kIsPte, sp = 0x500000000ull;
 	const uint32_t prt = N48N_VM_PAGE_PRT;
 	failures += check(mapping(N48N_VA_OP_MAP, 0, sp, 0, 0x10000, prt) == N48N::kSuccess && leaf(sp + 0x3000) == prtLeaf &&
@@ -5028,6 +5050,11 @@ static int testGpuHeap() {
 			rok &= rh.free(frag[i]);
 		rok &= rh.alloc(16 * G, r5) && r5 == base && rh.free(r5);
 		failures += check(rok, "heap: fragmentation recovery coalesces full heap");
+		// An aligned allocation starts on a multiple of `align` (relative to offset 0), skipping a free but misaligned start.
+		uint64_t a1 = 0, a2 = 0;
+		rok = rh.alloc(G, a1) && a1 == base && rh.alloc(2 * G, a2, 4 * G) && (a2 & (4 * G - 1)) == 0 && a2 > a1 &&
+		      rh.free(a1) && rh.free(a2) && rh.alloc(16 * G, r5) && r5 == base && rh.free(r5);
+		failures += check(rok, "heap: an aligned allocation skips misaligned free granules (0x%llx)", (unsigned long long)a2);
 	}
 
 	// The device heap's shape: gigabytes in 64 KiB granules, the map cut
