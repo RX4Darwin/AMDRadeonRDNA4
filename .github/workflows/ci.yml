@@ -72,8 +72,10 @@ jobs:
             -framework IOSurface -framework AppKit -framework QuartzCore -framework IOKit -o Build/mtlprobe
 
   firmware:
-    # The checks that need AMD's linux-firmware blobs (fetched from upstream, so upstream can break this job without us)
-    runs-on: macos-26
+    # The checks that need AMD's linux-firmware blobs (fetched from upstream, so upstream can break this job without us).
+    # macos-15, not 26: the host tests and the kext (macOS 11 ABI) need no Xcode 26, and two jobs waiting on the small
+    # macos-26 pool at once kept getting one of them cancelled unstarted ("not acquired by Runner", 2026-12-21)
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
