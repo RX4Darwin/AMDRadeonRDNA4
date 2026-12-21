@@ -33,7 +33,16 @@ git -C "$S" sparse-checkout set \
 	/drivers/gpu/drm/display/drm_dsc_helper.c \
 	/include/drm/display/drm_dp.h /include/drm/display/drm_dsc.h /include/drm/display/drm_dsc_helper.h \
 	/include/linux/hdmi.h /COPYING /LICENSES/preferred/GPL-2.0 /LICENSES/preferred/MIT
+# GitHub answers this partial fetch of torvalds/linux with 504 at times (CI 2026-12-21, fetch and checkout's blob fetch alike): tried again.
+retry() {
+	for wait in 30 60 120 240 0; do
+		"$@" && return 0
+		[ "$wait" -gt 0 ] || return 1
+		echo "fetch-linux: failed, again in $wait s" >&2
+		sleep "$wait"
+	done
+}
 git -C "$S" cat-file -e "$commit^{commit}" 2>/dev/null ||
-	git -C "$S" fetch -q --depth 1 --filter=blob:none origin "$commit"
-git -C "$S" checkout -q "$commit"
+	retry git -C "$S" fetch -q --depth 1 --filter=blob:none origin "$commit"
+retry git -C "$S" checkout -q "$commit"
 echo "lib/linux at $(git -C "$S" log -1 --format='%h %ad %s' --date=short)"
