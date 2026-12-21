@@ -833,11 +833,12 @@ static std::string legalize(Function &k) {
 		{"add", AtomicRMWInst::Add}, {"sub", AtomicRMWInst::Sub}, {"and", AtomicRMWInst::And}, {"or", AtomicRMWInst::Or},
 		{"xor", AtomicRMWInst::Xor}, {"xchg", AtomicRMWInst::Xchg}, {"min.s", AtomicRMWInst::Min}, {"max.s", AtomicRMWInst::Max},
 		{"min.u", AtomicRMWInst::UMin}, {"max.u", AtomicRMWInst::UMax}};
-	for (Instruction &i : instructions(k)) {
-		auto *c = dyn_cast<CallInst>(&i);
-		Function *f = c ? c->getCalledFunction() : nullptr;
-		if (!f || !f->getName().starts_with("air."))
-			continue;
+	SmallVector<CallInst *, 64> airCalls;   // (taken first: an explicit-LOD sample splits its block, perLevel)
+	for (Instruction &i : instructions(k))
+		if (auto *c = dyn_cast<CallInst>(&i); c && c->getCalledFunction() && c->getCalledFunction()->getName().starts_with("air."))
+			airCalls.push_back(c);
+	for (CallInst *c : airCalls) {
+		Function *f = c->getCalledFunction();
 		StringRef name = f->getName().drop_front(4);
 		const bool fast = name.consume_front("fast_");
 		IRBuilder<> b(c);
@@ -901,6 +902,33 @@ static std::string legalize(Function &k) {
 			Value *at = b.CreateSelect(b.CreateICmpEQ(level, b.getInt32(0)), b.getInt32(0), past);
 			return descriptor(b.CreateGEP(b.getInt8Ty(), texture, b.CreateSExt(at, b.getInt64Ty())), 8);
 		};
+		// sampleAt(level) for a level that may differ between a wave's lanes, one level at a time: each pass takes the first remaining
+		// lane's level (readfirstlane), so the level's T# is loaded as a scalar, and samples for the lanes at that level. Left to the
+		// backend, the per-lane T# became a waterfall loop around the sample that SIWholeQuadMode then broke: it saved EXEC for WQM right
+		// after the loop, where EXEC is 0, and later restored that 0, so the rest of the shader ran for no lane (Core Animation's Lanczos
+		// downscale: a Dock icon gone while its menu was open, issue #131).
+		auto perLevel = [&](Value *level, function_ref<Value *(Value *)> sampleAt) -> Value * {
+			BasicBlock *head = b.GetInsertBlock();
+			BasicBlock *after = head->splitBasicBlock(b.GetInsertPoint(), "level.after");
+			BasicBlock *loop = BasicBlock::Create(ctx, "level.loop", &k, after), *one = BasicBlock::Create(ctx, "level.one", &k, after);
+			BasicBlock *next = BasicBlock::Create(ctx, "level.next", &k, after);
+			head->getTerminator()->setSuccessor(0, loop);
+			b.SetInsertPoint(loop);
+			Value *first = b.CreateIntrinsic(Intrinsic::amdgcn_readfirstlane, {b.getInt32Ty()}, {level});
+			Value *mine = b.CreateICmpEQ(level, first);
+			b.CreateCondBr(mine, one, next);
+			b.SetInsertPoint(one);
+			Value *texel = sampleAt(first);
+			BasicBlock *sampled = b.GetInsertBlock();
+			b.CreateBr(next);
+			b.SetInsertPoint(next);
+			PHINode *got = b.CreatePHI(texel->getType(), 2);
+			got->addIncoming(PoisonValue::get(texel->getType()), loop);
+			got->addIncoming(texel, sampled);
+			b.CreateCondBr(mine, after, loop);
+			b.SetInsertPoint(after, after->begin());
+			return got;
+		};
 		// An explicit LOD sampled as levels floor(lod) and the next, each at its level 0, blended by the LOD's fraction (a linear mip filter).
 		// ponytail: always blended (a nearest mip filter too), the sampler's LOD clamps ignored.
 		auto sampleLevels = [&](Value *lod, function_ref<Value *(Value *)> sampleAt) {
@@ -910,7 +938,7 @@ static std::string legalize(Function &k) {
 			Value *whole = b.CreateUnaryIntrinsic(Intrinsic::floor, l), *fraction = b.CreateFSub(l, whole);
 			Value *l0 = b.CreateFPToUI(whole, b.getInt32Ty());
 			Value *l1 = b.CreateBinaryIntrinsic(Intrinsic::umin, b.CreateAdd(l0, b.getInt32(1)), b.getInt32(RDNA4_MTLC_LEVELS - 1));
-			Value *s0 = sampleAt(l0), *s1 = sampleAt(l1);
+			Value *s0 = perLevel(l0, sampleAt), *s1 = perLevel(l1, sampleAt);
 			return b.CreateFAdd(s0, b.CreateFMul(b.CreateFSub(s1, s0), b.CreateVectorSplat(4, fraction)));
 		};
 		// What a texture call returns: {texel, i8 0}, or in older AIR the texel alone (a game's shaders, macOS 10.11 AIR,

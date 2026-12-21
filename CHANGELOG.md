@@ -27,6 +27,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
   (macOS 26.5 and 26.6); `rdna4-rebar=0` turns it off. Card-run on Tahoe 26.6.2. `efi.sh` keeps `-1` on macOS 26.5 and 26.6 and still
   sets 10 (1 GiB) on other versions.
 
+- **Dock icons stay visible while their menu is open (#131).** A fragment shader that samples at a LOD it computes for each
+  pixel (Core Animation's Lanczos downscale of a Dock icon) lost every pixel after the sample: the compiler's loop over the
+  per-pixel level descriptors left the shader running for no pixel. The translator now samples such a LOD one level at a time
+  with a uniform descriptor. Card-run on Tahoe 26.6.2: the dimmed Finder icon shows with its menu open.
+
 - **Large compute kernels that use threadgroup memory go to a compute queue.** The graphics ring ran them up to a third slower; small
   kernels stay on the ring, which starts them ten times sooner. The f32 matrix multiply now runs at 4.1-4.7 TFLOP/s instead of 3.25.
   `RDNA4_BIGQUEUE=0` keeps everything on the ring.
