@@ -8,7 +8,8 @@
 # install keeps the old config.plist (and kext) in EFI/rdna4-backups/efi-<time>/, adds the kext after Lilu, turns off the kexts
 # that claim the card, removes old rdna4-* and WhateverGreen boot-args (rdna4-trace stays), adds amfi_get_out_of_my_way=0x1 unless
 # AMFIPass is on, lists boot-args under NVRAM -> Delete so that OpenCore applies them, and sets ResizeAppleGpuBars to 10 unless it
-# is 0 to 10 (macOS gives a larger VRAM BAR no address: Resizable BAR on would leave it without a desktop). SIP is reported, never changed.
+# is 0 to 10, or -1 on macOS 26.5 and 26.6, where the kext lifts the PCI driver's 1 GiB BAR cap (elsewhere macOS gives a larger VRAM BAR
+# no address: Resizable BAR on would leave it without a desktop). SIP is reported, never changed.
 # --pkg needs root. --dry-run prints the result and writes nothing.
 set -eu
 set -f   # (boot-args are split on spaces, never expanded)
@@ -19,6 +20,15 @@ OTHERS="WhateverGreen.kext NootRX.kext RDNA4FB.kext Navi48Bringup.kext"
 
 die() { echo "efi.sh: $*" >&2; exit 1; }
 pb() { /usr/libexec/PlistBuddy -c "$2" "$1" 2> /dev/null; }
+# The running macOS, and whether the kext lifts its PCI driver's 1 GiB BAR cap (src/pcibar.cpp finds it in 26.5 and 26.6), so that
+# ResizeAppleGpuBars -1 gives the full VRAM BAR. RDNA4_EFI_MACOS stands in for the running version (tests).
+macos() { echo "${RDNA4_EFI_MACOS:-$(sw_vers -productVersion 2> /dev/null)}"; }
+full_bar_ok() { case $(macos) in 26.5|26.5.*|26.6|26.6.*) true ;; *) false ;; esac; }
+set_bar10() {
+	pb "$1" "Delete :Booter:Quirks:ResizeAppleGpuBars" || true
+	pb "$1" "Add :Booter:Quirks:ResizeAppleGpuBars integer 10" || die "could not set ResizeAppleGpuBars"
+	echo "  ResizeAppleGpuBars: ${2:-missing} -> 10 (macOS's VRAM BAR at most 1 GiB, also with Resizable BAR on)"
+}
 
 # The index of the Kernel -> Add entry with this BundlePath; fails when there is none.
 entry() {
@@ -84,10 +94,12 @@ check_config() {
 	s=$(pb "$1" "Print :Misc:Security:SecureBootModel") || s=
 	if [ "$s" = Disabled ]; then ok "SecureBootModel is Disabled"; else warn "SecureBootModel is ${s:-missing}: Apple Secure Boot refuses this kext (use Disabled)"; fi
 
-	# Resizable BAR: macOS gives a VRAM BAR above 1 GiB no address (no desktop); 10 caps it at 1 GiB for macOS only
+	# Resizable BAR: Apple's PCI driver gives a VRAM BAR above 1 GiB no address (no desktop) unless the kext lifts that cap (src/pcibar.cpp,
+	# macOS 26.5 and 26.6); 10 caps it at 1 GiB for macOS only
 	r=$(pb "$1" "Print :Booter:Quirks:ResizeAppleGpuBars") || r=-1
 	case $r in
-	-1) warn "ResizeAppleGpuBars is -1: with Resizable BAR on in the BIOS, macOS gets no VRAM BAR and no desktop (use 10, 1 GiB)" ;;
+	-1) if full_bar_ok; then ok "ResizeAppleGpuBars is -1: the full VRAM BAR (the kext lifts macOS $(macos)'s 1 GiB cap)"
+	    else warn "ResizeAppleGpuBars is -1: with Resizable BAR on in the BIOS, macOS $(macos) gets no VRAM BAR and no desktop (use 10, 1 GiB)"; fi ;;
 	[0-9]|10) ok "ResizeAppleGpuBars is $r: macOS gets a VRAM BAR of at most $(( r < 8 ? 256 : 1 << r )) MiB" ;;
 	*) bad "ResizeAppleGpuBars is $r: macOS gives a VRAM BAR above 1 GiB no address (use 10)" ;;
 	esac
@@ -149,9 +161,8 @@ edit_config() {
 	r=$(pb "$1" "Print :Booter:Quirks:ResizeAppleGpuBars") || r=
 	case $r in
 	[0-9]|10) ;;
-	*)	pb "$1" "Delete :Booter:Quirks:ResizeAppleGpuBars" || true
-		pb "$1" "Add :Booter:Quirks:ResizeAppleGpuBars integer 10" || die "could not set ResizeAppleGpuBars"
-		echo "  ResizeAppleGpuBars: ${r:-missing} -> 10 (macOS's VRAM BAR at most 1 GiB, also with Resizable BAR on)" ;;
+	-1) full_bar_ok && echo "  ResizeAppleGpuBars: -1 kept (the kext lifts macOS $(macos)'s 1 GiB BAR cap)" || set_bar10 "$1" "$r" ;;
+	*) set_bar10 "$1" "$r" ;;
 	esac
 
 	pb "$1" "Print :NVRAM:Delete:$GUID" > /dev/null || pb "$1" "Add :NVRAM:Delete:$GUID array" || die "could not add NVRAM -> Delete -> $GUID"

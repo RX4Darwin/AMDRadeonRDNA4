@@ -125,14 +125,16 @@ add_kext "$C7" AMFIPass.kext true
 sh "$EFISH" install --efi "$E7" --kext "$T/new/AMDRadeonRDNA4.kext" > /dev/null || fail "an empty boot-args stopped the install"
 [ -z "$(get "$C7" "NVRAM:Add:$GUID:boot-args")" ] || fail "boot-args should be empty"; pass
 
-# Resizable BAR: 0 to 10 kept, -1 and anything above 1 GiB set to 10; check refuses above 10
-for r in 8:8 -1:10 13:10; do
-	E8=$T/efi8-${r%%:*}; C8=$E8/EFI/OC/config.plist
+# Resizable BAR: 0 to 10 kept, -1 kept on macOS 26.5/26.6 (the kext lifts the 1 GiB cap) and set to 10 elsewhere, anything above 1 GiB
+# set to 10; check refuses above 10 (macOS version:value:expected)
+for r in 15.0:8:8 15.0:-1:10 26.6.2:-1:-1 26.6.2:13:10; do
+	v=${r%%:*}; r=${r#*:}
+	E8=$T/efi8-$v${r%%:*}; C8=$E8/EFI/OC/config.plist
 	make_efi "$E8"
 	"$PB" -c "Add :Booter:Quirks:ResizeAppleGpuBars integer ${r%%:*}" "$C8"
-	[ "${r%%:*}" != 13 ] || sh "$EFISH" check --efi "$E8" 2>&1 | grep -q "FAIL  ResizeAppleGpuBars is 13" || fail "check did not refuse ResizeAppleGpuBars 13"
-	sh "$EFISH" install --efi "$E8" --kext "$T/new/AMDRadeonRDNA4.kext" > /dev/null
-	[ "$(get "$C8" "Booter:Quirks:ResizeAppleGpuBars")" = "${r#*:}" ] || fail "ResizeAppleGpuBars ${r%%:*} became $(get "$C8" "Booter:Quirks:ResizeAppleGpuBars")"; pass
+	[ "${r%%:*}" != 13 ] || RDNA4_EFI_MACOS=$v sh "$EFISH" check --efi "$E8" 2>&1 | grep -q "FAIL  ResizeAppleGpuBars is 13" || fail "check did not refuse ResizeAppleGpuBars 13"
+	RDNA4_EFI_MACOS=$v sh "$EFISH" install --efi "$E8" --kext "$T/new/AMDRadeonRDNA4.kext" > /dev/null
+	[ "$(get "$C8" "Booter:Quirks:ResizeAppleGpuBars")" = "${r#*:}" ] || fail "ResizeAppleGpuBars ${r%%:*} on macOS $v became $(get "$C8" "Booter:Quirks:ResizeAppleGpuBars")"; pass
 done
 
 echo "all $n EFI script tests passed"

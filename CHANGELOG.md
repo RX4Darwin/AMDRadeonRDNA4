@@ -24,7 +24,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **The full 16 GiB VRAM BAR works.** With Resizable BAR on and OpenCore's `ResizeAppleGpuBars` at `-1`, macOS used to lose
   the card's BAR (no desktop), because Apple's PCI driver caps a BAR at 1 GiB. The kext now lifts that cap before PCI is set
   up: BAR0 comes up at 16384 MiB. It patches only when it finds the cap where it expects it in the loaded IOPCIFamily
-  (macOS 26.5 and 26.6); `rdna4-rebar=0` turns it off. Card-run on Tahoe 26.6.2. `efi.sh` still sets 10 (1 GiB) for now.
+  (macOS 26.5 and 26.6); `rdna4-rebar=0` turns it off. Card-run on Tahoe 26.6.2. `efi.sh` keeps `-1` on macOS 26.5 and 26.6 and still
+  sets 10 (1 GiB) on other versions.
 
 - **Command buffers finish faster.** An empty command buffer took 12.6 µs from commit to the end of `waitUntilCompleted`; it now
   takes 1.3 µs. Each command buffer set up a 100 ms timer and a thread switch for held-surface write-backs, even in apps that never

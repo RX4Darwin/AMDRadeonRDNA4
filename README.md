@@ -317,7 +317,7 @@ driver from the package. Then enable the kext and install the package.
 | `boot-args` | `amfi_get_out_of_my_way=0x1` (or AMFIPass), no old `rdna4-*` options | The defaults need no driver options |
 | `NVRAM → Delete → 7C436110-AB2A-4BBB-A880-FE41995C9F82` | list `boot-args` and `csr-active-config` | Otherwise OpenCore keeps the stored value and logs `ignored, exists` |
 | BIOS | Above 4G Decoding on, CSM off | The card's apertures need it |
-| Resizable BAR | On or off in the BIOS. With it on, `Booter → Quirks → ResizeAppleGpuBars` = `10` (1 GiB; `0` gives 256 MiB) | macOS gives a VRAM BAR above 1 GiB no address: with `-1` and Resizable BAR on there is no desktop. 256 MiB and 1 GiB are tested |
+| Resizable BAR | On or off in the BIOS. With it on, `Booter → Quirks → ResizeAppleGpuBars` = `-1` (the full 16 GiB) on macOS 26.5 and 26.6, `10` (1 GiB) on others; `0` gives 256 MiB | Apple's PCI driver caps a BAR at 1 GiB; the kext lifts that cap on macOS 26.5 and 26.6 (`rdna4-rebar=0` leaves it). Elsewhere `-1` with Resizable BAR on leaves no desktop. With the full BAR, upload buffers live in VRAM. 256 MiB, 1 GiB and 16 GiB are tested |
 | USB | A port map (on Tahoe, USBToolBox 1.2.0 or newer) | Without one the keyboard and mouse may not work at all |
 | System sleep | If USB does not wake the machine: USBWakeFixup and an `SSDT-USBW` for your board's GPE | Some boards wake USB through a GPE nothing claims (GPE 8 on the main test system) |
 
