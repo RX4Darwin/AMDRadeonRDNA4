@@ -1,4 +1,4 @@
-// RDNA4Encoder: H.264 and HEVC encoding on the card's VCN through RADV (RDNA4VkVideo). Progressive 4:2:0 8-bit, I and P pictures
+// RDNA4Encoder: H.264, HEVC and AV1 encoding on the card's VCN through RADV (RDNA4VkVideo). Progressive 4:2:0 8-bit, I and P pictures
 // only (each P picture refers to the one before it; no reordering, so pictures come out in the order they went in), one slice a
 // picture, rate control by VCN (VBR around an average bitrate, else CBR) or a constant QP.
 #pragma once
@@ -13,6 +13,7 @@ namespace enc {
 
 struct Config {
 	bool hevc = false;
+	bool av1 = false;            // (AV1 Main; `qp` on H.264's 0-51 scale, times 5 for AV1's q index)
 	uint32_t width = 0, height = 0;
 	uint32_t fpsNum = 30, fpsDen = 1;
 	uint64_t bitrate = 0;        // bits a second; 0: constant QP
@@ -29,9 +30,9 @@ public:
 	~Encoder();
 	// Whether the session could be made (RADV, the card's encode queue, the size within its limits).
 	bool ready() const;
-	// The parameter sets (H.264: SPS, PPS; HEVC: VPS, SPS, PPS), Annex B.
+	// The parameter sets (H.264: SPS, PPS; HEVC: VPS, SPS, PPS), Annex B. AV1: the sequence header OBU.
 	const std::vector<uint8_t> &parameterSets() const;
-	// One picture from `surface` (NV12). `out`: its access unit, Annex B, the parameter sets first when it is an IDR picture
+	// One picture from `surface` (NV12). `out`: its access unit, Annex B (AV1: OBUs, low-overhead format), the parameter sets first when it is an IDR picture
 	// (`key`); `forceKey` makes it one. `qp` >= 0: this picture's QP (constant-QP sessions: the caller's own rate control).
 	// `refKey` / `reconKey`: opaque caller DPB handles (e.g. AppleGVAHEVCEncoder's reference and reconstructed IOSurface pointers)
 	// so temporal-layer P-frames reference the exact picture the caller expects instead of always the immediately preceding frame.

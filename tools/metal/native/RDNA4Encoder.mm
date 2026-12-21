@@ -1,7 +1,8 @@
 // RDNA4Encoder: see RDNA4Encoder.h. Every picture is a reference; two DPB slots (the picture being encoded and the one it refers
 // to). H.264: pic_order_cnt_type 2 (output order is decode order). HEVC: each P picture's short-term set, in its slice header, names
 // the picture before it. RADV writes the slice headers and the parameter sets from Vulkan's codec structures (aligning HEVC's coded
-// size itself and cropping with the conformance window).
+// size itself and cropping with the conformance window). AV1: key frames refresh all eight frame buffers, a P frame refers to the last
+// picture through every reference name; RADV writes the frame OBU, the caller gets the sequence header OBU (no temporal delimiters).
 #include "RDNA4Encoder.h"
 
 #include "RDNA4VkVideo.h"
@@ -44,6 +45,8 @@ struct Encoder::State {
 	VkVideoEncodeH265ProfileInfoKHR h265Profile { VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_PROFILE_INFO_KHR };
 	VkVideoEncodeH264CapabilitiesKHR h264Caps { VK_STRUCTURE_TYPE_VIDEO_ENCODE_H264_CAPABILITIES_KHR };
 	VkVideoEncodeH265CapabilitiesKHR h265Caps { VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_CAPABILITIES_KHR };
+	VkVideoEncodeAV1ProfileInfoKHR av1Profile { VK_STRUCTURE_TYPE_VIDEO_ENCODE_AV1_PROFILE_INFO_KHR };
+	VkVideoEncodeAV1CapabilitiesKHR av1Caps { VK_STRUCTURE_TYPE_VIDEO_ENCODE_AV1_CAPABILITIES_KHR };
 	vkv::Profile profile;
 	vkv::Encoder encoder;
 	// H.264
@@ -57,9 +60,15 @@ struct Encoder::State {
 	StdVideoH265SequenceParameterSetVui vui5 {};
 	StdVideoH265SequenceParameterSet sps5 {};
 	StdVideoH265PictureParameterSet pps5 {};
+	// AV1
+	StdVideoAV1TimingInfo timing1 {};
+	StdVideoAV1ColorConfig color1 {};
+	StdVideoAV1SequenceHeader seq1 {};
+	StdVideoEncodeAV1OperatingPointInfo op1 {};
 	// rate control
 	VkVideoEncodeH264RateControlInfoKHR h264Rate { VK_STRUCTURE_TYPE_VIDEO_ENCODE_H264_RATE_CONTROL_INFO_KHR };
 	VkVideoEncodeH265RateControlInfoKHR h265Rate { VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_RATE_CONTROL_INFO_KHR };
+	VkVideoEncodeAV1RateControlInfoKHR av1Rate { VK_STRUCTURE_TYPE_VIDEO_ENCODE_AV1_RATE_CONTROL_INFO_KHR };
 	VkVideoEncodeRateControlLayerInfoKHR layer { VK_STRUCTURE_TYPE_VIDEO_ENCODE_RATE_CONTROL_LAYER_INFO_KHR };
 	VkVideoEncodeRateControlInfoKHR rate { VK_STRUCTURE_TYPE_VIDEO_ENCODE_RATE_CONTROL_INFO_KHR };
 	std::vector<uint8_t> parameterSets;
@@ -73,6 +82,7 @@ struct Encoder::State {
 	int32_t  slotPoc[kMaxDpbSlots] {};             // PicOrderCntVal of the picture in each DPB slot
 	StdVideoEncodeH264ReferenceInfo refInfo[kMaxDpbSlots] {};
 	StdVideoEncodeH265ReferenceInfo refInfo5[kMaxDpbSlots] {};
+	StdVideoEncodeAV1ReferenceInfo refInfo1[kMaxDpbSlots] {};
 
 	void setUpH264(uint32_t mbW, uint32_t mbH) {
 		vui.flags.video_signal_type_present_flag = 1;
@@ -161,13 +171,58 @@ struct Encoder::State {
 		pps5.flags.pps_loop_filter_across_slices_enabled_flag = 1;
 	}
 
+	void setUpAV1() {
+		// Level from AV1 Annex A (MaxPicSize, MaxDisplayRate) as far as 6.3; seq_level_idx = 4 * (major - 2) + minor.
+		static const struct { uint8_t idx; uint64_t ps, rate; } kLevels[] = {
+			{ 0, 147456, 4423680 }, { 1, 278784, 8363520 }, { 4, 665856, 19975680 }, { 5, 1065024, 31950720 },
+			{ 8, 2359296, 70778880 }, { 9, 2359296, 141557760 }, { 12, 8912896, 267386880 }, { 13, 8912896, 534773760 },
+			{ 14, 8912896, 1069547520 }, { 15, 8912896, 1069547520 }, { 16, 35651584, 1069547520 }, { 17, 35651584, 2139095040 },
+			{ 18, 35651584, 4278190080 }, { 19, 35651584, 4278190080 } };
+		const uint64_t ps = uint64_t(c.width) * c.height, rate = ps * c.fpsNum / c.fpsDen;
+		op1.seq_level_idx = av1Caps.maxLevel;
+		for (const auto &l : kLevels)
+			if (l.idx <= av1Caps.maxLevel && ps <= l.ps && rate <= l.rate) {
+				op1.seq_level_idx = l.idx;
+				break;
+			}
+		timing1.flags.equal_picture_interval = 1;
+		timing1.num_units_in_display_tick = c.fpsDen;
+		timing1.time_scale = c.fpsNum;
+		color1.flags.color_range = c.fullRange;
+		color1.BitDepth = 8;
+		color1.subsampling_x = color1.subsampling_y = 1;
+		color1.color_primaries = StdVideoAV1ColorPrimaries(c.primaries);
+		color1.transfer_characteristics = StdVideoAV1TransferCharacteristics(c.transfer);
+		color1.matrix_coefficients = StdVideoAV1MatrixCoefficients(c.matrix);
+		seq1.flags.enable_order_hint = 1;
+		seq1.flags.enable_cdef = 1;
+		seq1.flags.timing_info_present_flag = 1;
+		seq1.flags.use_128x128_superblock = (av1Caps.superblockSizes & VK_VIDEO_ENCODE_AV1_SUPERBLOCK_SIZE_64_BIT_KHR) == 0;
+		seq1.seq_profile = STD_VIDEO_AV1_PROFILE_MAIN;
+		uint32_t wBits = 0, hBits = 0;
+		while ((1u << (wBits + 1)) <= c.width) wBits++;
+		while ((1u << (hBits + 1)) <= c.height) hBits++;
+		seq1.frame_width_bits_minus_1 = uint8_t(wBits);   // (RADV widens them when it aligns the size)
+		seq1.frame_height_bits_minus_1 = uint8_t(hBits);
+		seq1.max_frame_width_minus_1 = uint16_t(c.width - 1);
+		seq1.max_frame_height_minus_1 = uint16_t(c.height - 1);
+		seq1.order_hint_bits_minus_1 = 7;
+		seq1.seq_force_integer_mv = STD_VIDEO_AV1_SELECT_INTEGER_MV;
+		seq1.seq_force_screen_content_tools = STD_VIDEO_AV1_SELECT_SCREEN_CONTENT_TOOLS;
+		seq1.pTimingInfo = &timing1;
+		seq1.pColorConfig = &color1;
+	}
+
 	bool setUp() {
 		if (!c.fpsNum || !c.fpsDen)
 			c.fpsNum = 30, c.fpsDen = 1;
 		if (!c.profile)
 			c.profile = c.hevc ? 1 : 100;
 		bool queried;
-		if (c.hevc) {
+		if (c.av1) {
+			av1Profile.stdProfile = STD_VIDEO_AV1_PROFILE_MAIN;
+			queried = vkv::queryEncodeProfile(profile, &av1Profile, VK_VIDEO_CODEC_OPERATION_ENCODE_AV1_BIT_KHR, &av1Caps);
+		} else if (c.hevc) {
 			h265Profile.stdProfileIdc = STD_VIDEO_H265_PROFILE_IDC_MAIN;
 			queried = vkv::queryEncodeProfile(profile, &h265Profile, VK_VIDEO_CODEC_OPERATION_ENCODE_H265_BIT_KHR, &h265Caps);
 		} else {
@@ -199,12 +254,20 @@ struct Encoder::State {
 		h265Rate.flags = VK_VIDEO_ENCODE_H265_RATE_CONTROL_REGULAR_GOP_BIT_KHR | VK_VIDEO_ENCODE_H265_RATE_CONTROL_REFERENCE_PATTERN_FLAT_BIT_KHR;
 		h265Rate.gopFrameCount = h265Rate.idrPeriod = c.keyInterval;
 		h265Rate.subLayerCount = 1;
-		rate.pNext = c.hevc ? static_cast<const void *>(&h265Rate) : &h264Rate;
+		av1Rate.flags = VK_VIDEO_ENCODE_AV1_RATE_CONTROL_REGULAR_GOP_BIT_KHR | VK_VIDEO_ENCODE_AV1_RATE_CONTROL_REFERENCE_PATTERN_FLAT_BIT_KHR;
+		av1Rate.gopFrameCount = av1Rate.keyFramePeriod = c.keyInterval;
+		av1Rate.temporalLayerCount = c.bitrate ? 1 : 0;
+		rate.pNext = c.av1 ? static_cast<const void *>(&av1Rate) : c.hevc ? static_cast<const void *>(&h265Rate) : &h264Rate;
 		dpbSlots = c.hevc ? std::max<int32_t>(2, std::min<int32_t>(kMaxDpbSlots, int32_t(profile.caps.maxDpbSlots))) : 2;
 		if (!vkv::create(encoder, profile, c.width, c.height, uint32_t(dpbSlots), &rate))
 			return false;
 		bool made;
-		if (c.hevc) {
+		if (c.av1) {
+			setUpAV1();
+			VkVideoEncodeAV1SessionParametersCreateInfoKHR ci { VK_STRUCTURE_TYPE_VIDEO_ENCODE_AV1_SESSION_PARAMETERS_CREATE_INFO_KHR,
+				                                                nullptr, &seq1, nullptr, 1, &op1 };
+			made = vkv::setParameters(encoder, &ci) && vkv::parameterBytes(encoder, nullptr, parameterSets);
+		} else if (c.hevc) {
 			setUpH265();
 			VkVideoEncodeH265SessionParametersAddInfoKHR add { VK_STRUCTURE_TYPE_VIDEO_ENCODE_H265_SESSION_PARAMETERS_ADD_INFO_KHR, nullptr,
 				                                               1, &vps, 1, &sps5, 1, &pps5 };
@@ -225,7 +288,7 @@ struct Encoder::State {
 		}
 		if (!made)
 			return false;
-		LOG("%{public}s %ux%u, profile %u, %{public}s %llu bit/s (QP %u), key interval %u", c.hevc ? "HEVC" : "H.264", c.width, c.height,
+		LOG("%{public}s %ux%u, profile %u, %{public}s %llu bit/s (QP %u), key interval %u", c.av1 ? "AV1" : c.hevc ? "HEVC" : "H.264", c.width, c.height,
 		    c.profile, c.bitrate ? "VBR/CBR at" : "constant QP, no rate", c.bitrate, c.qp, c.keyInterval);
 		return true;
 	}
@@ -286,7 +349,67 @@ bool Encoder::encode(IOSurfaceRef surface, bool forceKey, std::vector<uint8_t> &
 	}
 	std::vector<uint8_t> bits;
 	bool encoded;
-	if (s.c.hevc) {
+	if (s.c.av1) {
+		// Key frames refresh all eight frame buffers; a P frame refers to the last picture through every name (LAST first) and
+		// refreshes the buffer of its own DPB slot. DPB slot = AV1 frame buffer index.
+		StdVideoEncodeAV1ExtensionHeader ext {};
+		StdVideoAV1Quantization quant {};
+		quant.base_q_idx = uint8_t(std::min(255, sliceQp * 5));
+		StdVideoAV1LoopFilter lf {};
+		static const int8_t kRefDeltas[STD_VIDEO_AV1_TOTAL_REFS_PER_FRAME] = { 1, 0, 0, 0, -1, 0, -1, -1 };
+		memcpy(lf.loop_filter_ref_deltas, kRefDeltas, sizeof(kRefDeltas));
+		lf.update_mode_delta = 1;
+		StdVideoAV1CDEF cdef {};
+		StdVideoAV1LoopRestoration lr {};
+		for (int i = 0; i < 3; i++)
+			lr.LoopRestorationSize[i] = 1;
+		StdVideoAV1GlobalMotion gm {};
+		StdVideoAV1Segmentation seg {};
+		const uint8_t hint = uint8_t(s.sinceKey);   // (order_hint_bits 8: wraps, as AV1 allows)
+		StdVideoEncodeAV1PictureInfo pic {};
+		pic.flags.error_resilient_mode = key;
+		pic.flags.show_frame = 1;
+		pic.flags.showable_frame = !key;
+		pic.frame_type = key ? STD_VIDEO_AV1_FRAME_TYPE_KEY : STD_VIDEO_AV1_FRAME_TYPE_INTER;
+		pic.current_frame_id = uint32_t(slot);
+		pic.order_hint = hint;
+		pic.primary_ref_frame = key ? STD_VIDEO_AV1_PRIMARY_REF_NONE : 0;
+		pic.refresh_frame_flags = key ? 0xff : uint8_t(1u << slot);
+		pic.render_width_minus_1 = uint16_t(s.c.width - 1);
+		pic.render_height_minus_1 = uint16_t(s.c.height - 1);
+		pic.TxMode = STD_VIDEO_AV1_TX_MODE_SELECT;
+		VkVideoEncodeAV1PictureInfoKHR info { VK_STRUCTURE_TYPE_VIDEO_ENCODE_AV1_PICTURE_INFO_KHR };
+		for (int32_t &n : info.referenceNameSlotIndices)
+			n = -1;
+		if (!key) {
+			for (int i = 0; i < STD_VIDEO_AV1_REFS_PER_FRAME; i++)
+				pic.ref_frame_idx[i] = int8_t(refSlot);
+			pic.ref_order_hint[refSlot] = uint8_t(s.refInfo1[refSlot].OrderHint);
+			info.referenceNameSlotIndices[0] = refSlot;   // (LAST_FRAME)
+		}
+		pic.pQuantization = &quant;
+		pic.pSegmentation = &seg;
+		pic.pLoopFilter = &lf;
+		pic.pCDEF = &cdef;
+		pic.pLoopRestoration = &lr;
+		pic.pGlobalMotion = &gm;
+		pic.pExtensionHeader = &ext;
+		info.predictionMode = key ? VK_VIDEO_ENCODE_AV1_PREDICTION_MODE_INTRA_ONLY_KHR : VK_VIDEO_ENCODE_AV1_PREDICTION_MODE_SINGLE_REFERENCE_KHR;
+		info.rateControlGroup = key ? VK_VIDEO_ENCODE_AV1_RATE_CONTROL_GROUP_INTRA_KHR : VK_VIDEO_ENCODE_AV1_RATE_CONTROL_GROUP_PREDICTIVE_KHR;
+		info.constantQIndex = quant.base_q_idx;
+		info.pStdPictureInfo = &pic;
+		StdVideoEncodeAV1ReferenceInfo &self = s.refInfo1[slot];
+		self = {};
+		self.RefFrameId = uint32_t(slot);
+		self.frame_type = pic.frame_type;
+		self.OrderHint = hint;
+		self.pExtensionHeader = &ext;
+		VkVideoEncodeAV1DpbSlotInfoKHR selfInfo { VK_STRUCTURE_TYPE_VIDEO_ENCODE_AV1_DPB_SLOT_INFO_KHR, nullptr, &self };
+		VkVideoEncodeAV1DpbSlotInfoKHR refInfo { VK_STRUCTURE_TYPE_VIDEO_ENCODE_AV1_DPB_SLOT_INFO_KHR, nullptr,
+			                                     key ? nullptr : &s.refInfo1[refSlot] };
+		const vkv::Slot ref { refSlot, &refInfo };
+		encoded = vkv::encode(s.encoder, surface, &info, { slot, &selfInfo }, key ? nullptr : &ref, key ? 0 : 1, bits);
+	} else if (s.c.hevc) {
 		StdVideoEncodeH265ReferenceListsInfo lists {};
 		memset(lists.RefPicList0, STD_VIDEO_H265_NO_REFERENCE_PICTURE, sizeof(lists.RefPicList0));
 		memset(lists.RefPicList1, STD_VIDEO_H265_NO_REFERENCE_PICTURE, sizeof(lists.RefPicList1));
@@ -359,7 +482,7 @@ bool Encoder::encode(IOSurfaceRef surface, bool forceKey, std::vector<uint8_t> &
 	if (key)
 		out = s.parameterSets;
 	static const uint8_t start[4] = { 0, 0, 0, 1 };   // (the slice behind a start code, if the encoder wrote none)
-	if (bits.size() < 4 || bits[0] || bits[1] || (bits[2] != 1 && (bits[2] || bits[3] != 1)))
+	if (!s.c.av1 && (bits.size() < 4 || bits[0] || bits[1] || (bits[2] != 1 && (bits[2] || bits[3] != 1))))
 		out.insert(out.end(), start, start + 4);
 	out.insert(out.end(), bits.begin(), bits.end());
 	if (key)

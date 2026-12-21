@@ -1,9 +1,9 @@
-// vkencode: the driver's H.264 and HEVC encoder (tools/metal/native/RDNA4Encoder.mm) on the card, without VideoToolbox: raw NV12 frames
+// vkencode: the driver's H.264, HEVC and AV1 encoder (tools/metal/native/RDNA4Encoder.mm) on the card, without VideoToolbox: raw NV12 frames
 // in, an Annex B stream out, to decode back and compare with ffmpeg's psnr filter. RADV comes from the installed driver bundle.
 //
 //   N=tools/metal/native; clang++ -std=c++17 -fobjc-arc -arch x86_64 -mmacosx-version-min=13.0 -Ilib/Mesa/include -I$N \
 //       test/vkencode.mm $N/RDNA4Encoder.mm $N/RDNA4VkVideo.mm -framework IOSurface -framework Foundation -o vkencode
-//   vkencode in.nv12 1280x720 out.h264|out.hevc [kbps=N] [qp=N] [gop=N] [profile=66|77|100] [frames=N]   (.hevc: HEVC)
+//   vkencode in.nv12 1280x720 out.h264|out.hevc|out.obu [kbps=N] [qp=N] [gop=N] [profile=66|77|100] [frames=N]   (.hevc: HEVC, .obu: AV1 low-overhead OBUs)
 #import <Foundation/Foundation.h>
 #import <IOSurface/IOSurface.h>
 
@@ -30,6 +30,7 @@ int main(int argc, char **argv) {
 			sscanf(argv[i], "frames=%d", &frames);
 		}
 		c.hevc = strstr(argv[3], ".hevc") != nullptr;
+		c.av1 = strstr(argv[3], ".obu") != nullptr;
 		FILE *in = fopen(argv[1], "rb"), *out = fopen(argv[3], "wb");
 		if (!in || !out) {
 			perror("vkencode");
@@ -71,6 +72,9 @@ int main(int argc, char **argv) {
 			}
 			keys += key;
 			total += bits.size();
+			static const uint8_t td[2] = { 0x12, 0x00 };   // (an .obu file's temporal delimiter; MP4 samples have none)
+			if (c.av1)
+				fwrite(td, 1, 2, out);
 			fwrite(bits.data(), 1, bits.size(), out);
 		}
 		const double seconds = [NSDate timeIntervalSinceReferenceDate] - began;
