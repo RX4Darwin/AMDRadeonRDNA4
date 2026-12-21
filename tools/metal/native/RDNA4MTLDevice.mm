@@ -5684,6 +5684,8 @@ static std::vector<__unsafe_unretained RDNA4MTLComputePipeline *> &gLoadedComput
 	NSError *why = translateFunction(function, linked, glState(function) ? [NSData data] : nil, &elf, &_buffers);
 	if (why)
 		return why;
+	if (const char *dir = diagEnv("RDNA4_DUMP_KERNELS"))   // (a debugging aid: each translated compute kernel's code object, by name)
+		[elf writeToFile:[NSString stringWithFormat:@"%s/%@.hsaco", dir, function.name] atomically:NO];
 	// the kernel's symbol: its name cut at 63 bytes (air2amdgpu.cpp; RDNA4_MAX_NAME)
 	_elf = elf;
 	_symbol = function.name.length > 63 ? [function.name substringToIndex:63] : function.name;

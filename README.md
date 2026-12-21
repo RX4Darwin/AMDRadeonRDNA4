@@ -189,6 +189,15 @@ sysctl debug.rdna4_n48nmes=1` (or `rdna4-n48nmes`) gives Vulkan apps MES queues 
 in VRAM, DMA transfers, a 3-D dispatch, each client in an address space of its own. SGEMM at 10-12 TFLOPS, the matrix
 units (WMMA) at 53 TFLOPS in FP16. See *Compute runtime* below.
 
+### Machine learning (MLX)
+
+**Experimental, not in a release yet.** Apple's [MLX](https://github.com/ml-explore/mlx), built for x86_64 with its Metal
+backend on (one line of its `CMakeLists.txt`), runs on the driver's Metal device: element-wise maths, reductions,
+softmax, sorting, RMS norm, RoPE, matrix multiply and scaled dot-product attention all match MLX on the CPU
+(`test/mlx-ops.cpp`). Matrix multiplies use SIMD-group shuffles for now, not the card's matrix units, so they are slow
+(about 0.6 TFLOPS in FP32), and repeated 4096x4096 multiplies can hang the card until a reboot (being investigated).
+MLX's random numbers (`mx.random`) do not translate yet.
+
 ### Power
 
 - The power-management firmware runs its features: the graphics clock follows the load (3.2 GHz under load, about

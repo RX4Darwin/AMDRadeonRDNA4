@@ -18,7 +18,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **MLX starts on the card.** The driver now makes Metal residency sets, without which Apple's MLX machine-learning framework
   would not start. Built for x86_64, 14 of the 17 operations in `test/mlx-ops.cpp` give the CPU's results on the RX 9070 XT
   (element-wise maths, reductions, softmax, sorting, RMS norm, RoPE, matrix-vector), and with SIMD-group matrix multiplies in
-  the translator, matrix multiply and attention too: all 17. Card-run on Tahoe 26.6.2.
+  the translator, matrix multiply and attention too: all 17. Matrix multiplies are slow for now (SIMD-group shuffles,
+  about 0.6 TFLOPS in FP32), and repeated 4096x4096 multiplies can hang the card (open). Card-run on Tahoe 26.6.2.
 - **README translations** in French, German, Russian, Chinese and Japanese (`docs/translations/`).
 
 - **Safari plays 4K60 video without dropping frames again.** Since 0.5.6 every app with a window waited up to a refresh
