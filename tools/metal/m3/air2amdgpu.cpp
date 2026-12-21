@@ -24,6 +24,9 @@
 // Anything else is reported and refused.
 #include "lld/Common/Driver.h"
 #include "llvm/Analysis/ConstantFolding.h"
+#include "llvm/Analysis/ScalarEvolution.h"
+#include "llvm/Analysis/ScalarEvolutionExpressions.h"
+#include "llvm/Analysis/UniformityAnalysis.h"
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/BinaryFormat/MsgPackDocument.h"
 #include "llvm/Bitcode/BitcodeReader.h"
@@ -1951,6 +1954,142 @@ static bool accessesLds(Function &k) {
 	return false;
 }
 
+// Threadgroup-array reads of what another lane of the same row of 16 wrote, as DPP row shares instead of LDS loads (Mesa's
+// nir_opt_shared_vars_to_subgroup does the same for RADV). A tiled kernel's ta[l.y * 16 + l.x] = v; barrier; ... ta[l.y * 16 + k]
+// reads v of lane k of its row when the threadgroup is 16 wide: the hardware packs a group into waves x fastest, so a row of 16 lanes
+// is one l.y. Metal gives the width only at dispatch, so the block that holds the store and the reads is versioned on it: a copy that
+// shares from registers when it is 16, the original otherwise. Taken only when the array has that one store and every read of it is
+// in the store's block after a barrier (the same lanes active at both), at an offset from the store's that is a constant 0-15
+// elements once l.x is taken out, the rest the same across a row (l.y, l.z, uniform values). The f32 tiled GEMM read half its LDS
+// traffic this way (Garnet, on RADV, got 7.9 TFLOP/s to our 4.1-4.7, 2026-12-21).
+static void ldsRowShare(Function &k, FunctionAnalysisManager &fam) {
+	unsigned sizeArg;
+	if (!k.hasFnAttribute("rdna4-size-x-arg") || k.getFnAttribute("rdna4-size-x-arg").getValueAsString().getAsInteger(10, sizeArg))
+		return;
+	auto isItem = [](const Value *v, Intrinsic::ID id) { auto *c = dyn_cast<IntrinsicInst>(v); return c && c->getIntrinsicID() == id; };
+	Value *itemX = nullptr;
+	for (Instruction &i : instructions(k))
+		if (isItem(&i, Intrinsic::amdgcn_workitem_id_x))
+			itemX = &i;
+	if (!itemX)
+		return;
+	ScalarEvolution &se = fam.getResult<ScalarEvolutionAnalysis>(k);
+	UniformityInfo &ui = fam.getResult<UniformityInfoAnalysis>(k);
+	struct Share { StoreInst *store; SmallVector<std::pair<LoadInst *, unsigned>, 16> reads; };
+	SmallVector<Share, 2> shares;
+	for (GlobalVariable &g : k.getParent()->globals()) {
+		if (g.getAddressSpace() != 3)
+			continue;
+		SmallVector<StoreInst *, 2> stores;
+		SmallVector<LoadInst *, 16> loads;
+		bool plain = true;
+		SmallVector<Use *, 16> work;
+		for (Use &u : g.uses())
+			work.push_back(&u);
+		while (!work.empty() && plain) {
+			Use *u = work.pop_back_val();
+			User *user = u->getUser();
+			if (isa<GEPOperator>(user) && u->getOperandNo() == 0) {
+				for (Use &v : user->uses())
+					work.push_back(&v);
+			} else if (auto *l = dyn_cast<LoadInst>(user); l && l->isSimple() && l->getFunction() == &k) {
+				loads.push_back(l);
+			} else if (auto *st = dyn_cast<StoreInst>(user); st && st->isSimple() && st->getFunction() == &k &&
+			                                                u->getOperandNo() == StoreInst::getPointerOperandIndex()) {
+				stores.push_back(st);
+			} else {
+				plain = false;
+			}
+		}
+		if (!plain || stores.size() != 1 || loads.empty())
+			continue;
+		StoreInst *st = stores[0];
+		Type *t = st->getValueOperand()->getType();
+		const unsigned elem = t->getPrimitiveSizeInBits() / 8;
+		if ((elem != 2 && elem != 4) || !t->isSingleValueType() || t->isVectorTy() || t->isPointerTy())
+			continue;
+		// in the store's block, after it and a barrier
+		bool barrier = false, ordered = true;
+		SmallPtrSet<LoadInst *, 16> after;
+		for (Instruction *i = st->getNextNode(); i; i = i->getNextNode()) {
+			if (isItem(i, Intrinsic::amdgcn_s_barrier))
+				barrier = true;
+			else if (auto *l = dyn_cast<LoadInst>(i); l && barrier)
+				after.insert(l);
+		}
+		for (LoadInst *l : loads)
+			ordered &= after.contains(l) && l->getType() == t;
+		if (!ordered)
+			continue;
+		// offsets: the store's = rest + elem * l.x, the rest the same across a row; each read's = rest + elem * lane
+		const SCEV *base = se.getSCEV(&g), *x = se.getSCEV(itemX);
+		auto offset = [&](Value *ptr) { return se.getMinusSCEV(se.getSCEV(ptr), base); };
+		const SCEV *at = offset(st->getPointerOperand());
+		if (isa<SCEVCouldNotCompute>(at) || at->getType() != x->getType())
+			continue;
+		const SCEV *rest = se.getMinusSCEV(at, se.getMulExpr(se.getConstant(x->getType(), elem), x));
+		bool ok = !SCEVExprContains(rest, [&](const SCEV *e) {
+			auto *u = dyn_cast<SCEVUnknown>(e);
+			return e == x || (u && !isItem(u->getValue(), Intrinsic::amdgcn_workitem_id_y) && !isItem(u->getValue(), Intrinsic::amdgcn_workitem_id_z) &&
+			                  ui.isDivergentAtDef(u->getValue()));
+		});
+		Share share{st, {}};
+		for (LoadInst *l : loads) {
+			auto *c = dyn_cast<SCEVConstant>(se.getMinusSCEV(offset(l->getPointerOperand()), rest));
+			const int64_t o = c ? c->getAPInt().getSExtValue() : -1;
+			if (o < 0 || o >= 16 * (int64_t)elem || o % elem) {
+				ok = false;
+				break;
+			}
+			share.reads.push_back({l, static_cast<unsigned>(o / elem)});
+		}
+		if (ok)
+			shares.push_back(share);
+	}
+	// version each block once: head (its phis) -> sixteen ? shared : original -> tail (the terminator, phis of what leaves the block)
+	MapVector<BasicBlock *, SmallVector<Share *, 2>> blocks;
+	for (Share &share : shares)
+		blocks[share.store->getParent()].push_back(&share);
+	for (auto &[original, here] : blocks) {
+		BasicBlock *body = original->splitBasicBlock(original->getFirstNonPHIIt(), original->getName() + ".rows");
+		BasicBlock *tail = body->splitBasicBlock(body->getTerminator()->getIterator(), original->getName() + ".rowsjoin");
+		ValueToValueMapTy map;
+		BasicBlock *shared = CloneBasicBlock(body, map, ".shared", &k);
+		for (Instruction &i : *shared)
+			RemapInstruction(&i, map, RF_IgnoreMissingLocals | RF_NoModuleLevelChanges);
+		IRBuilder<> b(original->getTerminator());
+		b.CreateCondBr(b.CreateICmpEQ(k.getArg(sizeArg), b.getInt32(16)), shared, body);
+		original->getTerminator()->eraseFromParent();
+		b.SetInsertPoint(tail, tail->begin());
+		for (Instruction &i : *body) {
+			if (all_of(i.users(), [&](User *u) { return cast<Instruction>(u)->getParent() == body; }))
+				continue;
+			PHINode *phi = b.CreatePHI(i.getType(), 2);
+			i.replaceUsesWithIf(phi, [&](Use &u) { return cast<Instruction>(u.getUser())->getParent() != body; });
+			phi->addIncoming(&i, body);
+			phi->addIncoming(map[&i], shared);
+		}
+		for (Share *share : here) {
+			Value *stored = share->store->getValueOperand();
+			if (Value *m = map.lookup(stored))
+				stored = m;
+			for (auto [l, lane] : share->reads) {
+				auto *copy = cast<LoadInst>(map[l]);
+				b.SetInsertPoint(copy);
+				Type *t = copy->getType(), *bits = b.getIntNTy(t->getPrimitiveSizeInBits());
+				Value *word = b.CreateZExtOrBitCast(b.CreateBitCast(stored, bits), b.getInt32Ty());
+				Value *dpp = b.CreateIntrinsic(Intrinsic::amdgcn_update_dpp, {b.getInt32Ty()},
+				                               {PoisonValue::get(b.getInt32Ty()), word, b.getInt32(0x150 + lane), b.getInt32(0xf), b.getInt32(0xf), b.getTrue()});
+				copy->replaceAllUsesWith(b.CreateBitCast(b.CreateTruncOrBitCast(dpp, bits), t));
+				copy->eraseFromParent();
+			}
+			cast<Instruction>(map[share->store])->eraseFromParent();   // (nothing in the shared copy reads it)
+		}
+	}
+	if (!shares.empty())
+		fam.invalidate(k, PreservedAnalyses::none());
+}
+
 static void relaxLocalBarriers(Function &k) {
 	const char *off = getenv("RDNA4_AIR2AMDGPU_LOCAL_BARRIER");
 	if (off && off[0] && !atoi(off))
@@ -2310,8 +2449,14 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 		split.addPass(InstCombinePass());
 		split.run(*entry, fam);
 	}
-	if (!pal)
+	if (!pal) {
 		relaxLocalBarriers(*entry);
+		static const char *const rowsEnv = getenv("RDNA4_AIR2AMDGPU_ROWSHARE");
+		if (!rowsEnv || atoi(rowsEnv))
+			ldsRowShare(*entry, fam);
+	}
+	if (getenv("RDNA4_AIR2AMDGPU_IR"))   // the kernel or shader as it goes to the code generator
+		entry->print(errs());
 
 	// Waves of 64 where a kernel is plain per-thread work (waveOf32), and only if it fits: no scratch, 32 VGPRs or fewer as waves of 32.
 	// Compiled again from a clone (the code generator takes the module), and kept when the wave-of-64 build fits too (16 waves of 64 a
@@ -3547,6 +3692,7 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 	                                    m.get());
 	kernel->setCallingConv(CallingConv::AMDGPU_KERNEL);
 	kernel->addFnAttr("amdgpu-flat-work-group-size", "1,1024");
+	kernel->addFnAttr("rdna4-size-x-arg", std::to_string(nBuffers));   // threads_per_threadgroup.x (ldsRowShare)
 	const char *wavesEnv = getenv("RDNA4_AIR2AMDGPU_WAVES");
 	if (wavesEnv && wavesEnv[0] && strcmp(wavesEnv, "0"))
 		kernel->addFnAttr("amdgpu-waves-per-eu", wavesEnv);
