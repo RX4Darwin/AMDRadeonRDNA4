@@ -3,6 +3,8 @@
 What each version adds, and what of it has run on the card (RX 9070 XT, macOS Big Sur 11.6.6 unless a line says
 otherwise). The newest version is on top. How versions and branches work is in `CONTRIBUTING.md`.
 
+## After 0.5.10 (on `next`, no number yet)
+
 ## 0.5.10 (2026-12-21)
 
 **In short** (on the RX 9070 XT, macOS Tahoe 26.6.2, unless a line says otherwise). Dock icons no longer vanish while their menu
