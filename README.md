@@ -1,5 +1,7 @@
 <div align="center">
 
+[English](README.md) | [Français](docs/translations/README.fr.md) | [Deutsch](docs/translations/README.de.md) | [Русский](docs/translations/README.ru.md) | [简体中文](docs/translations/README.zh-CN.md) | [日本語](docs/translations/README.ja.md)
+
 # AMDRadeonRDNA4
 
 Native RDNA 4 Display and Graphics Driver for macOS
