@@ -125,6 +125,9 @@ enum {
 /* ImportHost: memory the caller may only read (another process's, shared read-only: Core Animation's in WindowServer), mapped for the GPU
  * to read only (no PTE WRITEABLE): its updates seen, never written through. */
 #define RDNA4_HOST_READ_ONLY  (1u << 1)
+/* AllocHost: VRAM instead of host memory, mapped into the caller through BAR0 (a BAR that covers VRAM: OpenCore's ResizeAppleGpuBars -1).
+ * kIOReturnUnsupported when the VRAM given is past the BAR. For buffers the CPU only writes: its reads of it are slow (uncached). */
+#define RDNA4_HOST_VRAM       (1u << 2)
 
 #define RDNA4_FLAG_READY   (1u << 0)   /* bring-up reached a dispatching stage */
 #define RDNA4_FLAG_WEDGED  (1u << 1)   /* a dispatch timed out: no more work */

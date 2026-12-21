@@ -1577,6 +1577,23 @@ static bool vramPoolPurge(rdna4_t *gpu)
 			return self;
 		}
 	}
+	// Shared buffers in VRAM, the CPU writing them through the BAR (RDNA4_HOST_VRAM: needs a BAR covering VRAM, OpenCore's
+	// ResizeAppleGpuBars -1): the card reads them at VRAM speed instead of over PCIe (a Shared-buffer GEMM 1.0 -> 2.7 TFLOP/s,
+	// 2026-12-21). CPU reads of them are uncached (about 20 MB/s, and the BAR's writes about 2 GB/s whatever the cache mode), so only
+	// buffers the app says it only writes (MTLCPUCacheModeWriteCombined, Apple's hint for uploads) go there, from 64 KiB.
+	// RDNA4_SHARED_VRAM=<min bytes> puts every Shared buffer from that size there. Treated as host memory otherwise (vram NO):
+	// jobs using one invalidate the card's L2 first.
+	static const char *const sharedVramEnv = getenv("RDNA4_SHARED_VRAM");
+	static const NSUInteger kSharedVramMin = sharedVramEnv ? (NSUInteger)strtoull(sharedVramEnv, nullptr, 0) : 0;
+	const BOOL writeOnly = (options & MTLResourceCPUCacheModeMask) == MTLResourceCPUCacheModeWriteCombined;
+	if (sm == MTLStorageModeShared && ((writeOnly && length >= 65536) || (kSharedVramMin && length >= kSharedVramMin)) &&
+	    rdna4_alloc_host_flags(device.gpu, bytes, RDNA4_HOST_VRAM, &_buf, &_cpu) == KERN_SUCCESS) {   // zeroed by the kext
+		[device invalidateComputeL2];
+		_device = device;
+		_length = length;
+		_options = options;
+		return self;   // _allocated 0: dealloc frees it with rdna4_free
+	}
 	const StatTime timed { kStatAllocUs };
 	const uint64_t curGen = [device l2InvGen];
 	bool sameGen = false;

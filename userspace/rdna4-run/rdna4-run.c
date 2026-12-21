@@ -2122,6 +2122,7 @@ static void usage(void) {
 	                "       rdna4-run selftest hang\n"
 	                "       rdna4-run selftest ibbad\n"
 	                "       rdna4-run bigva <MiB>\n"
+	                "       rdna4-run vramcpu [MiB]\n"
 	                "       rdna4-run hangtest\n"
 	                "       rdna4-run bench [small]\n"
 	                "       rdna4-run vsync [n]\n"
@@ -2131,6 +2132,61 @@ static void usage(void) {
 	                "       rdna4-run tri\n"
 	                "       rdna4-run tricol\n"
 	                "       rdna4-run trifault\n");
+}
+
+/* `vramcpu [MiB]`: a buffer of VRAM mapped into this process (RDNA4_HOST_VRAM, the BAR covering VRAM): CPU writes the card
+ * then reads back (DMA), the card's writes the CPU then reads, and the CPU's write and read speed through the mapping. */
+static double nowSec(void) {
+	struct timespec t;
+	clock_gettime(CLOCK_MONOTONIC, &t);
+	return t.tv_sec + t.tv_nsec * 1e-9;
+}
+
+static int cmdVramCpu(rdna4_t *gpu, uint32_t mib) {
+	if (!mib)
+		mib = 64;
+	const uint64_t bytes = (uint64_t)mib << 20, words = bytes / 4;
+	rdna4_buffer_t buf = { 0 };
+	void *cpu = NULL;
+	kern_return_t kr = rdna4_alloc_host_flags(gpu, bytes, RDNA4_HOST_VRAM, &buf, &cpu);
+	if (kr != KERN_SUCCESS) {
+		printf("vramcpu: allocation refused (0x%x)\n", kr);
+		return 1;
+	}
+	uint32_t *host = malloc(bytes);
+	int bad = 0;
+	for (uint64_t i = 0; i < words; i++)
+		host[i] = (uint32_t)(i * 2654435761u);
+	double t = nowSec();
+	memcpy(cpu, host, bytes);   /* bulk stores, as an app filling a buffer */
+	const double wsec = nowSec() - t;
+	kr = rdna4_read(gpu, &buf, 0, host, bytes);   /* the card reads what the CPU wrote */
+	for (uint64_t i = 0; kr == KERN_SUCCESS && i < words; i++)
+		if (host[i] != (uint32_t)(i * 2654435761u) && bad++ < 4)
+			printf("vramcpu: card read word %llu = 0x%08x, CPU wrote 0x%08x\n", (unsigned long long)i, host[i], (uint32_t)(i * 2654435761u));
+	for (uint64_t i = 0; i < words; i++)
+		host[i] = ~(uint32_t)i;
+	if (kr == KERN_SUCCESS)
+		kr = rdna4_write(gpu, &buf, 0, host, bytes);   /* the card writes, the CPU reads */
+	t = nowSec();
+	uint64_t sum = 0;
+	const uint64_t readWords = words < (16u << 20) / 4 ? words : (16u << 20) / 4;   /* uncached reads are slow: 16 MiB at most */
+	uint32_t *back = malloc(readWords * 4);
+	memcpy(back, cpu, readWords * 4);
+	for (uint64_t i = 0; kr == KERN_SUCCESS && i < readWords; i++) {
+		const uint32_t x = back[i];
+		sum += x;
+		if (x != ~(uint32_t)i && bad++ < 8)
+			printf("vramcpu: CPU read word %llu = 0x%08x, card wrote 0x%08x\n", (unsigned long long)i, x, ~(uint32_t)i);
+	}
+	const double rsec = nowSec() - t;
+	printf("vramcpu: %u MiB at GPU VA 0x%llx: CPU write %.0f MB/s, CPU read %.0f MB/s, %s (kr 0x%x, sum %llx)\n", mib,
+	       (unsigned long long)buf.gpu, bytes / wsec / 1e6, readWords * 4 / rsec / 1e6, kr == KERN_SUCCESS && !bad ? "PASS" : "FAIL", kr,
+	       (unsigned long long)sum);
+	free(back);
+	free(host);
+	rdna4_free(gpu, &buf);
+	return kr != KERN_SUCCESS || bad;
 }
 
 int main(int argc, char **argv) {
@@ -2172,6 +2228,10 @@ int main(int argc, char **argv) {
 		if (!openRuntime(&gpu))
 			return 1;
 		rc = cmdBigVa(&gpu, (uint32_t)strtoul(argv[2], NULL, 0));
+	} else if (!strcmp(argv[1], "vramcpu") && argc <= 3) {
+		if (!openRuntime(&gpu))
+			return 1;
+		rc = cmdVramCpu(&gpu, argc == 3 ? (uint32_t)strtoul(argv[2], NULL, 0) : 0);
 	} else if (!strcmp(argv[1], "hangtest") && argc == 2) {
 		if (!openRuntime(&gpu))
 			return 1;

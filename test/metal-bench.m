@@ -3,7 +3,7 @@
 // Medians over 3 warm-up + 7 measured rounds. Bandwidth counts bytes read + bytes written. Run on the card:
 //
 //   clang -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -framework Metal -framework Foundation test/metal-bench.m -o metal-bench
-//   metal-bench [only=<name>] [rounds=N] [private]   (N measured rounds, 7 by default: more to profile one test;
+//   metal-bench [only=<name>] [rounds=N] [private] [wc]   (N measured rounds, 7 by default: more to profile one test;
 //   private: the GEMMs read and write Private (VRAM) buffers instead of Shared ones)
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
@@ -76,13 +76,15 @@ static NSString *const kSource = @
 	"{ V r; r.p = float4(float2((v & 1) ? 0.01 : -0.01, (v & 2) ? 0.01 : -0.01) + o, 0, 1); return r; }\n"
 	"fragment half4 frag() { return half4(1, 0.5, 0, 1); }\n";
 
-static bool gPrivate;
+static bool gPrivate, gWc;
 
 int main(int argc, char **argv) {
 	@autoreleasepool {
 		for (int i = 1; i < argc; i++)
 			if (!strncmp(argv[i], "only=", 5))
 				gOnly = argv[i] + 5;
+			else if (!strcmp(argv[i], "wc"))
+				gWc = 1;
 			else if (!strcmp(argv[i], "private"))
 				gPrivate = true;
 			else if (!strncmp(argv[i], "rounds=", 7))
@@ -284,8 +286,10 @@ int main(int argc, char **argv) {
 			const uint32_t n = 2048;
 			const size_t elem = k ? 2 : 4, bytes = (size_t)n * n * elem;
 			id<MTLComputePipelineState> p = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@(gemms[k])] error:&err];
-			id<MTLBuffer> a = [dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
-			id<MTLBuffer> b = [dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+			// wc: the inputs as upload buffers (write-combined: the CPU only writes them; the driver may keep them in VRAM)
+			const MTLResourceOptions in = MTLResourceStorageModeShared | (gWc ? MTLResourceCPUCacheModeWriteCombined : 0);
+			id<MTLBuffer> a = [dev newBufferWithLength:bytes options:in];
+			id<MTLBuffer> b = [dev newBufferWithLength:bytes options:in];
 			id<MTLBuffer> c = [dev newBufferWithLength:bytes options:MTLResourceStorageModeShared];
 			id<MTLBuffer> ga = a, gb = b, gc = c;   // what the kernel reads and writes: Shared, or Private copies
 			if (gPrivate) {
@@ -340,7 +344,7 @@ int main(int argc, char **argv) {
 			}
 			const double t = median(v, kRounds);
 			printf("%-22s %8.2f TFLOP/s (%.3f ms, 2048^3, simple tiled kernel, %s), %s\n", gemms[k], 2.0 * n * n * n / t / 1e12, t * 1e3,
-			       gPrivate ? "Private" : "Shared", bad ? "WRONG" : "exact");
+			       gPrivate ? "Private" : gWc ? "Shared, write-combined inputs" : "Shared", bad ? "WRONG" : "exact");
 		}
 		return 0;
 	}
