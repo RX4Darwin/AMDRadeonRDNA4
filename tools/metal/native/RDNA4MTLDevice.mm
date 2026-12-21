@@ -7616,7 +7616,13 @@ static NSError *indirectGroups(RDNA4MTLDevice *device, id<MTLBuffer> b, NSUInteg
 			plain &= !t.held;
 		rdna4_program_t ringProg = pipeline.ringLoaded ? pipeline.ringProgram : pipeline.program;
 		const uint32_t privBytes = pipeline.privateBytes;
-		if (plain && [device canDispatchOnRing:&ringProg privateBytes:privBytes]) {
+		// A large kernel that uses LDS goes to a compute queue: the gfx ring ran a tiled GEMM's 2 KiB-LDS f32 kernel at 3.25 TFLOP/s where
+		// a compute queue ran it at 4.2-4.7 (its 1 KiB f16 kernel and plain copies alike on both; 2026-12-21, cause not found). Small ones
+		// stay: the ring's round trip is a tenth of the queue's. RDNA4_BIGQUEUE=0: all on the ring.
+		static const BOOL bigQueue = !diagEnv("RDNA4_BIGQUEUE") || atoi(diagEnv("RDNA4_BIGQUEUE")) != 0;
+		const uint64_t threads = (uint64_t)step->groups[0] * step->groups[1] * step->groups[2] * step->size[0] * step->size[1] * step->size[2];
+		const BOOL big = bigQueue && !indirect && ringProg.ldsBytes + step->dynamicLdsBytes >= 2048 && threads >= 1u << 21;
+		if (plain && !big && [device canDispatchOnRing:&ringProg privateBytes:privBytes]) {
 			const BOOL concurrent = _dispatchType == MTLDispatchTypeConcurrent;
 			if (concurrent)
 				_concurrentActive = YES;

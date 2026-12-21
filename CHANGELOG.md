@@ -27,6 +27,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
   (macOS 26.5 and 26.6); `rdna4-rebar=0` turns it off. Card-run on Tahoe 26.6.2. `efi.sh` keeps `-1` on macOS 26.5 and 26.6 and still
   sets 10 (1 GiB) on other versions.
 
+- **Large compute kernels that use threadgroup memory go to a compute queue.** The graphics ring ran them up to a third slower; small
+  kernels stay on the ring, which starts them ten times sooner. The f32 matrix multiply now runs at 4.1-4.7 TFLOP/s instead of 3.25.
+  `RDNA4_BIGQUEUE=0` keeps everything on the ring.
+
 - **Metal kernels that use threadgroup memory run faster.** Their workgroups now run on one compute unit, as RADV runs them, and
   threadgroup arrays are 16-byte aligned so the card reads four words at a time. A simple tiled matrix multiply went from 2.7-2.9 to
   4.2 TFLOP/s (f32) and from 3.3 to 4.2 (f16).
