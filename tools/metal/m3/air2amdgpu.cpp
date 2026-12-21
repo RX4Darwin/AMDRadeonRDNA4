@@ -1903,6 +1903,26 @@ static void guardNullLoads(Function &k, unsigned tableArg) {
 // no store to memory a device sees can reach it: not earlier in its own block (no branch goes around it) and not in any block a path from
 // it arrives from (a loop's own store reaches every barrier of the loop). Attached after the optimiser, so that the optimiser itself never
 // moves a global load across a barrier that is still a workgroup one. RDNA4_AIR2AMDGPU_LOCAL_BARRIER=0: none relaxed.
+// Whether a kernel reads or writes LDS (threadgroup memory).
+static bool accessesLds(Function &k) {
+	for (Instruction &i : instructions(k)) {
+		unsigned as = ~0u;
+		if (auto *l = dyn_cast<LoadInst>(&i))
+			as = l->getPointerAddressSpace();
+		else if (auto *st = dyn_cast<StoreInst>(&i))
+			as = st->getPointerAddressSpace();
+		else if (auto *m = dyn_cast<MemIntrinsic>(&i))
+			as = m->getDestAddressSpace();
+		else if (auto *r = dyn_cast<AtomicRMWInst>(&i))
+			as = r->getPointerAddressSpace();
+		else if (auto *x = dyn_cast<AtomicCmpXchgInst>(&i))
+			as = x->getPointerAddressSpace();
+		if (as == 3)
+			return true;
+	}
+	return false;
+}
+
 static void relaxLocalBarriers(Function &k) {
 	const char *off = getenv("RDNA4_AIR2AMDGPU_LOCAL_BARRIER");
 	if (off && off[0] && !atoi(off))
@@ -1943,24 +1963,10 @@ static void relaxLocalBarriers(Function &k) {
 		return true;
 	};
 	SmallVector<FenceInst *, 8> fences;
-	bool lds = false;
-	for (Instruction &i : instructions(k)) {
+	for (Instruction &i : instructions(k))
 		if (auto *f = dyn_cast<FenceInst>(&i); f && f->getSyncScopeID() == wg)
 			fences.push_back(f);
-		unsigned as = ~0u;
-		if (auto *l = dyn_cast<LoadInst>(&i))
-			as = l->getPointerAddressSpace();
-		else if (auto *st = dyn_cast<StoreInst>(&i))
-			as = st->getPointerAddressSpace();
-		else if (auto *m = dyn_cast<MemIntrinsic>(&i))
-			as = m->getDestAddressSpace();
-		else if (auto *r = dyn_cast<AtomicRMWInst>(&i))
-			as = r->getPointerAddressSpace();
-		else if (auto *x = dyn_cast<AtomicCmpXchgInst>(&i))
-			as = x->getPointerAddressSpace();
-		lds |= as == 3;
-	}
-	if (fences.empty() || !lds)   // (no LDS: such a barrier could only order memory a device sees)
+	if (fences.empty() || !accessesLds(k))   // (no LDS: such a barrier could only order memory a device sees)
 		return;
 	// The blocks a path from a visible write arrives at: its successors', through the CFG, loops included.
 	SmallPtrSet<const BasicBlock *, 32> written;
@@ -2067,6 +2073,11 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 	for (GlobalVariable &g : m.globals())
 		if (g.getAddressSpace() == 3 && g.hasInitializer() && !isa<UndefValue>(g.getInitializer()))
 			g.setInitializer(UndefValue::get(g.getValueType()));
+	// ... and 16-byte aligned (AIR says the element's): the backend then reads four consecutive words with one ds_load_b128, not two
+	// ds_load_2addr_b32 (a tiled GEMM's row of its LDS tile, 2026-12-21)
+	for (GlobalVariable &g : m.globals())
+		if (g.getAddressSpace() == 3 && g.getAlign().valueOrOne() < Align(16) && m.getDataLayout().getTypeAllocSize(g.getValueType()) >= 16)
+			g.setAlignment(Align(16));
 	for (bool again = true; again;) {
 		again = false;
 		for (Instruction &i : instructions(*entry))
@@ -2122,7 +2133,10 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 		if (!pal)
 			topt.NoTrappingFPMath = true;
 	}
-	std::unique_ptr<TargetMachine> tm(target->createTargetMachine(triple, "gfx1201", "", topt, std::nullopt, std::nullopt,
+	// A kernel that uses LDS runs a workgroup's waves on one CU (WGP_MODE 0), as RADV runs it: LDS spread over a WGP's two CUs made a
+	// tiled GEMM 1.4x slower (2026-12-21). (Compiled so too: the backend then knows the waves share one L0.)
+	const std::string cuMode = !pal && accessesLds(*entry) ? "+cumode" : "";
+	std::unique_ptr<TargetMachine> tm(target->createTargetMachine(triple, "gfx1201", cuMode, topt, std::nullopt, std::nullopt,
 	                                                              pal ? CodeGenOptLevel::Default : CodeGenOptLevel::Aggressive));
 	if (!pal && denormsDisable)
 		entry->addFnAttr("denormal-fp-math-f32", "preserve-sign,preserve-sign");
@@ -2325,7 +2339,7 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 		std::string desc;
 		uint32_t scratch = 0, rsrc1 = 0, props = 0;
 		if (kernelDesc(*entry, object, scratch, rsrc1, props, desc) && !scratch && (rsrc1 & 0x3fu) <= 3u) {
-			std::unique_ptr<TargetMachine> tm64(target->createTargetMachine(triple, "gfx1201", "+wavefrontsize64", topt, std::nullopt, std::nullopt,
+			std::unique_ptr<TargetMachine> tm64(target->createTargetMachine(triple, "gfx1201", "+wavefrontsize64" + (cuMode.empty() ? "" : "," + cuMode), topt, std::nullopt, std::nullopt,
 			                                                              CodeGenOptLevel::Aggressive));
 			SmallVector<char, 0> object64;
 			bool emitted = false;
