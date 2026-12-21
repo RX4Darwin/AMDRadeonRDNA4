@@ -121,7 +121,7 @@ bool RDNA4Compute::vcnVmTest() {
 		if (!gpuPhysical(poolMc(kVcnOffset + page * 0x1000), p))
 			return false;
 		entry(GpuVm::kLevels - 1, GpuVm::index(va + page * 0x1000ull, GpuVm::kLevels - 1),
-		      GpuVm::encodePte(p, GpuVm::kValid | GpuVm::kReadable | GpuVm::kWritable | GpuVm::kIsPte, false));
+		      GpuVm::encodePte(p, GpuVm::kValid | GpuVm::kReadable | GpuVm::kWritable | GpuVm::kIsPte));
 	}
 	flushHdp();
 

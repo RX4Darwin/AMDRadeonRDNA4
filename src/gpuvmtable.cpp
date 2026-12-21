@@ -8,6 +8,7 @@
 
 #include "gpuvmtable.hpp"
 #include "gpuvm.hpp"
+#include "vmtree.hpp"
 
 namespace GpuVmTable {
 
@@ -27,14 +28,12 @@ static uint64_t vramLeaf(const Policy &pol, uint64_t va, uint64_t end, uint64_t 
 	if (executable || !pol.execOff)
 		flags |= GpuVm::kExecutable;
 	flags = (flags | pol.pteSet) & ~pol.pteClear;   /* W22 diagnostics only, 0 otherwise */
-	/* FRAG=4 says this PTE is part of a contiguous, 64 KiB-aligned run of
-	 * sixteen: only when the whole aligned block lies inside this mapping
-	 * (amdgpu_vm_pte_fragment); a lone 4 KiB page that merely happens to
-	 * be 64 KiB-aligned must stay FRAG=0. */
-	const uint64_t block = at & ~0xffffull;
-	const bool fragment64k = block >= va && block + 0x10000 <= end &&
-		((phys - (at - block)) & 0xffff) == 0;
-	return GpuVm::encodePte(phys, flags, fragment64k);
+	/* The fragment field: the largest aligned run up to 2 MiB this page is part of, whole inside the mapping, VA and physical
+	 * address equally aligned (amdgpu_vm_pte_fragment; VmTree::fragmentOf). The mapping is one physical range. Runs under
+	 * 64 KiB are left out, as before (FRAG 0). Was 64 KiB at most: with buffers aligned to 2 MiB (vaTake, allocLocked) the
+	 * TLB now holds 512 pages as one entry. */
+	const uint32_t frag = VmTree::fragmentOf(at, phys, va, end);
+	return GpuVm::encodePte(phys, flags, frag >= GpuVm::kFragment64K ? frag : 0);
 }
 
 static uint64_t hostLeaf(const Policy &pol, uint64_t bus, bool executable, bool readOnly) {
@@ -43,7 +42,7 @@ static uint64_t hostLeaf(const Policy &pol, uint64_t bus, bool executable, bool 
 	if (executable || !pol.execOff)
 		flags |= GpuVm::kExecutable;
 	/* Cached GTT on gfx12.0 uses MTYPE_NC, encoded as zero. */
-	return GpuVm::encodePte(bus, flags, false);
+	return GpuVm::encodePte(bus, flags);
 }
 
 /* A mapping past the dense image would land in a PT page no directory reaches, and the GPU stalls on it: refused whole, before anything

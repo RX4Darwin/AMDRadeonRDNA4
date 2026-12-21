@@ -5248,7 +5248,7 @@ static int testGpuVm() {
 	const uint64_t physical = 0x0000123400000000ull;
 	const uint64_t pte = GpuVm::encodePte(physical,
 		GpuVm::kValid | GpuVm::kReadable | GpuVm::kWritable | GpuVm::kIsPte,
-		true);
+		GpuVm::kFragment64K);
 	failures += check((pte & GpuVm::kPhysicalMask) == physical && (pte & GpuVm::kValid) &&
 	                  ((pte >> 7) & 0x1f) == GpuVm::kFragment64K,
 	                  "gfx12 PTE encodes physical address, valid/write and 64 KiB fragment");
@@ -5262,7 +5262,7 @@ static int testGpuVm() {
 	const uint64_t bus = 0x00000012345000ull;
 	const uint64_t systemPte = GpuVm::encodePte(
 		bus, GpuVm::kSystem | GpuVm::kSnooped | GpuVm::kValid |
-		GpuVm::kReadable | GpuVm::kWritable, false);
+		GpuVm::kReadable | GpuVm::kWritable);
 	failures += check(systemPte == ((bus & GpuVm::kPhysicalMask) |
 		                              GpuVm::kSystem | GpuVm::kSnooped |
 		                              GpuVm::kValid | GpuVm::kReadable | GpuVm::kWritable) &&
@@ -5290,7 +5290,7 @@ static int testGpuVm() {
 	put(pdb0 + GpuVm::index(va, 2) * 8, GpuVm::encodePde(ptb, GpuVm::kValid | GpuVm::kSnooped, 0));
 	put(ptb + GpuVm::index(va, 3) * 8,
 	    GpuVm::encodePte(physical, GpuVm::kValid | GpuVm::kReadable | GpuVm::kWritable | GpuVm::kIsPte,
-	                      true));
+	                      GpuVm::kFragment64K));
 	uint64_t got = 0, flags = 0;
 	failures += check(GpuVm::walk(root, va + 0x345, readVmTestEntry, &table, got, flags) &&
 	                  got == physical + 0x345 && (flags & GpuVm::kWritable),
@@ -5300,7 +5300,7 @@ static int testGpuVm() {
 	/* Negative control: the round 2-4 leaf (no bit 63) is a directory entry to GFX12 and faults. */
 	put(ptb + GpuVm::index(va, 3) * 8,
 	    GpuVm::encodePte(physical, GpuVm::kValid | GpuVm::kSnooped | GpuVm::kReadable | GpuVm::kWritable,
-	                      true));
+	                      GpuVm::kFragment64K));
 	failures += check(!GpuVm::walk(root, va + 0x345, readVmTestEntry, &table, got, flags),
 	                  "gfx12 page-table walk faults on a leaf PTE without IS_PTE (bit 63)");
 	return failures;
@@ -6194,6 +6194,16 @@ static int testDense4GiB() {
 	           "dense: a map in the last GiB translates");
 	f += check(resolves(V + 0x1000, MC, 0x3000) && resolves(V + G - 0x10000, MC + 0x100000, 0x20000), "dense: the earlier maps are undisturbed");
 	f += check(!map(V + 4 * G - 0x1000, MC, 0x2000), "dense: a map past 4 GiB is refused");
+	// Fragments: the largest aligned run, 64 KiB to 2 MiB, whole inside the mapping, VA and physical alike.
+	auto fragOf = [&](uint64_t va) { return (uint32_t)((words[GpuVmTable::densePte(va) / 8] >> 7) & 0x1f); };
+	const uint64_t F = V + 2 * G + 0x800000;
+	f += check(map(F, MC + 0x800000, 0x400000) && resolves(F, MC + 0x800000, 0x400000) && fragOf(F) == 9 && fragOf(F + 0x3ff000) == 9,
+	           "dense: a 2 MiB-aligned VRAM map gets FRAG=9 (2 MiB) on every page");
+	f += check(map(F + 0x400000, MC + 0xc10000, 0x200000) && fragOf(F + 0x400000) == 4 && fragOf(F + 0x5ff000) == 4,
+	           "dense: a map whose physical address is only 64 KiB-aligned stays at FRAG=4");
+	f += check(map(F + 0x800000, MC + 0x1000000, 0x31000) && fragOf(F + 0x800000) == 5 && fragOf(F + 0x820000) == 4 &&
+	               fragOf(F + 0x830000) == 0,
+	           "dense: a 196 KiB map is a 128 KiB run, a 64 KiB run and a lone page (FRAG 5, 4, 0)");
 	// Dense host mappings must reject a bad late bus page before writing even the first PTE.
 	const uint64_t hostVa = V + 2 * G + 0x400000;
 	uint64_t hostBuses[3] = { 0x104048000ull, 0x10404b000ull, 0x10404e000ull | 0x40ull };

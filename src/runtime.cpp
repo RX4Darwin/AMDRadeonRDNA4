@@ -1662,7 +1662,7 @@ bool RDNA4Compute::vmBootSelfTest() {
 					for (uint32_t i = 0; i < 8; i++) {
 						const uint64_t pte = GpuVm::encodePte(c.rootPhys + i * 0x1000ull,
 						                                      GpuVm::kValid | GpuVm::kReadable |
-						                                      GpuVm::kWritable, false);
+						                                      GpuVm::kWritable);
 						*poolDw(kPtOffset + i * 8) = static_cast<uint32_t>(pte);
 						*poolDw(kPtOffset + i * 8 + 4) = static_cast<uint32_t>(pte >> 32);
 					}
@@ -2679,6 +2679,30 @@ uint64_t RDNA4Compute::vaTake(RtClient &c, uint64_t bytes)
 		return 0;
 
 	const uint64_t startAt = c.vaFirstFree < granules ? c.vaFirstFree : 0;
+	// 2 MiB or more: first a 2 MiB-aligned start (32 granules), so that with its VRAM aligned too (allocLocked) the page-table
+	// entries carry 2 MiB fragments (gpuvmtable.cpp vramLeaf) and the TLB holds 512 pages as one entry. Everything below
+	// vaFirstFree is taken, so it moves only when this range covers it.
+	if (size >= (2ull << 20))
+		for (uint64_t g = (startAt + 31) & ~31ull; g + n <= granules;) {
+			uint64_t run = 0;
+			while (run < n && !(bits[(g + run) / 64] >> ((g + run) % 64) & 1))
+				run++;
+			if (run < n) {
+				g = (g + run + 32) & ~31ull;   // past the taken granule
+				continue;
+			}
+			for (uint64_t i = g; i < g + n; i++)
+				bits[i / 64] |= 1ull << (i % 64);
+			const uint64_t va = GpuVm::kVaStart + (g << 16);
+			c.nextVa = va + size > c.nextVa ? va + size : c.nextVa;
+			if (c.vaFirstFree >= g && c.vaFirstFree < g + n) {
+				uint64_t next = g + n;
+				while (next < granules && (bits[next / 64] >> (next % 64) & 1))
+					next++;
+				c.vaFirstFree = static_cast<uint32_t>(next);
+			}
+			return va;
+		}
 	uint64_t firstFree = granules;
 	for (uint64_t g = startAt; g + n <= granules;) {
 		if (!(g % 64) && bits[g / 64] == ~0ull) {   // a word all taken
@@ -2792,7 +2816,8 @@ IOReturn RDNA4Compute::allocLocked(const void *owner, uint64_t bytes, uint64_t &
 	if (slot == bufferCap() || clientOverQuota(owner, false))
 		return kIOReturnNoResources;
 	uint64_t off;
-	if (!h.alloc(bytes, off)) {
+	const uint64_t big = bytes >= (2ull << 20) ? 2ull << 20 : 0;   // a 2 MiB-aligned start when there is room (vaTake)
+	if (!(big && h.alloc(bytes, off, big)) && !h.alloc(bytes, off)) {
 		uint64_t repeats;
 		if (c && reportHostRefusal(c->hostRefusals.videoMemory, repeats))
 			RLOG("no video memory: unix_us=%llu pid %d (%s) %llu bytes, %llu of %llu MiB free repeats=%llu",

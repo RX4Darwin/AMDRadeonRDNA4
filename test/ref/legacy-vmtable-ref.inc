@@ -53,10 +53,13 @@ static bool legacyVmMap(LegacyRef &ref, uint64_t va, uint64_t mc, uint64_t bytes
 		if (executable || !ref.pol.execOff)
 			flags |= GpuVm::kExecutable;
 		flags = (flags | ref.pol.pteSet) & ~ref.pol.pteClear;   /* W22 diagnostics only, 0 otherwise */
-		const uint64_t block = at & ~0xffffull;
-		const bool fragment64k = block >= va && block + 0x10000 <= end &&
-			((phys - (at - block)) & 0xffff) == 0;
-		*entry(pteOff) = GpuVm::encodePte(phys, flags, fragment64k);
+		uint32_t fragment = 0;   // the largest aligned run, 64 KiB to 2 MiB, inside the mapping (gpuvmtable.cpp vramLeaf)
+		for (uint32_t frag = 9; !fragment && frag >= GpuVm::kFragment64K; frag--) {
+			const uint64_t size = 0x1000ull << frag, block = at & ~(size - 1);
+			if (block >= va && block + size <= end && ((phys - (at - block)) & (size - 1)) == 0)
+				fragment = frag;
+		}
+		*entry(pteOff) = GpuVm::encodePte(phys, flags, fragment);
 	}
 	if (firstPt == ~0ull || !ref.sync(0, 0x3000))
 		return false;
@@ -99,7 +102,7 @@ static bool legacyVmMapHost(LegacyRef &ref, uint64_t va, const uint64_t *pageBus
 		if (executable || !ref.pol.execOff)
 			flags |= GpuVm::kExecutable;
 		/* Cached GTT on gfx12.0 uses MTYPE_NC, encoded as zero. */
-		*entry(pteOff) = GpuVm::encodePte(pageBuses[page], flags, false);
+		*entry(pteOff) = GpuVm::encodePte(pageBuses[page], flags);
 	}
 	if (firstPt == ~0ull || !ref.sync(0, 0x3000))
 		return false;

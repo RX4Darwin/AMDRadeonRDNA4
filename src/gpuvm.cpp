@@ -9,13 +9,12 @@
 
 namespace GpuVm {
 
-uint64_t encodePte(uint64_t physical, uint64_t flags, bool fragment64K) {
+uint64_t encodePte(uint64_t physical, uint64_t flags, uint32_t fragment) {
 	uint64_t value = physical & kPhysicalMask;
 	value |= flags & ~(kPhysicalMask | kFragMask | kMtypeMask);
 	/* VRAM mappings use gfx12's NC MTYPE (zero); never inherit an old field. */
 	value &= ~kMtypeMask;
-	if (fragment64K)
-		value |= static_cast<uint64_t>(kFragment64K) << 7;
+	value |= static_cast<uint64_t>(fragment & 0x1f) << 7;
 	return value;
 }
 
