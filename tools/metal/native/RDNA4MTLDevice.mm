@@ -10963,12 +10963,26 @@ static int (*gRealBindSurface)(int, int, int, int, int, int);
 // one in three missed it and the next swap slept again: a launch in five stuck there, 10 to 38 % of the refreshes without a new
 // waveform (2026-12-03). Waited for here until WindowServer has consumed it (up to a refresh), the swap returns just after the
 // composite and the clock settles where the frames are early: 0 to 1 % in 14 launches. RDNA4_SWAPCONSUMED=0 sleeps as AppKit does.
+// Only inside the GL swap itself: AppKit asks the same count for other image queues too, and every AppKit process with our device
+// (Finder, Safari, the menu bar's agents) waited up to a refresh at each such call: 4K60 HEVC in Safari dropped 64 % of its frames
+// (2026-12-21, bisected to this hook). tGLSwap is set while -[NSCGLSurface synchronize] runs on this thread.
+static thread_local bool tGLSwap;
+static void (*gRealGLSync)(id, SEL);
+static void glSync(id surface, SEL cmd)
+{
+	tGLSwap = true;
+	gRealGLSync(surface, cmd);
+	tGLSwap = false;
+}
 static size_t (*gRealUnconsumed)(void *, uint64_t, uint64_t);
 static size_t glUnconsumed(void *queue, uint64_t a, uint64_t b)
 {
 	size_t n = gRealUnconsumed(queue, a, b);
+	static std::atomic<bool> told;
 
-	for (const uint64_t until = nowUs() + 17000; n && nowUs() < until; n = gRealUnconsumed(queue, a, b))
+	if (tGLSwap && n && !told.exchange(true))
+		RLOG(@"RDNA4MTL: a GL swap waits for its image consumed (first time in this process)");
+	for (const uint64_t until = nowUs() + 17000; tGLSwap && n && nowUs() < until; n = gRealUnconsumed(queue, a, b))
 		usleep(250);
 
 	return n;
@@ -11311,9 +11325,14 @@ static void glSurfacesInstall(void)
 	}
 
 	static const BOOL consumed = !getenv("RDNA4_SWAPCONSUMED") || atoi(getenv("RDNA4_SWAPCONSUMED"));
+	Method sync = consumed ? class_getInstanceMethod(NSClassFromString(@"NSCGLSurface"), @selector(synchronize)) : nullptr;
 	bool waits = false;
 
-	for (uint32_t i = 0; i < _dyld_image_count() && consumed; i++)
+	if (sync) {
+		gRealGLSync = (void (*)(id, SEL))method_getImplementation(sync);
+		method_setImplementation(sync, (IMP)glSync);
+	}
+	for (uint32_t i = 0; i < _dyld_image_count() && sync; i++)
 		if (strstr(_dyld_get_image_name(i), "/AppKit.framework/Versions/C/AppKit"))
 			waits = rebindImport((const struct mach_header_64 *)_dyld_get_image_header(i), "CAImageQueueGetUnconsumedImageCount",
 			                     (void *)glUnconsumed, (void **)&gRealUnconsumed);
