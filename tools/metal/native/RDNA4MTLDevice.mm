@@ -5851,7 +5851,7 @@ enum { kMaxTextures = RDNA4_MTLC_MAX_TEXTURES, kHandleTextures = kMaxTextures - 
 typedef struct {
 	uint32_t dynamicAttributes, strides[16];   // resolved at record time, before a later binding can change them
 	uint64_t table[2][kTableBuffers];   // per stage, its buffers' GPU addresses by index (0: unbound)
-	uint32_t textures[2][kTextures][8], samplers[2][kStageTextures][4];   // per stage, T#s and S#s (0: unbound)
+	uint32_t textures[2][kTextures][8], samplers[2][kStageTextures][4];   // per stage, T#s (those of textureMask) and S#s (0: unbound)
 	uint32_t type, start, count, instances, baseInstance;
 	float viewport[4];                  // x, y, width, height in pixels
 	float depthRange[2];                // the viewport's znear and zfar (Quake II's view weapon: 0 to 0.3)
@@ -5873,6 +5873,7 @@ typedef struct {
 	uint32_t stencilDepthControl, stencilControl, stencilReadMask, stencilWriteMask, stencilRef;
 	uint32_t depthOnly;                 // the pass has no colour attachment: drawn into a stand-in (standInFor:), colour not written
 	uint32_t provokingLast;             // flat inputs from a primitive's last vertex, not its first (setProvokingVertexMode:)
+	uint32_t textureMask[2];            // per stage, bit n: textures[stage][n] holds a T# (the others are not zeroed: DrawStep)
 } RDNA4Draw;
 
 // The other targets of a draw into several colour attachments at once (a pipeline with mrtExports), by attachment 1-7; nil: none there.
@@ -7791,7 +7792,19 @@ struct DrawReads {   // inline for most draws (a vector's growth was up to three
 	size_t size() const { return n + more.size(); }
 	const DrawRead &operator[](size_t i) const { return i < kInline ? inl[i] : more[i - kInline]; }
 };
-struct DrawStep { RDNA4Draw d; DrawReads reads; std::vector<uint32_t> levels; };   // levels: what d.levelT points at
+// levels: what d.levelT points at. Zeroed but for the T#s (textureMask says which are set): 2 KB of 3.6 a draw's record zeroed for slots
+// few draws fill (2026-12-21).
+struct DrawStep {
+	RDNA4Draw d;
+	DrawReads reads;
+	std::vector<uint32_t> levels;
+	DrawStep()
+	{
+		memset(&d, 0, offsetof(RDNA4Draw, textures));
+		memset(&d.samplers, 0, sizeof d - offsetof(RDNA4Draw, samplers));
+		reads.n = 0;
+	}
+};
 
 @implementation RDNA4MTLRenderEncoder {
 	RDNA4MTLCommandBuffer *_commandBuffer;
@@ -7809,6 +7822,7 @@ struct DrawStep { RDNA4Draw d; DrawReads reads; std::vector<uint32_t> levels; };
 	NSUInteger _indirectOffset;
 	__unsafe_unretained id<MTLTexture> _textures[2][kMaxTextures];
 	id<MTLSamplerState> _samplers[2][kStageTextures];
+	uint32_t _samplerWords[2][kStageTextures][4];   // their S#s (0: none of this device's), copied whole into each draw
 	RDNA4MTLTexture *_depth, *_stencil;   // the pass's depth and stencil attachments of this device (the same texture for Depth32Float_Stencil8)
 	RDNA4MTLDepthStencilState *_depthState;
 	uint32_t _stencilRef;   // front in 0-7, back in 8-15
@@ -8014,8 +8028,18 @@ struct DrawStep { RDNA4Draw d; DrawReads reads; std::vector<uint32_t> levels; };
 	[_commandBuffer hold:t];
 	[_commandBuffer uses:t];
 }
-- (void)setVertexSamplerState:(id<MTLSamplerState>)s atIndex:(NSUInteger)i { if (i < kStageTextures) _samplers[0][i] = s; }
-- (void)setFragmentSamplerState:(id<MTLSamplerState>)s atIndex:(NSUInteger)i { if (i < kStageTextures) _samplers[1][i] = s; }
+- (void)setSampler:(id<MTLSamplerState>)s stage:(int)st atIndex:(NSUInteger)i
+{
+	if (i >= kStageTextures)
+		return;
+	_samplers[st][i] = s;
+	if ([(id)s isKindOfClass:[RDNA4MTLSamplerState class]])
+		memcpy(_samplerWords[st][i], ((RDNA4MTLSamplerState *)s).words, 16);
+	else
+		memset(_samplerWords[st][i], 0, 16);
+}
+- (void)setVertexSamplerState:(id<MTLSamplerState>)s atIndex:(NSUInteger)i { [self setSampler:s stage:0 atIndex:i]; }
+- (void)setFragmentSamplerState:(id<MTLSamplerState>)s atIndex:(NSUInteger)i { [self setSampler:s stage:1 atIndex:i]; }
 // several at once (MetalQuake's status bar: answered as missing, its textures were never bound, 2026-11-21)
 - (void)setVertexTextures:(const id<MTLTexture> __unsafe_unretained[])t withRange:(NSRange)r
 {
@@ -8328,6 +8352,7 @@ struct DrawStep { RDNA4Draw d; DrawReads reads; std::vector<uint32_t> levels; };
 			                     (RDNA4_MTLC_LEVELS - 1) * 8);
 		const BOOL wantsHandles = _pipeline && (([_pipeline texturesOf:0] | [_pipeline texturesOf:1]) & RDNA4_MTLC_TXRD_HANDLES);
 		NSMutableData *handles = wantsHandles ? [NSMutableData dataWithLength:2 * kHandleTextures * 8] : nil;
+		memcpy(d.samplers, _samplerWords, sizeof d.samplers);   // (kept as they are set: a message to each of 32 slots was a fifth of a draw's recording)
 		for (int st = 0; st < 2; st++) {
 			// the textures its shaders use only: one left bound by an earlier draw is not read, made current, waited for or copied (Core
 			// Animation's target, left bound, was a copy of it for every draw of Vfx / Xc, 2026-11-20)
@@ -8336,6 +8361,7 @@ struct DrawStep { RDNA4Draw d; DrawReads reads; std::vector<uint32_t> levels; };
 				if ((uses >> i & 1) && [(id)_textures[st][i] isKindOfClass:[RDNA4MTLTexture class]] && ((RDNA4MTLTexture *)_textures[st][i]).sampleable) {
 					RDNA4MTLTexture *t = (RDNA4MTLTexture *)_textures[st][i];
 					[t descriptor:d.textures[st][i]];
+					d.textureMask[st] |= 1u << i;
 					if (wantsLevels && i < kStageTextures) {   // (the helper refuses levels of textures 16-30)
 						const size_t at = step->levels.size();
 						step->levels.resize(at + (RDNA4_MTLC_LEVELS - 1) * 8);
@@ -8347,8 +8373,6 @@ struct DrawStep { RDNA4Draw d; DrawReads reads; std::vector<uint32_t> levels; };
 						[shadowed ?: (shadowed = [NSMutableArray array]) addObject:t];
 					step->reads.push_back({ (uint32_t)st, (uint32_t)i, t });
 				}
-				if (i < kStageTextures && [(id)_samplers[st][i] isKindOfClass:[RDNA4MTLSamplerState class]])
-					memcpy(d.samplers[st][i], ((RDNA4MTLSamplerState *)_samplers[st][i]).words, 16);
 			}
 			// textures 31-127: their T# slots (gpuResourceID writes the T# as it is now), unbound ones the spare texel's
 			for (int i = kTextures; handles && (uses & RDNA4_MTLC_TXRD_HANDLES) && i < kMaxTextures; i++) {
@@ -8594,6 +8618,7 @@ struct DrawStep { RDNA4Draw d; DrawReads reads; std::vector<uint32_t> levels; };
 					cd.viewport[3] = (float)fresh.height;
 					cd.depthRange[1] = 1.0f;
 					[fresh descriptor:cd.textures[1][0]];
+					cd.textureMask[1] = 1;
 					uint64_t copiedBytes = 0;
 					for (uint32_t i = 0; i < rn; i++) {
 						const uint32_t rw = rects[i].x1 - rects[i].x0, rh = rects[i].y1 - rects[i].y0;
@@ -10783,7 +10808,7 @@ static uint32_t floatBits(float f)
 // (RDNA4_MTLC_LEVEL_FIRST, written only for a stage that samples at explicit LODs)
 enum { kMiscBytes = 0x5800, kMiscTables = 0x1000 };   // (0x5800: the fragment stage's texture handles end at 0x5800)
 // What of the first 4 KB a draw without high textures uses: the fence and clock words at +0, and from the vertex stage's table to the end
-// of the fragment stage's high buffers. Only those zeroed, built and copied (all 4 KB, a fifth of a continued draw's time, 2026-12-21).
+// of the fragment stage's high buffers. Only those zeroed and built (all 4 KB, a fifth of a continued draw's time, 2026-12-21).
 enum { kMiscHead = 0x18, kMiscUsedFrom = 0x400, kMiscUsedTo = RDNA4_MTLC_HIGH_BUFFERS + 0x40 };
 static_assert(0x400 + RDNA4_MTLC_TABLE_LAYER + 4 <= kMiscUsedTo && 0x800 + RDNA4_MTLC_TABLE_ATTRIBUTES - 0x400 + 16 * 16 <= kMiscUsedTo &&
               0x800 + RDNA4_MTLC_TABLE_MORE_BUFFERS + 8 * 20 <= kMiscUsedTo && kMiscUsedTo <= kMiscTables, "a draw's tables within the copied range");
@@ -13347,7 +13372,6 @@ enum { kCopyLayouts = 2 * kSlots };
 	if (noDraw)
 		return nil;
 	static uint32_t ib[RDNA4_TRIRUN_PAGE / 4];   // built here and copied into the slot's pages: draws are made on the work queue only
-	static uint64_t misc[kMiscBytes / 8];
 	// Draws into the same targets overlap on the card across both GL and native Metal apps (WindowServer, Chrome, Electron): each used to
 	// flush caches and drain behind every draw. Switching target/depth/stencil ends the run with a barrier, as does batch end. RDNA4_OVERLAP=0 or 1 decides.
 	static const char *const overlapEnv = getenv("RDNA4_OVERLAP");
@@ -13379,6 +13403,9 @@ enum { kCopyLayouts = 2 * kSlots };
 	uint64_t t0 = drawUs();
 	kern_return_t kr = KERN_SUCCESS;
 	const uint64_t miscGpu = _misc.gpu + (uint64_t)slot * kMiscBytes, ibOffset = (uint64_t)slot * RDNA4_TRIRUN_PAGE;
+	// its state page, built in place (host memory the CPU caches; the card reads it once the batch is submitted): built aside and copied,
+	// the copy was a sixth of a draw's time (2026-12-21)
+	uint64_t *const misc = (uint64_t *)(_miscCpu + (uint64_t)slot * kMiscBytes);
 	const uint32_t *vs = p.vs, *ps = p.ps, outs = p.outs, ins = p.ins;
 	const BOOL noColour = (ps[7] >> 31) || p.exportsNothing || d->depthOnly || unformatted;
 	// dual-source blending (the fragment header's bit 18: the colour and its [[color(0), index(1)]]; Sublime Text's subpixel text through
@@ -13502,7 +13529,7 @@ enum { kCopyLayouts = 2 * kSlots };
 	for (unsigned st = 0; st < 2; st++) {   // the T#s at RDNA4_MTLC_TEXTURE_AT(n), the S#s at +576 + 16 n of the stage's table (include/rdna4mtlc.h)
 		uint8_t *table = (uint8_t *)misc + 0x400 + 0x400 * st;
 		for (unsigned k = 0; k < (highTextures ? kTextures : kStageTextures); k++) {   // unbound: the spare texel (here and at every level)
-			const bool has = memcmp(d->textures[st][k], none, 32) != 0;
+			const bool has = (d->textureMask[st] >> k & 1) && memcmp(d->textures[st][k], none, 32) != 0;
 			memcpy(table + RDNA4_MTLC_TEXTURE_AT(k), has ? d->textures[st][k] : spare, 32);
 			if (has && k < kStageTextures)
 				bound[st] |= 1u << k;
@@ -13723,6 +13750,8 @@ enum { kCopyLayouts = 2 * kSlots };
 	// Each level's own image (a texture of fewer levels: its last), unbound ones the spare texel's. Level `level` of stage st's texture k:
 	// as recorded, else its level 0
 	auto levelImage = [&](uint32_t st, uint32_t k, uint32_t level) -> const uint32_t * {
+		if (!(d->textureMask[st] >> k & 1))
+			return spare;
 		const uint32_t *image = d->textures[st][k];
 		if (d->levelT && (d->levelMask[st] >> k & 1)) {
 			const uint32_t before = (st ? __builtin_popcount(d->levelMask[0]) : 0) + __builtin_popcount(d->levelMask[st] & ((1u << k) - 1));
@@ -13764,11 +13793,6 @@ enum { kCopyLayouts = 2 * kSlots };
 		total += [self idleBarrier:ib + total];
 	statAdd(kStatBuildUs, drawUs() - t0);
 	t0 = drawUs();
-	uint8_t *const page = _miscCpu + (uint64_t)slot * kMiscBytes;
-	if (highTextures)
-		memcpy(page, misc, miscBytes);
-	else
-		memcpy(page, misc, kMiscHead), memcpy(page + kMiscUsedFrom, (uint8_t *)misc + kMiscUsedFrom, kMiscUsedTo - kMiscUsedFrom);
 	if (highTextures)   // (over the level tables)
 		_levelsReady[slot] = false;
 	// A continued draw's packets put in the batch's tail page, behind the draw before: one stream for a run of them. Each in its own page,

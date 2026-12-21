@@ -27,6 +27,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
   (macOS 26.5 and 26.6); `rdna4-rebar=0` turns it off. Card-run on Tahoe 26.6.2. `efi.sh` keeps `-1` on macOS 26.5 and 26.6 and still
   sets 10 (1 GiB) on other versions.
 
+- **Recording a draw costs less.** Samplers are copied into a draw as one block kept up to date when they are set, a draw's record no
+  longer zeroes its 2 KB of texture slots, and its state page is built where the card reads it instead of copied there. 1000 draws in
+  a pass take 1.05-1.1 µs a draw instead of 1.2; vkQuake2 runs at 157-160 fps.
+
 - **Draws reach the card faster.** A batch's draws are now chained IBs of their exact length instead of 4 KB pages padded with NOPs
   that the command processor still fetched, and a run of same-state draws is one stream in one page, with one fence at its end. Only
   the used part of a draw's table page is written, and a draw no longer reads the clock for statistics (`RDNA4_DRAWSTATS=1` brings
