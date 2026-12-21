@@ -10564,7 +10564,8 @@ static int64_t earlyBacklog(void)
 				noteDoneCb(inFlightId);
 			}
 			// (on the work queue: an overlapped command buffer ends on the finishing queue, and the write-back writes the gfx ring)
-			if (heldOn() || appHeld())
+			// Not in an app that never made a held surface: a thread switch and a 100 ms timer a command buffer, for nothing.
+			if (heldOn() || (appHeld() && gHeldAlive))
 				dispatch_async(device.work, ^{
 					heldIdle(device);
 				});
@@ -11748,6 +11749,7 @@ RDNA4_ANSWER_MISSING
 	NSMutableArray<RDNA4MTLBuffer *> *_dirtyVramBuffers;
 	std::atomic<uint32_t> _dirtyVramCount;
 	dispatch_queue_t _finishing;               // finishAfterDraws
+	std::atomic<uint32_t> _finishingQueued;    // finishes handed to it and not yet run
 	NSMutableDictionary<NSString *, RDNA4MTLTexture *> *_standIns;   // standInFor:, by size and samples
 	NSMutableDictionary<NSNumber *, RDNA4MTLRenderPipeline *> *_copyPipelines;   // self-read 2D shader copies by pixel format
 	BOOL _drawsInFlight;                       // a draw since the last drainGfx: drainGfx checks _lastSlot's stream fence word
@@ -13132,14 +13134,22 @@ enum { kCopyLayouts = 2 * kSlots };
 	}
 	NSError *flushed = [self flushBatch];
 	const uint64_t fence = _lastFence;
+	// Nothing of its own on the card (no draw since the last passed fence) and no earlier one still finishing: it is done now, here.
+	// Through the finishing queue an empty command buffer took two more thread switches (commit to waitUntilCompleted 12.6 -> 8.3 us).
+	if (!flushed && fence <= _fencePassed.load(std::memory_order_acquire) && !_finishingQueued.load(std::memory_order_acquire)) {
+		finish(nil);
+		return;
+	}
 	if (!_finishing)
 		_finishing = dispatch_queue_create("RDNA4MTL finishing", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
 	rdna4_t *gpu = &_gpu;
+	_finishingQueued++;
 	dispatch_async(_finishing, ^{
 		const kern_return_t kr = !flushed && fence ? rdna4_wait_gfx_fence(gpu, fence, 2000, NULL) : KERN_SUCCESS;
 		if (!kr && !flushed)
 			[self fencePassed:fence];
 		finish(flushed ?: kr ? rdna4Error(@"waiting for a command buffer's draws", kr) : nil);
+		self->_finishingQueued--;
 	});
 }
 

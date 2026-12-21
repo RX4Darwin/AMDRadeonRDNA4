@@ -26,6 +26,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
   up: BAR0 comes up at 16384 MiB. It patches only when it finds the cap where it expects it in the loaded IOPCIFamily
   (macOS 26.5 and 26.6); `rdna4-rebar=0` turns it off. Card-run on Tahoe 26.6.2. `efi.sh` still sets 10 (1 GiB) for now.
 
+- **Command buffers finish faster.** An empty command buffer took 12.6 µs from commit to the end of `waitUntilCompleted`; it now
+  takes 1.3 µs. Each command buffer set up a 100 ms timer and a thread switch for held-surface write-backs, even in apps that never
+  had a held surface, and command buffers with nothing left on the card still went through the finishing thread. Card-run: metal-bench
+  and the suite pass.
+
 - **Upload buffers live in VRAM with the full BAR.** A Metal Shared buffer the app marks write-only
   (`MTLResourceCPUCacheModeWriteCombined`, 64 KiB or larger) now sits in VRAM, and the CPU writes it through the BAR, instead of in
   host memory the card reads over PCIe. A matrix multiply reading such buffers runs at 2.7 TFLOP/s instead of 0.9. It needs the BAR
