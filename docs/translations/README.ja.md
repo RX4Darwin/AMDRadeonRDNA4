@@ -1,0 +1,398 @@
+<div align="center">
+
+[English](../../README.md) | [Français](README.fr.md) | [Deutsch](README.de.md) | [Русский](README.ru.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md)
+
+# AMDRadeonRDNA4
+
+macOS 向けネイティブ RDNA 4 ディスプレイ／グラフィックスドライバー
+
+対応カード：
+
+Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon RX 9070 GRE | Radeon AI PRO R9700
+
+[![CI](https://img.shields.io/github/actions/workflow/status/RX4Darwin/AMDRadeonRDNA4/ci.yml?branch=next&label=CI)](https://github.com/RX4Darwin/AMDRadeonRDNA4/actions/workflows/ci.yml)
+[![License](https://img.shields.io/github/license/RX4Darwin/AMDRadeonRDNA4?color=yellow)](../../LICENSE)
+[![Arch](https://img.shields.io/badge/arch-x86__64-blue)](#対応カード)
+[![GPU](https://img.shields.io/badge/GPU-AMD%20Radeon%20RDNA4-red?logo=amd&logoColor=white)](#対応カード)
+[![OS](https://img.shields.io/badge/OS-macOS-grey?logo=apple&logoColor=white)](#macos-バージョン)
+[![Issues](https://img.shields.io/github/issues/RX4Darwin/AMDRadeonRDNA4?color=yellow)](https://github.com/RX4Darwin/AMDRadeonRDNA4/issues)
+[![PRs](https://img.shields.io/badge/PRs-welcome-yellow)](https://github.com/RX4Darwin/AMDRadeonRDNA4/pulls)
+[![Release](https://img.shields.io/github/v/release/RX4Darwin/AMDRadeonRDNA4?color=orange)](https://github.com/RX4Darwin/AMDRadeonRDNA4/releases/latest)
+[![Contributors](https://img.shields.io/github/contributors/RX4Darwin/AMDRadeonRDNA4?color=green)](https://github.com/RX4Darwin/AMDRadeonRDNA4/graphs/contributors)
+[![Downloads](https://img.shields.io/github/downloads/RX4Darwin/AMDRadeonRDNA4/total?color=green)](https://github.com/RX4Darwin/AMDRadeonRDNA4/releases)
+[![Stars](https://img.shields.io/github/stars/RX4Darwin/AMDRadeonRDNA4?style=flat)](https://github.com/RX4Darwin/AMDRadeonRDNA4/stargazers)
+
+![このMacについて：macOS Tahoe 26.6.2 上の AMD Radeon RX 9070 XT 16 GB](../images/about-this-mac.webp)
+
+</div>
+
+> これは翻訳版です。内容に相違がある場合は、英語版の [README](../../README.md) が正となります。
+
+x86_64 Hackintosh 上で AMD Radeon **RDNA 4** グラフィックスカード（Navi 48：RX 9070 XT、RX 9070、RX 9070 GRE。Navi 44：RX 9060 XT、macOS 上ではユーザーによる動作報告のみ）を動かす macOS ドライバーです。OpenCore によって注入される **Lilu プラグイン**として実装され、MacKernelSDK を使ってビルドします。Apple Silicon や Linux/WSL からのクロスコンパイルにも対応しています。
+
+macOS には RDNA 3 や RDNA 4 のドライバーがありません。Apple の AMD サポートは RDNA 2 までで、RDNA 2 のドライバーを Navi 48 に偽装して流用することもできません（コマンドストリームのアーキテクチャがまったく異なるため）。AMDRadeonRDNA4 はカードを自前で制御します。
+
+- **ディスプレイ**：DisplayPort と HDMI で最大 4 台。モニターが提供するすべてのモード、モード切り替え、ホットプラグ、ディスプレイスリープ、システムスリープに対応します。ディスプレイコントローラー（DCN 4.01）は、`amdgpu` の display core に倣って kext がプログラムします。
+- **Metal、OpenGL、Vulkan**（デスクトップとアプリ向け）：ドライバーはカード専用の Metal ドライバーを内蔵し、独自のアクセラレーター上で動作します。これにより WindowServer はカード上で合成を行い、Metal・OpenGL・Vulkan（MoltenVK 経由）のアプリもカード上で描画します。これがデフォルトで、仮想 GPU は使いません（`make PVGPU=1` でビルド）。macOS の準仮想化 GPU ドライバーも代替手段として残してあります（`rdna4-accel=0 rdna4-pvgpu=1`）。
+- **コンピュート**：GFX12 コマンドプロセッサー、そのリング、メモリ管理、gfx1201 カーネル用のコンピュートランタイムを、すべてゼロから実装しています。
+
+各バージョンの変更点は [CHANGELOG.md](../../CHANGELOG.md) に、ブランチ・バージョン番号・リリースについては [CONTRIBUTING.md](../../CONTRIBUTING.md) にまとめています。2026 年 10 月まではドライバー名が RDNA4FB だったため、古いログファイルにはその名前が残っています。
+
+## 対応カード
+
+| カード | チップ | PCI ID（リビジョン） | 状態 |
+|---|---|---|---|
+| <sub>Radeon RX 9070 XT</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC0`)</sub> | <sub>**対応。** すべての開発とテストをこのカードで行っています。</sub> |
+| <sub>Radeon RX 9070</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC3`)</sub> | <sub>**対応（ユーザーによる動作報告あり）。** ドライバー独自のアクセラレーター上で Metal と OpenGL を使ったデスクトップが動作：Sequoia 15.8.2 で 4K ディスプレイ 3 台（コントリビューターによる。PR 45、61、119、125）、Tahoe 26.7.3 で DisplayPort ディスプレイ 2 台と 240 Hz の 5K ディスプレイ（issue #106、#124）。</sub> |
+| <sub>Radeon RX 9070 GRE</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC2`)</sub> | <sub>**対応（ユーザーによる動作報告あり）。** リビジョン `0xC2` のカードで、Tahoe 26.7.2 では 0.4.0 以降 Metal によるカード上でのデスクトップ合成が動作（issue #10）。Sequoia 15.8.3 では 0.5.4 で高速化デスクトップが動作しますが、Weather.app が Metal Performance Shaders のカーネルのコンパイル中に異常終了します（issue #108、未解決）。48 基のコンピュートユニットが正しく報告されます。</sub> |
+| <sub>Radeon AI PRO R9700</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7551`</sub> | <sub>**対応（コントリビューターによる動作報告あり）。** Proxmox VM で Sequoia 15.8.1 にパススルーし、ドライバー独自のアクセラレーター上のデスクトップ（3440x1440）、Metal ゲーム、モード切り替え、ブートディスプレイの本来のリフレッシュレートでの表示を確認（PR 46-49、55、56）。短い垂直ブランク向けのメモリクロック固定と、VM 向けの GFXOFF ガードは PR 54（未マージ）にあります。ベアメタルではまだ動作未確認です。</sub> |
+| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**実験的：ユーザー環境でのみ動作。** RX 9060 XT 8 GB（Tahoe 26.6.2、HDMI ディスプレイ 2 台、issue #34）では初期化処理がすべて完了し、WindowServer がカード上で合成します：Liquid Glass、Metal、144 Hz と 240 Hz の HDMI。Intel iGPU を搭載したマシン上の RX 9060 XT 16 GB（Tahoe 26.7.2、issue #42）では初期化は完了するものの、WindowServer がディスプレイのセットアップ中に異常終了します（未解決）。kext はこのカード専用のファームウェア一式（PSP 14.0.2、SMU 14.0.2、SDMA 7.0.0、GC 12.0.0）を同梱しており、カードが報告する GC バージョンに応じて選択します。Linux 上の RX 9060 XT 16 GB での実測：レジスタベースと `GB_ADDR_CONFIG` は RX 9070 XT と同一、シェーダーエンジン 2 基とコンピュートユニット 32 基。その VBIOS のディスプレイパス（DisplayPort 2 系統、HDMI 1 系統）はホストテストで解析でき、kext の三角形およびカラー三角形のストリームも正しく描画されました。さらに、このカードの VBIOS とファームウェアを使ったエミュレーター上で、kext は初期化の全ステージを通過します（PR 17）。ディスプレイ、電源管理、SMU 14.0.2 のテーブルレイアウトはまだ kext から操作したことがありません。</sub> |
+| <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>RX 9060 XT と同様ですが未テストです。現時点では RX 9060 XT（コンピュートユニット 32 基）として名前付け・カウントされます。</sub> |
+
+カードごとに異なる情報（VRAM 容量、シェーダーエンジン、ディスプレイパス、コンピュートプールの配置）は、決め打ちせずカードから読み取ります（`src/sku.hpp` にあるのは名前とコンピュートユニット数だけです）。`lib/linux-firmware/amdgpu/` に両チップ分のファームウェアがあれば、1 つの kext に両方が同梱されます（`tools/build/fetch-firmware.sh` が両方を取得します）。ビルドに含まれていないファームウェアを必要とするカードは、ファームウェアのステージでその旨のメッセージを出して停止します。
+
+Linux 上の RX 9060 XT でディスプレイエンジンのレジスタを順に読み出したところ（`tools/linux/linux-capture.sh`）、`ODM_MEM_PWR_CTRL2` でマシンがフリーズしました。kext はこのレジスタを読みません。詳細は `docs/emu-linux.md` を参照してください。
+
+## macOS バージョン
+
+| macOS | 状態 |
+|---|---|
+| <sub>**Tahoe 26.6.2**</sub> | <sub>**テスト済み**：メインのテスト環境です。「機能」に挙げたものは、Metal、OpenGL、Vulkan を含めすべてここで動作します。</sub> |
+| <sub>Tahoe 26.7.2 - 26.7.4</sub> | <sub>**ユーザーによる動作報告あり**：ドライバーのアクセラレーター上のデスクトップが、RX 9070 XT（26.7.3、issue #23、#40 およびコントリビューターの PR）、RX 9070（26.7.3、issue #106、#124）、RX 9070 GRE（26.7.2、issue #10）で動作。RX 9060 XT のディスプレイ（26.7.4、issue #127）と初期化（26.7.2、issue #42）。こちらでは未確認です。</sub> |
+| <sub>Tahoe 26.0 - 26.6.1、26.8 以降</sub> | <sub>**要テスト。** ディスプレイとコンピュートは 26.6.2 と同様に動作するはずです。カード上の OpenGL には Tahoe 26.6.2 のレンダラーが必要です（kext がロード時にパッチを当てます。それ以外のバージョンではソフトウェア描画のまま）。また、ドライバーの IOSurface 検索は 26.6.2 の IOSurface 内部構造に合わせてあります。</sub> |
+| <sub>**Sequoia 15.8.2**</sub> | <sub>コントリビューター（Jan Claußen）が RX 9070 で**テスト済み**：ドライバー独自のアクセラレーター上のデスクトップ（4K ディスプレイ 3 台、うち 2 台はパッシブ DP++ アダプター経由）、ホットプラグ、ドライバーの Metal デバイス上の OpenGL ウィンドウ（kitty）。GL アプリ（Mixxx）、動画壁紙、ハードウェアビデオのフレームペーシング（PR 45）。このマシンではシステムスリープは使えません（`rdna4-syssleep=0`）。</sub> |
+| <sub>Sequoia 15.8.1、15.8.3</sub> | <sub>**ユーザーによる動作報告あり**：Proxmox VM で 15.8.1 にパススルーした AI PRO R9700（コントリビューターによる。PR 46-49、54-56）と、15.8.3 上の RX 9070 GRE（issue #108）。どちらもドライバーのアクセラレーター上でデスクトップが動作。こちらでは未確認です。</sub> |
+| <sub>Sequoia 15.0 - 15.7</sub> | <sub>**要テスト。**</sub> |
+| <sub>Sonoma 14、Ventura 13、Monterey 12</sub> | <sub>**要テスト。** kext は macOS 11 以降向けにビルドされますが、これらのバージョンではまったく動かしたことがありません。</sub> |
+| <sub>**Big Sur 11.6.6 / 11.7.10**</sub> | <sub>ディスプレイ（2 台表示、モード切り替え、ホットプラグ、ディスプレイスリープ）とコンピュートを 2026 年 10 月まで**テスト済み**。Metal とドライバーのアクセラレーターは一度も動かしていません。</sub> |
+
+macOS 26 では Lilu **1.7.1 以降**が必要です（それより古い Lilu は macOS 26 上で自身を無効化します）。
+
+## 機能
+
+### ディスプレイ
+
+- ファームウェア（GOP）が点灯させたディスプレイを、ちらつきもリセットもなしに引き継ぎます。EDID を DisplayPort AUX または HDMI DDC で読み取り、そのモードを macOS に提示し、システム設定にモニター名を表示します。
+- モニターの EDID に含まれるモードによる、DisplayPort と HDMI での**モード切り替え**：HDMI は最大 600 MHz（HDMI 2.0、スクランブリングあり。SCDC 対応を通知するモニター向け）。DisplayPort では、ファームウェアがトレーニングした以上のモード（2560x1440 144 Hz、3840x2160 60 Hz）向けに kext がリンクを再トレーニングします。高リフレッシュレート（1920x1080 120 Hz・144 Hz）にも対応。
+- **マルチディスプレイ**：ブートディスプレイに加えて最大 3 台（`rdna4-heads`）、同時 2 台までテスト済み。追加のパイプは kext 自身が点灯させ、そのレジスタシーケンスは Linux 本体の DCN 4.01 コードから生成しています。HDMI はどちらの HDMI コネクターでも、DisplayPort は kext 独自のリンクトレーニングで（`rdna4-head2dp=1`）、パッシブ DP++ アダプター経由の HDMI モニターにも対応します。
+- 2 台目のディスプレイの**ホットプラグ**：抜くと macOS 上でオフラインになり、挿すと再び点灯します。もう一方の HDMI コネクターに差し替えた場合も同様です。
+- モニターより大きい **HiDPI およびスケーリングモード**（4K モニターで「2560x1440 相当」）。スケーリングはカード上で行います。
+- すべてのディスプレイで**ハードウェアカーソル**、HiDPI を含む（ポインターを動かしても WindowServer は再描画しません）。
+- 対応する DisplayPort モニターでの**可変リフレッシュレート（FreeSync）**（検証機の 2 台では 48-144 Hz）。モニターの最高リフレッシュレートでも、HDR 有効時でも動作します。
+- EDID が HDR10 に対応する DisplayPort ブートディスプレイでの **HDR**：macOS の「ディスプレイ」設定に HDR が表示され、モニターには HDR メタデータ（PQ）と BT.2020 が 1 成分あたり 10 ビットで送られます。HiDPI の「相当」サイズでも動作します（60 Hz とモニターの最高リフレッシュレートで、2 倍のサイズで描画して縮小するためシャープです）。モニターの 4K より小さいサイズでの HDR は、同じリフレッシュレートの 4K モードで拡大表示されます（やや甘くなります）。
+- **DisplayPort 経由のオーディオ**：各 DisplayPort ディスプレイがそれぞれの EDID に基づいてサウンド出力として設定され、Apple 純正の GPU オーディオドライバーで出力されます。
+- **ディスプレイスリープとシステムスリープ**：ディスプレイはスリープと復帰ができます。システムはスリープし、キーを押すと数秒ですべてのディスプレイにデスクトップが戻ります（電源断の後、カードはゼロから再初期化されます）。
+- **コールドスタート**：ディスプレイエンジンを kext 独自のディスプレイファームウェアで起動し、ゼロから点灯させることができます。カードのリセット後でも可能です（`rdna4-dmubload`、`rdna4-dcninit`、`rdna4-coldboot`）。
+
+### Metal
+
+ドライバーはカード専用の Metal ドライバーを持っています。Apple の Metal.framework が読み込む Metal プラグイン（`AMDRadeonRDNA4MTLDriver.bundle`）で、ドライバー独自のアクセラレーターとコマンドサブミッション上で動作します。つまり仮想 GPU なしのネイティブ Metal です。WindowServer とアプリはデフォルトでこれを使います（`src/trial.cpp`、`rdna4-accel`、`rdna4-nativews`）。シェーダーは Apple の AIR として渡され、ヘルパー（`tools/metal/m3/air2amdgpu.cpp`、LLVM）が gfx1201 向けに変換します。
+
+- デスクトップ：WindowServer はカード上で合成し、カードのディスプレイエンジンがスキャンアウトします。ログインウインドウ、Dock、ぼかしガラスを含む Liquid Glass、アプリのウインドウ、アニメーション壁紙。
+- コンピュート（間接ディスパッチを含む）とブリット。あらゆる形式の描画（インデックス、インスタンス、間接、プリミティブリスタート）、頂点ディスクリプタ（動的ストライドを含む）、最大 8 個のカラーアタッチメント、ブレンディング（デュアルソースブレンディングを含む）、深度テストとステンシルテスト、2x・4x マルチサンプリング、sRGB、ミップレベル付きテクスチャ、テクスチャビューと配列、3D テクスチャ、IOSurface。
+- **レイトレーシング**：アクセラレーション構造（プリミティブとインスタンス）とシェーダー内のレイクエリ。MetalQuake のレイトレーシングシャドウが動作します。
+- 3D ゲーム：MetalQuake が 3840x1878・HDR で 60 fps。
+- Safari と Chrome での WebGL（Safari のサンドボックス化された GPU プロセスは `rdna4-webkitgpu` によってバンドルの読み込みが許可されます。デフォルトで有効）。
+- 動作確認には `tools/metal/m1/mtlprobe.m` を使います（`mtlprobe all`）。
+
+**Apple の準仮想化 GPU**（0.4.0 より前のデフォルト。現在は `rdna4-accel=0 rdna4-pvgpu=1`）も代替手段として残してあります。macOS には仮想マシン用の準仮想化 GPU（`AppleParavirtGPU`）向け Metal ドライバーが同梱されており、`make PVGPU=1` でビルドすると kext がカード上でそのホスト役を務め（`src/pvgpu.cpp`）、Apple のコマンドストリームを RX 9070 上で実行します。このモードにはレイトレーシング、Metal ヒープ、引数バッファ、間接コマンドバッファがなく、シェーダーが使えるテクスチャはステージあたり最大 16 枚のため、一部のアプリ（Dawn 経由の Chrome の WebGL）は動作しません。
+
+### OpenGL
+
+macOS の OpenGL 4.1 は Metal 上で動作します（`AppleMetalOpenGLRenderer`）。そのため、ドライバーの Metal デバイスを通じてカード上で動作し（`rdna4-accelgl`、デフォルトで有効）、OpenGL プログラムはそのままカード上で描画します：kitty、Mixxx、Sublime Text。Tahoe 26.6.2 のレンダラーのみ対応です（kext がロード時にパッチを当てます）。
+
+### Vulkan
+
+- Metal 上の **MoltenVK 経由**：Vulkan アプリやゲームは通常の Mac と同じように動作します（vkQuake が 3840x2160 で約 44 fps）。ドライバー独自の Metal デバイスは Metal 引数バッファに対応しているため、MoltenVK はそのまま動作します。Apple の準仮想化ドライバー（引数バッファ非対応）上では、`userspace/moltenvk/install.sh`（ユーザーごとに 1 回）で引数バッファを無効にします。
+- macOS 向けにビルドした Mesa の Vulkan ドライバー **RADV**（`make mesa`、`userspace/vulkan/`）：Metal を介さずにカード上で Vulkan が動作し、ウインドウ表示（`VK_EXT_metal_surface`）、最大 3 プログラムの同時実行に対応します。Khronos のローダーを使うプログラムは、ドライバーバンドル内のマニフェスト（後述）から RADV を見つけます。`userspace/vulkan/radv-app.sh` は、MoltenVK 向けにビルドされたアプリを RADV で動かすコピーを作成します（vkQuake が 3840x2160 で約 84 fps）。
+
+### ビデオ
+
+カードのビデオエンジン（VCN 5.0）と JPEG デコーダーを、RADV の Vulkan Video 経由で使用します。
+
+- **macOS 標準のビデオ機能でのデコード**（VideoToolbox：QuickTime Player、Safari、写真のプレビュー）：H.264、HEVC（Main、Main 10、HEIC 画像）、VP9（8 ビット・10 ビット）、AV1（8 ビット・10 ビット）を最大 4K まで、およびモーション JPEG。
+- VideoToolbox 自体のハードウェアエンコーダー（「Apple H.264 (HW)」「Apple HEVC (HW)」）による**エンコード**。AVFoundation での書き出しや、ハードウェアエンコードを要求するアプリはカードを使います。
+- `ffmpeg -hwaccel vulkan` は RADV 経由でカード上でデコード・エンコードします。
+
+デフォルトで有効です。`rdna4-vcn=0` でビデオエンジンをオフに、`rdna4-gva=0` で macOS 標準のビデオ機能をソフトウェア処理のままにします。詳細は `docs/vcn-plan.md` と `docs/jpeg-plan.md` を参照してください。
+
+### アップスケーリングとゲーム設定
+
+- カード上の **MetalFX**：空間アップスケーラーを AMD FSR 1、時間アップスケーラーを AMD FSR 3.1 として実装（Quake II と MetalQuake の MetalFX 設定）。
+- RDNA4Gadget の Tweaks タブ：**Super Resolution**（画面サイズより小さく描画するゲーム向けの FSR 1、レンダースケール指定付き）、**Anti-Lag**（Anti-Lag 2 を組み込んだ Vulkan ゲーム向け）。
+
+### スケジューリング
+
+各アプリのグラフィックス処理は、それぞれ専用のハードウェアキューに送られ、カードの MES ファームウェアがスケジューリングします（`rdna4-mes`、デフォルトで有効。`rdna4-mes=0` にすると、従来どおりすべてのアプリが 1 本のグラフィックスリングを共有します）。WindowServer のキューは短く保たれる（`rdna4-mesdepth=1`）ため、アプリのフレームが WindowServer の複数フレームの後ろで待たされることはありません。Vulkan（RADV）アプリはグラフィックスリング上に一度に 1 つのサブミッションしか持たない（`rdna4-n48ndepth=1`）ため、デスクトップがゲームのキューの後ろで待たされることもありません。`sudo sysctl debug.rdna4_n48nmes=1`（または `rdna4-n48nmes`）を使うと、テストとして Vulkan アプリにも専用の MES キューを割り当てられます。`tools/rig/gpu-timeline.py` は、カード上でいつ何が実行されたかを記録します。
+
+### コンピュート
+
+`rdna4-run` と `librdna4` は、root で実行したプログラムからカード上で gfx1201 カーネル（clang でビルドしたもの）を実行します。VRAM 上のバッファ、DMA 転送、3 次元ディスパッチ、クライアントごとに独立したアドレス空間。SGEMM は 10-12 TFLOPS、行列ユニット（WMMA）は FP16 で 53 TFLOPS。後述の「*コンピュートランタイム*」を参照してください。
+
+### 電源
+
+- 電源管理ファームウェアがその機能を実行します：グラフィックスクロックは負荷に追従し（負荷時 3.2 GHz、アイドル時約 250 MHz）、ディスプレイクロックはディスプレイが必要とする値に保たれます。
+- センサー：温度、電力、クロック、使用率（`rdna4-run sensors`）。アクセラレーターの `PerformanceStatistics` にも Apple の AMD ドライバーと同じキーで公開されるため、アクティビティモニタの GPU 履歴、AMD Power Gadget、iStat から読み取れます。
+- **GFXOFF**：グラフィックスブロックは 100 ms アイドルが続くと電源が落ちます（画面が静止している間は約 3 W 削減。`rdna4-gfxoff=0` で無効化）。MES がアプリのキューをスケジューリングしている間も同様です（`sudo sysctl debug.rdna4_mesgfxoff=0` でその間は電源を入れたままにします）。アプリ（WindowServer 以外）が処理している間は電源が入ったままで、描画後 250 ms、コンピュートディスパッチ後 2 s 維持されます（`debug.rdna4_gfxoff_gfx_ms`、`debug.rdna4_gfxoff_ms`）。コンピュート処理は電源管理ファームウェアに COMPUTE プロファイルを要求します（`debug.rdna4_workload`）。メモリクロックはディスプレイ使用中もスケーリングします。
+- RDNA4Gadget の Fans タブでの**ファン制御**：カード標準のカーブ、またはゼロ RPM を含む 5 点のカスタムカーブ。
+- **RDNA4Gadget**（インストーラーで /Applications に入る `RDNA4Gadget.app`。`make gadget`、`userspace/gadget`）：カードの温度と電力を表示するメニューバーアプリです。ポップオーバーで各種読み取り値を表示し、インストール済みドライバーと最新リリースを比較し（新しいリリースが出ると通知します）、インストール、アップデート、削除（OpenCore を起動した EFI への kext の配置。`efi.sh` とそのバックアップ経由）を行えます。VirtualSMC の GPU プラグインがある場合は、その SMC キー（`TGDD`、`TG0P` など）も表示します。
+- 永続設定：`sudo sysctl debug.rdna4_settings="on rdna4-gfxcap=2000"`（NVRAM 変数 `rdna4-settings`）。毎回の起動時に読み込まれ、同名のブート引数があればそちらが優先されます。対象は `rdna4-pvcursor`、`rdna4-accelgl`、`rdna4-head2dp`、`rdna4-pvfast`、`rdna4-hotplug`、`rdna4-gfxcap` です。起動後 2 分持たなかった場合、これらの設定は無効になります。
+
+### 未実装の機能
+
+- ドライバーのアクセラレーターの準備が整う前（起動後数秒）に起動したアプリは、再起動するまで CPU で描画します。
+- Tahoe では、起動後に接続したディスプレイには高速化ディスプレイが割り当てられません（ディスプレイ数は起動時に数えるため。`rdna4-accelbare=0` にすると Tahoe 以前と同様に未使用ポートを WindowServer に見せ、そちらでは動作しますが、Tahoe では未試行です）。
+- 準仮想化モード（`rdna4-pvgpu=1`）：レイトレーシング、Metal ヒープ、引数バッファ、間接コマンドバッファがなく、テクスチャはステージあたり最大 16 枚です（そのため Dawn 経由の Chrome の WebGL は動作しません）。ネイティブドライバー（デフォルト）にはこれらがあります。
+- Display Stream Compression（DSC）は 1 つのモードのみ：3840x2160 の OpenCore コンソールの後ろで、DisplayPort ブートディスプレイの 3840x2160 144 Hz が動作し、2 台目のディスプレイと併用しても動きます。2 台目のディスプレイ自体での DSC、その他の DSC モード（4K120）、動作中にモニターを抜いた後の DSC は未対応です。
+- DisplayPort ブートディスプレイで OpenCore コンソールより大きいモード（別サーフェス経由）は、そのディスプレイだけが接続されている場合に限られます。2 台目のディスプレイがあると、デスクトップはコンソールのサイズ以下のままです。HDMI ブートディスプレイでは不可です。
+- DisplayPort MST。
+- 2 台目のディスプレイや HDMI での HDR（HDR は、EDID が HDR10 に対応する DisplayPort ブートディスプレイで、HDR メタデータ（PQ）と BT.2020、1 成分あたり 10 ビットで動作します）。マスタリングデータはモニター任せです。
+- HDMI 経由のオーディオ（DisplayPort オーディオは各 DisplayPort ディスプレイで動作し、検証機の Samsung で確認済み）。
+- HDCP：保護されたコンテンツ（Apple TV アプリでの購入・レンタル作品、Safari の DRM ストリーム）は再生できません。`rdna4-hdcp=1` は PSP の HDCP トラステッドアプリケーションを読み込み、テストとして HDCP 1.4 と 2.2 のハンドシェイクを実行しますが（`debug.rdna4_hdcp`）、アプリケーションがリンクの暗号化を報告することはありません（[docs/hdcp-plan.md](../hdcp-plan.md)）。いずれにせよ、FairPlay がドライバー独自のビデオデコードを受け入れる可能性は低いと考えられます（issue #109）。
+- Metal のオクルージョンクエリ：可視性の結果は常に「可視」を返します（オクルージョンカウンターが未実装のため）。そのためオクルージョンカリングを行っても全部描画されます。テッセレーション、間接コマンドバッファ、プレースメントヒープも未対応です。
+- ハードウェアビデオ：インターフレームでのサイズ変更（VP9 と AV1 の参照スケーリング）は未対応です。キーフレームでのサイズ変更は H.264、VP9、AV1 で追従します（HEVC では未試行）。
+- アプリのグラフィックス処理のプリエンプション：MES はアプリのキューを順番に実行しますが、レジスタシャドウがないため、すでに実行中のフレームを中断できません。アプリのキュー上でハングした描画は、グラフィックスリング時代と同じく、依然として再起動が必要です。
+- ブートディスプレイではないカード：ドライバーはファームウェアが点灯させたディスプレイからメモリを見つけるため、別の GPU がファームウェアのプライマリディスプレイになっていると、コンピュートはファームウェアのステージで停止します（issue #42）。
+- ある Zen 2（AM4）マシンでは、ウォームリスタート後にコンピュートランタイムが起動しません（SDMA の書き込みが反映されない）。マシンの電源を切るまで直りません（issue #40）。
+- 4K ディスプレイ 2 台を点灯中、600 MHz を超えるブートディスプレイモード（2560x1440@144、4K144）、または垂直ブランクが 600 us より短いモード（メモリクロックの切り替えを隠すには短すぎる：ほとんどの高リフレッシュレートと、リデュースドブランキングの 2560x1440 60 Hz。issue #104）でのメモリクロックのスケーリング：これらの場合、メモリクロックは最上位レベルに固定されます（下げるとプレーンがアンダーフローしたため）。4K60 以下のディスプレイ 1 台、または 4K 1 台と小さいディスプレイの組み合わせなら、メモリはスケーリングし、ディープスリープも動作します（`rdna4-uclk=<MHz>` で常に最低値を固定）。
+- Navi 44 カード（RX 9060 XT、RX 9060）はユーザーのマシンでしか動かしたことがなく、そのうち 1 台は WindowServer で停止します（「*対応カード*」を参照）。
+
+## インストール
+
+1. **Lilu 1.7.1 以降**を使用します。
+2. `AMDRadeonRDNA4.kext`（リリース版、または `Build/AMDRadeonRDNA4-<version>-RELEASE/`）を `EFI/OC/Kexts/` にコピーし、**Lilu の後に** `Kernel → Add` エントリーを追加します：
+
+   | キー | 値 |
+   |-----|-------|
+   | `BundlePath` | `AMDRadeonRDNA4.kext` |
+   | `ExecutablePath` | `Contents/MacOS/AMDRadeonRDNA4` |
+   | `PlistPath` | `Contents/Info.plist` |
+   | `Arch` | `x86_64` |
+   | `Enabled` | `true` |
+
+   コード署名、SIP の変更、kext の承認はいずれも不要です。OpenCore が Lilu 自体と同じようにブートコレクションへ注入します。
+3. 他の GPU 関連 kext（WhateverGreen）を無効にし、カードを他のドライバーが掴まないようにします。
+4. *（任意）* カードの 2 MiB のフラッシュ全体のダンプを、`DeviceProperties` の GPU の PciRoot パスの下に `ATY,bin_image` として追加します。これがない場合、ドライバーは IP discovery を VRAM から、VBIOS を PCI 拡張 ROM から読み取ります（どちらを使ったかは ioreg の `Discovery,Source` で確認できます）。
+5. macOS がドライバーのユーザー空間バンドルを読み込めるよう、**SIP と AMFI を緩めます**。kext とバンドルは Apple ではなくアドホック署名で、バンドルは `/Library/GPUBundles`（Metal がサードパーティードライバーを読み込む唯一の場所）に置かれるため、次の 2 つの譲歩が必要です。これは同種のドライバー（nullmoth の NVIDIA ドライバーを含む）がいずれも必要とするものと同じです：
+   - `csr-active-config` で **Filesystem Protections をオフ**にします（ビット `0x2`）。これがオンのままだと、WindowServer のような Apple プラットフォームバイナリは Apple 以外のライブラリをマップしません。また、`amfi_get_out_of_my_way` がそもそも効くのもこの設定があってこそです。kext 側から回避することはできません（Tahoe 26.6.2 で徹底的に検証済み）。Hackintosh はもともと kext 署名をオフ（ビット `0x1`）で運用しているので、通常の最低ラインは `csr-active-config = 03000000` です（nullmoth のドライバーはより緩い `0A430000` を使用）。
+   - アドホック署名が受け入れられるよう **AMFI を緩めます**。次のいずれか：
+     - `boot-args` に `amfi_get_out_of_my_way=0x1`（最も簡単で、メインのテスト環境もこれを使用）、または
+     - [`AMFIPass.kext`](https://github.com/dortania/OpenCore-Legacy-Patcher/blob/main/payloads/Kexts/Acidanthera/AMFIPass-v1.4.1-RELEASE.zip) を `Kernel → Add` で Lilu の後に追加。こちらはシステムの他の部分では AMFI のライブラリ検証を有効のまま残します。kext のビルドが認識しているより新しい macOS では（Tahoe では v1.4.1 でこれが必要）、`boot-args` に `-amfipassbeta` を追加します。
+6. kext と**同じリリース**の `AMDRadeonRDNA4-<version>.pkg` からユーザー空間ドライバー（Metal、OpenGL、Vulkan）をインストールし、再起動します：
+
+   ```bash
+   sudo installer -pkg AMDRadeonRDNA4-0.5.6.pkg -target /
+   ```
+
+   ダブルクリックでもインストールできます。パッケージは署名されていないため、初回は Finder に拒否されます。Control キーを押しながらクリックして **開く**を選んでください。インストールされる内容は「[Metal、OpenGL、Vulkan](#metalopenglvulkan)」を参照してください。
+
+テスト中は、正常に動作する EFI のコピーを USB メモリに保存しておいてください。`rdna4-off=1` でこのプラグインを、`-liluoff` ですべての Lilu プラグインを無効にでき、その場合 macOS は標準のフレームバッファで動作します。
+
+### OpenCore の設定
+
+**先に macOS をインストール**してください。その際は kext を無効にするか、`rdna4-off=1` を指定します。macOS インストーラーと復旧環境には、パッケージに含まれる Metal ドライバーがありません。その後で kext を有効にし、パッケージをインストールします。
+
+| 設定 | 値 | 理由 |
+|---|---|---|
+| Lilu | 1.7.1 以降、`Kernel → Add` でこの kext より前 | 古い Lilu は macOS 26 で自身を無効化する |
+| 他の GPU 関連 kext | WhateverGreen、NootRX、このドライバーの古いコピーを無効化し、それらのブート引数も削除 | カードを掴めるドライバーは 1 つだけ |
+| `Misc → Security → SecureBootModel` | `Disabled` | Apple Secure Boot は Apple が署名していない kext を拒否する |
+| `csr-active-config` | `03000000` またはそれより緩い値 | ビット `0x2` により WindowServer が Metal ドライバーを読み込める |
+| `boot-args` | `amfi_get_out_of_my_way=0x1`（または AMFIPass）、古い `rdna4-*` オプションは削除 | デフォルトのままならドライバーオプションは不要 |
+| `NVRAM → Delete → 7C436110-AB2A-4BBB-A880-FE41995C9F82` | `boot-args` と `csr-active-config` を列挙 | そうしないと OpenCore は保存済みの値を使い続け、`ignored, exists` とログに出す |
+| BIOS | Above 4G Decoding オン、CSM オフ | カードのアパーチャに必要 |
+| Resizable BAR | BIOS でオン・オフどちらでも可。オンの場合は `Booter → Quirks → ResizeAppleGpuBars` = `10`（1 GiB。`0` なら 256 MiB） | macOS は 1 GiB を超える VRAM BAR にアドレスを割り当てない：`-1` で Resizable BAR がオンだとデスクトップが出ない。256 MiB と 1 GiB はテスト済み |
+| USB | ポートマップ（Tahoe では USBToolBox 1.2.0 以降） | ないとキーボードとマウスがまったく使えないことがある |
+| システムスリープ | USB でマシンが復帰しない場合：USBWakeFixup と、使用中のボードの GPE 用の `SSDT-USBW` | 一部のボードは誰も処理しない GPE 経由で USB を復帰させる（メインのテスト環境では GPE 8） |
+
+`tools/package/efi.sh`（ドライバーバンドルの `Contents/Resources` にも同梱）は、この表のうち kext、boot-args、`NVRAM → Delete`、`ResizeAppleGpuBars` の部分をマウントした EFI に適用し、バックアップを残します。SIP と Secure Boot は変更せずに状態を報告するだけです。サンプルの設定ファイルではテスト済みですが、実際の EFI ではまだ試していないので、USB のコピーは手元に残しておいてください。まずは `--dry-run` で試してください：
+
+```bash
+sh tools/package/efi.sh install --efi /Volumes/EFI --kext AMDRadeonRDNA4.kext --dry-run
+```
+
+設定を変更せずにチェックする：
+
+```bash
+sh tools/package/efi.sh check --efi /Volumes/EFI
+```
+
+前回のインストール前の `config.plist` と kext に戻す：
+
+```bash
+sh tools/package/efi.sh remove --efi /Volumes/EFI
+```
+
+### 0.3.3 からのアップデート
+
+0.4.0 ではブート引数は不要です。0.3 で指定が必要だったものは組み込み済みで、デスクトップは Apple の準仮想化 GPU ではなく、ドライバー独自のアクセラレーター（`rdna4-accel=4`）上で動作するようになりました。`config.plist` の `boot-args`（`NVRAM → Add → 7C436110-AB2A-4BBB-A880-FE41995C9F82`）から **0.3 のドライバー用ブート引数を削除**し、その GUID の `NVRAM → Delete` に `boot-args` を列挙したままにしておいてください（または NVRAM をリセット）。そうすれば新しい値が使われます。特に注意が必要なもの：
+
+- `rdna4-pvgpu=1`：残しておくと、ネイティブデスクトップと並行して Apple の準仮想化 GPU が立ち上がります。
+- `rdna4-compute=7`、`rdna4-gfx=2`、`rdna4-vm=1`、`rdna4-vmshared=…`、`rdna4-pvgpu-disp=…`、`rdna4-pvgpu-delay=…`、`rdna4-pvfast=1`、`rdna4-pvgl=…`、`rdna4-accel=4`、`rdna4-nativews=…`、`rdna4-dmubload=1`、`rdna4-dcninit=1`、`rdna4-head2dp=1`、`rdna4-syssleep=1`：これらは現在のデフォルトです。
+
+残すのは、意図的にデフォルトを変更するブート引数（「[ブート引数](#ブート引数)」）と、ドライバー以外のもの（`amfi_get_out_of_my_way=0x1`、Lilu のもの）だけにしてください。そのうえで同じリリースの kext とパッケージをインストールし（上記の手順 6 が 0.3 のコンポーネント別インストールスクリプトを置き換えます）、再起動します。
+
+0.4.0 では、0.3.3 にはなかった Metal バンドルが `/Library/GPUBundles` に入ります。そのため、0.3.3 がそれなしで動いていたとしても、**上記の手順 5 のとおり SIP と AMFI を緩める必要があります**。緩めないと、起動はユーザー空間まで進んだ後、`disallowing unsupported code signature page shift` と `unable to create a validated cs_blob object` を出してループします。これは WindowServer がバンドルを拒否しているのであって、ドライバーがクラッシュしているわけではありません。
+
+### Metal、OpenGL、Vulkan
+
+`AMDRadeonRDNA4-<version>.pkg`（上記の手順 6）は各リリースに付属しています。自分でビルドする場合：`make PVGPU=1 all metal-helper mesa package`（シェーダートランスレーターは初回に x86_64 向けの LLVM を `Build/llvm` にビルドするため、時間がかかります）。インストーラーの **カスタマイズ**画面で、ブートログと Vulkan を除外できます。インストールされるもの：
+
+| 項目 | 内容 |
+|--------|------|
+| Metal ドライバー（必須） | 下記のドライバーバンドル。LaunchDaemon の `org.rdna4.air2amdgpu`（WindowServer 用シェーダートランスレーター、ログは `/var/log/rdna4-air2amdgpu.log`）と `org.rdna4.iop`（起動ごとに CoreDisplay を設定、ログは `/var/log/rdna4-iop.log`）。`/usr/local/bin/rdna4-run` |
+| ブートログ | LaunchDaemon `org.rdna4.logd`：起動ごとのカーネルログを `/var/log/rdna4` に保存 |
+| Vulkan (RADV) | Khronos の Vulkan ローダーが探す `/usr/local/share/vulkan/icd.d` に RADV のマニフェスト |
+
+0.3 のコンポーネント別スクリプトがインストールしたものを置き換えます。削除するには：`sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh`（kext は EFI に残ります）。
+
+ユーザー空間ドライバーは `AMDRadeonRDNA4MTLDriver.bundle` という 1 つのバンドルで、Metal がサードパーティードライバーを読み込む唯一の場所である `/Library/GPUBundles` にインストールされます：
+
+| `Contents/` 内 | 内容 |
+|----------------|------|
+| `MacOS/AMDRadeonRDNA4MTLDriver` | Metal ドライバー本体。kext が Metal にその名前を伝えます（`MetalPluginName`） |
+| `Frameworks/AMDRadeonRDNA4.framework` | `librdna4`（kext のランタイムクライアント）。ヘッダーと、ビルド対象の kext ABI を含む |
+| `Frameworks/libvulkan_radeon.dylib` | RADV。`Resources/radeon_icd.json` が Khronos の Vulkan ローダー用マニフェスト |
+| `Helpers/` | シェーダートランスレーター `air2amdgpu`、`rdna4-run`、`rdna4-iop`、`rdna4-logd` |
+
+すべてバンドル内に収まっています。WindowServer のサンドボックスでは `/Library/Frameworks` のライブラリをマップできないためです。Metal は SIP のファイルシステム保護がオフ（`csr-active-config` のビット 1）の場合にのみ `/Library/GPUBundles` からバンドルを読み込みます。kext とバンドルは同じリリースのものでなければなりません（0.4.0 でバンドル名が `AMDRadeonRDNA4Metal.bundle` から変わりました）。
+
+開発時は、`sudo tools/metal/native/install.sh <bundle>` でドライバーバンドルだけをビルド成果物に置き換えられます。
+
+ブート引数は不要です。ドライバーのデフォルト（`src/trial.cpp`）は高速化デスクトップで、WindowServer と Metal がドライバー独自のアクセラレーター上で動作します。代わりにカード上で Apple の準仮想化 GPU を使う場合（0.4.0 より前のデスクトップ）は、`rdna4-accel=0 rdna4-pvgpu=1` を指定します。
+
+## ブート引数
+
+いずれも先頭にダッシュは付けません（`name=1`）。上記の機能はデフォルトで有効で、以下の引数はそれらを無効化または変更します（`=0` で任意のデフォルトを無効化できます）。
+
+| ブート引数 | 効果 |
+|----------|--------|
+| `rdna4-off=1` | プラグインは何もフックせず、ログも含め何も起動しません。macOS は標準のフレームバッファで動作します。 |
+| `rdna4-modeset=0` | ブート時のモードのみ。モード切り替えなし。 |
+| `rdna4-head2=0` | ブートディスプレイ以外のディスプレイなし。 |
+| `rdna4-heads=<n>` | ブートディスプレイ以外のディスプレイの台数（1-3。デフォルトはコネクターごとに 1 台）。 |
+| `rdna4-head2dp=0` | ブートディスプレイ以外の DisplayPort ディスプレイなし（起動後に接続したものには高速化ディスプレイが割り当てられません）。 |
+| `rdna4-hotplug=0` | 2 台目のディスプレイのホットプラグなし（`1`：ピンのログ出力のみ）。 |
+| `rdna4-syssleep=0` | macOS がシステムスリープを拒否します（非対応カードと同じ扱い）。 |
+| `rdna4-vrr=0` | 可変リフレッシュレート（FreeSync）なし。これに伴い HDR もなし（macOS はそれがもたらすタイミング範囲を必要とするため）。 |
+| `rdna4-hdr=0` | HDR モードなし。 |
+| `rdna4-audio=0` | DisplayPort 経由のオーディオなし（カードのオーディオ機能は macOS に任せる）。 |
+| `rdna4-gfxoff=0` | アイドル時にグラフィックスブロックの電源を落としません（GFXOFF。画面静止時に約 3 W 削減）。 |
+| `rdna4-nosleep=1` | ディスプレイスリープで何もしません（画面は点いたまま）。 |
+| `rdna4-rot180=1` | ブートディスプレイのスキャンアウトを 180 度回転して読み出し（HUBP `DCSURF_SURFACE_CONFIG.ROTATION_ANGLE`）、ハードウェアカーソルもそれに合わせて反転します。上下逆に取り付けたパネル向け（デフォルトはオフ。`sysctl debug.rdna4_rot180=0/1` で動作中に切り替え可能）。 |
+| `rdna4-noedid=1` | EDID を読みません（DDC で不具合を起こすモニター向け）。 |
+| `rdna4-boot4k=0` | パッシブ DP++ アダプター経由の HDMI ブートディスプレイを、ファームウェアが点灯させた状態のままにします。 |
+| `rdna4-accelbare=<0,1>` | モニターが接続されていないドライバーのフレームバッファを WindowServer に見せるか（`0`、Tahoe 以前のデフォルト：後から接続したモニターが表示される）、見せないか（`1`、Tahoe でのデフォルト）。 |
+| `rdna4-hpdmask=<bits>` | 指定したホットプラグピンを Low として扱います（ビット 0 が HPD1。`sysctl debug.rdna4_hpdmask` でも可）。ケーブルに触れずにモニターの抜き挿しを再現し、ホットプラグをテストするためのもの。 |
+| `rdna4-dpdual-khz=<kHz>` | パッシブ DP++ アダプターが伝送できるとみなす TMDS クロック。 |
+| `rdna4-accel=0` | WindowServer をドライバー独自のアクセラレーター上で動かしません（デフォルトは 4。それで起動が持たなかった場合、次回の起動では自動的に外されます）。 |
+| `rdna4-earlypresent=0` | 従来どおり、WindowServer のコミットは描画がリングに載るまで待ちます（デフォルト：代わりに present が待つため、その間に次のディスプレイのフレームを描画できます）。 |
+| `rdna4-headvbl=0` | ドライバー独自のアクセラレーター上で、各ヘッドの垂直ブランクからの VBL 割り込みを使いません（デフォルトは有効：ディスプレイリンクの刻みの基になる IOFramebuffer の VBL 時刻がディスプレイに追従します）。 |
+| `rdna4-accelgl=0` | ドライバー独自のアクセラレーター上で OpenGL をソフトウェア処理にします（デフォルトは 1：ドライバーの Metal デバイス上で Apple の GL-on-Metal レンダラーを使用。`sysctl debug.rdna4_accelgl` で以降に起動するアプリ向けに切り替え可能）。 |
+| `rdna4-webkitgpu=0` | Safari のサンドボックス化された GPU プロセスをシステムのポリシーに任せます（デフォルトは有効：ドライバーバンドルの読み込みを許可し、WebGL がカード上で動作）。 |
+| `rdna4-mes=0` | すべてのアプリのグラフィックス処理を、専用の MES キューではなく 1 本のグラフィックスリングで実行します（デフォルトは 6。`rdna4-mesdepth=<n>`：WindowServer のキューが保持するコマンドバッファ数、デフォルト 1、0 = 無制限。`rdna4-n48ndepth=<n>`：グラフィックスリングが同時に保持する Vulkan（RADV）アプリのサブミッション数、デフォルト 1、0 = 無制限）。 |
+| `rdna4-appheld=0` | アプリのウインドウフレーム（CAMetalLayer のドローアブル）を VRAM ではなくホストメモリに描画します（WindowServer はバス越しにそれを読み取ります）。`rdna4-nativeheld=0` も同じ効果です。kext が両方を Metal ドライバーに伝えるため、ブート引数を読めないサンドボックス化アプリもこれに従います。 |
+| `rdna4-vcn=0`、`rdna4-gva=0` | ハードウェアビデオなし（Vulkan Video 用のビデオエンジンと JPEG デコーダー、デフォルトは有効）。macOS 標準のビデオ機能（VideoToolbox）をソフトウェア処理にします（デフォルト：カード上で処理）。 |
+| `rdna4-presentasync=1` | present のコピーとスケーリングを、グラフィックスリングではなくカードの 2 基目の DMA エンジンとコンピュートキューで行います（`sysctl debug.rdna4_presentasync` で動作中に切り替え可能）。 |
+| `rdna4-gfxcap=<MHz>` | グラフィックスクロックの上限（`0`：カード標準。永続設定にもできます。「*電源*」を参照）。 |
+| `rdna4-compute=<0-7>` | コンピュート初期化のステージ（デフォルトは 7 でランタイムまで。3：電源管理ファームウェアとディスプレイクロックのみ。`0` でオフ）。 |
+| `rdna4-gfx=0`、`rdna4-vm=0` | グラフィックスリングなし。クライアントごとのアドレス空間なし（どちらも Metal に必要）。 |
+| `rdna4-pvgpu=1` | カード上の準仮想化 GPU（`make PVGPU=1` ビルド）：Metal、OpenGL、MoltenVK 経由の Vulkan（`rdna4-accel=0` と併用）。 |
+| `rdna4-pvgpu-disp=<0-7>` | どのディスプレイを準仮想化 GPU に割り当てるか（デフォルトは 7：すべて。WindowServer はカード上で合成）。 |
+| `rdna4-pvgpu-delay=<s>` | プラグイン起動の何秒後に準仮想化 GPU を公開するか（デフォルトは 5）。 |
+| `rdna4-pvcursor=0` | ハードウェアカーソルなし（WindowServer が各フレームにポインターを描き込みます）。 |
+| `rdna4-pvgl=1` | 準仮想化 GPU のデバイス上で OpenGL を動かします（デフォルトはオフ：ネイティブデスクトップでは OpenGL はドライバー独自のアクセラレーター上で動作。`rdna4-accelgl`）。 |
+| `rdna4-pvmac2=1` | 準仮想化デバイスが Mac GPU ファミリー 2 を報告します：Safari の WebGL が動作（Chrome のものはまだ動作しません）。 |
+| `rdna4-pvscaled=0` | モニターより大きいスケーリングモードなし。 |
+| `rdna4-pvfast=0` | 各サイズで、最速ではなく 60 Hz に最も近いリフレッシュレートを使います。 |
+| `rdna4-dmubload=0`、`rdna4-dcninit=0`、`rdna4-coldboot=1` | kext 独自ではなくファームウェア側のディスプレイファームウェアを使用。ディスプレイエンジンをゼロから起動せず、ファームウェアが残した状態のまま使用。リセットしたカードからの本当のコールドスタート。 |
+| `rdna4-dispclk=<MHz>`、`rdna4-dcfclk=<MHz>`、`rdna4-uclk=<MHz>`、`rdna4-fclk=<MHz>` | 電源管理ファームウェアに要求するクロックの最低値（`rdna4-dispclk=0`：クロックには手を付けず、4K なし）。 |
+| `rdna4-vmshared=<0-2>`、`rdna4-hang=0` | コンピュートジョブの実行場所（2、デフォルト：プールからアプリごとに 1 つのアドレス空間。1：共有カーネルキュー 2 本とアドレス空間 8 つ）。ハングしたジョブからの回復をオフ。 |
+| `rdna4-client-policy=root` | コンピュートランタイムのクライアントを root のみに限定します。デフォルトではログイン中のユーザーと WindowServer（ネイティブ Metal デバイスのアプリ）も対象ですが、独自の GPU アドレス空間内（`rdna4-vm=1`）に限られ、ディスプレイ・センサー・電源関連の呼び出しは使えません。 |
+| `rdna4-nativews=0`、`rdna4-nativeheld=0` | 準仮想化 GPU 使用時：WindowServer に Apple の Metal プラグインを使用（デフォルトは 3：ドライバー独自のもの）。WindowServer の描画先を VRAM に保持しない。 |
+| `rdna4-cursor=1` | 準仮想化 GPU なしでのハードウェアカーソル（Apple のフレームバッファドライバー経由）。 |
+| `rdna4-trace=1` | Apple のフレームバッファドライバーがこちらのドライバーに出すすべてのリクエストをログに記録します。 |
+| `rdna4-gputimeline=1` | 各グラフィックスおよび Vulkan サブミッションの実行時刻を記録します（`sysctl debug.rdna4_gputimeline` でも可。`tools/rig/gpu-timeline.py` で読み取ります）。 |
+| `rdna4-pcidiag=1` | ドライバーのアタッチ前後のカードの PCI 状態をログに記録します。 |
+| `-rdna4dbg` | このプラグイン向けの Lilu のデバッグログ（Lilu の DEBUG ビルド）。 |
+
+診断用・実験用の引数（`rdna4-modedump`、`rdna4-dmubping`、`rdna4-dmubhist`、`rdna4-dmubver`、`rdna4-smuping`、`rdna4-ihdump`、`rdna4-ih`、`rdna4-pspdump`、`rdna4-dptrain`、`rdna4-wakediff`、`rdna4-clocks`、`rdna4-coldprobe`、`rdna4-lutbypass`、`rdna4-8bpc`、`rdna4-pm`、`rdna4-sleeptest`、`rdna4-gfx*`、`rdna4-vm-*`、`rdna4-cursor*`、`rdna4-pvgpu-class`、`rdna4-pvgpu-match`、`rdna4-accelcensus`、`rdna4-dscboot`、`rdna4-flip`、`rdna4-vbl`、`rdna4-faultpage`、`rdna4-sleepkeep`、`rdna4-sleepabort`、`rdna4-steptrace`、`rdna4-ndrvdelay`、`rdna4-jpegprobe`、`rdna4-vpanub`、`rdna4-vrambench`、`rdna4-vrrprobe`、`rdna4-nativeapps` など）は、`src/` 内の使用箇所と `docs/`（[docs/index.md](../index.md)）で説明しています。
+
+## 仕組み
+
+macOS ドライバーのないカードでは、macOS は Apple の汎用 `IONDRVFramebuffer` とそのブート NDRV でファームウェアのフレームバッファを駆動します。この NDRV は 1 つのモードしか知らず、モニターについても何も知りません。このドライバーが NDRV に出すリクエストは、すべて `IONDRVFramebuffer::doDriverIO` を通ります。
+
+1. **フック**（`src/plugin.cpp`）：Lilu が `doDriverIO` をルーティングし、Navi 48 カード上のフレームバッファには kext が応答し、それ以外は Apple のコードが処理します。（単体の `IOFramebuffer` kext はロードできません。そのフレームワークはシステムのカーネルコレクションにあり、OpenCore が注入するのはブートコレクションのほうで、さらに Tahoe ではアドホック署名の kext に対して `/Library/Extensions` が閉じられているためです。）
+2. **デバイス**（`src/device.cpp`）：BAR5 レジスタ、VBIOS、IP discovery、ファームウェアが点灯させたパイプ、モニターの EDID、モードテーブル。
+3. **応答**（`src/ndrv.cpp`）：モード、タイミング、接続状態、EDID、ディスプレイ電源には kext の状態から応答します。IOFramebuffer 側（モードのキャッシュ、コンソール、電源管理）は Apple のコードが引き続き担当します。
+4. **ディスプレイ**：モード切り替え、追加パイプ、リンクトレーニング、スリープはディスプレイエンジンに送られます。その多くはディスプレイマイクロコントローラー（DMUB）のコマンド経由で、`amdgpu` と同じ方法で行います（`src/modeset.cpp`、`src/pipe2.cpp`、`src/dptrain.cpp`）。
+5. **コンピュート**（`src/compute.cpp`、`src/runtime.cpp`）：PSP がファームウェアを読み込み、続いて SMU、グラフィックスエンジンとコンピュートエンジン、コピーエンジン、GPU のページテーブルが立ち上がります。
+6. **Metal**（`make PVGPU=1`）：デフォルトでは kext が独自のアクセラレーター（`src/rdna4accel.cpp`、`src/ioaccel_thunks.cpp`）を公開し、Metal にその Metal ドライバーバンドルの名前を伝えます。WindowServer とアプリはその上で動作し、コマンドストリームは kext のランタイム（`src/n48nkext.cpp`）経由でサブミットされ、シェーダーは `air2amdgpu` によって AIR から変換されます。`rdna4-accel=0 rdna4-pvgpu=1` の場合は、kext が代わりに Apple の `AppleParavirtGPU` のホスト役を務め（`src/pvgpu.cpp`）、そのコマンドストリームをカード上で実行します。どちらの場合も、ディスプレイのスキャンアウトはカードのディスプレイエンジンが行います（`src/pvscanout.hpp`）。
+
+各レイヤーが取得した情報はレジストリに公開され（`AtomBIOS,*`、`Discovery,*`、`Pipe,*`、`Modes,Count`、`VRAM,TotalMB` など）、`ioreg` で確認できます。
+
+## コンピュートランタイム
+
+`rdna4-compute=7` の場合、kext は `RDNA4ComputeService` を公開し、root で実行したプログラムは clang でビルドした gfx1201 カーネルをそのまま実行できます（`clang -target amdgcn-amd-amdhsa -mcpu=gfx1201` の後に `ld.lld -shared`）：
+
+```sh
+sudo rdna4-run info                   # ステージ、ヒープ、クライアントのアドレス空間
+sudo rdna4-run selftest               # LDS とバリアを使うカーネル、全結果を検証
+sudo rdna4-run bench                  # 転送、VRAM 帯域、SGEMM と WMMA を CPU と比較
+sudo rdna4-run sensors                # 温度、電力、クロック
+sudo rdna4-run load k.hsaco my_kernel # コードオブジェクトを読み込み、カーネルの情報を表示
+```
+
+C からは `userspace/rdna4-run/librdna4.h` を使います：
+
+```c
+rdna4_t gpu;              rdna4_open(&gpu);
+rdna4_buffer_t a;         rdna4_alloc(&gpu, n * 4, &a);          // a.gpu -> kernargs
+rdna4_write(&gpu, &a, 0, host, n * 4);
+rdna4_program_t k;        rdna4_load(&gpu, elf, elfBytes, "vadd", &k);
+uint64_t args[3] = { a.gpu, b.gpu, c.gpu };
+uint32_t groups[3] = { n / 64, 1, 1 }, size[3] = { 64, 1, 1 };
+rdna4_dispatch(&gpu, &k, groups, size, args, sizeof args, 1000, NULL);
+rdna4_read(&gpu, &c, 0, host, n * 4);
+rdna4_close(&gpu);
+```
+
+カーネルには kernarg と、ワークグループあたり最大 64 KiB の LDS が渡されます。スクラッチメモリ、またはディスパッチポインターやキューポインターを必要とするカーネルはロード時に拒否され、その理由がカーネルログに出力されます。
+
+## ビルド
+
+サブモジュールごとクローンしてください（`git clone --recursive`、または `git submodule update --init`。サブモジュールは `lib/` にあります）。
+
+```sh
+tools/build/fetch-linux.sh      # 初回のみ：kext のビルドに使う Linux の一部（lib/linux、スパース）
+tools/build/fetch-firmware.sh   # 初回のみ：コンピュート初期化用の AMD ファームウェア（両チップ分）を lib/linux-firmware/amdgpu/ に取得
+make                            # kext とプログラム（x86_64、macOS 11 以降）
+make PVGPU=1                    # Metal パス：デフォルトはドライバー独自の Metal ドライバー（OpenGL、MoltenVK 経由の Vulkan）、rdna4-pvgpu=1 で準仮想化
+make PVGPU=1 metal-helper       # そのためのシェーダートランスレーター
+make mesa && make vkcube        # RADV と Khronos の vkcube
+make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle：librdna4、RADV、ヘルパーを含む Metal ドライバー
+make package                    # AMDRadeonRDNA4-<version>.pkg：バンドルとそのデーモンをまとめたインストーラー
+make CONFIG=DEBUG               # 最適化なし、DEBUG を定義
+make test                       # ホスト側テスト：パーサー、EDID フィクスチャ、ディスプレイエンジンの計画を Linux のものと比較
+make clean                      # make がビルドしたものを削除（make distclean：Build/ 全体）
+tools/build/amdxc64.sh          # 任意：lib/wine（スパース）から Proton の amdxc64.dll をビルド。Wine 上の D3D12 ゲームで FSR 4 を使うため
+```
+
+成果物は `Build/AMDRadeonRDNA4-<version>-<RELEASE|DEBUG>/` に出力されます（kext、ドライバーバンドル、プログラムを収めた `bin/`）。`make product-dir` でそのディレクトリを表示できます。`Makefile` は macOS 同梱の GNU make 3.81 と BSD make の両方で動作し、`AMDRadeonRDNA4.xcodeproj` はそのフロントエンドです。
+
+**Linux / WSL** では、macOS SDK から作成した [osxcross](https://github.com/tpoechtrager/osxcross) ツールチェーンを使います（kext バンドルには Apple の ld64 が必要です）：`tools/build/build-osxcross.sh`。`make test` に必要なのは clang だけです。
+
+## VM でのテスト
+
+`VMTEST=1` ビルドは QEMU の `vmware-svga` も対象として扱います（レジスタ操作なし、フィクスチャの EDID、モード切り替えで VM のディスプレイがリサイズされます）。[OSX-KVM](https://github.com/kholia/OSX-KVM) のゲスト向けです：
+
+```sh
+tools/build/build-osxcross.sh VMTEST=1
+tools/vm/vm-opencore.sh --kext "$(make -s product-dir VMTEST=1)"/AMDRadeonRDNA4.kext --lilu ~/kexts/Lilu.kext
+```
+
+`emu/` には RX 9070 XT の QEMU モデルがあります（PCI ID、BAR、GOP が残すレジスタ状態、kext がポーリングする部分の動作するエンジン、オプション ROM 内の GOP ドライバー）。これにより、実機向けのビルドが VM 内で自身のコードパスを実行できます：`tools/vm/emu-build.sh` の後に `tools/vm/emu-boot.sh`。QEMU デバイスは GPL-2.0-or-later、GOP ドライバーは BSD-2-Clause-Patent で、リポジトリのその他の部分は BSD-3-Clause です。
+
+## ドキュメント
+
+各ディレクトリとソースファイルの説明：[docs/index.md](../index.md)。準仮想化 GPU の設計メモと計測結果は `docs/m0-pvgpu.md` と `docs/m1-stream.md` に、ネイティブ Metal ドライバーのものは `docs/native-metal-spike.md` にあります。リリースに同梱されるもののライセンス：[docs/licenses.md](../licenses.md)。
