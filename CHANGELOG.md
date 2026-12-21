@@ -21,6 +21,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
   the translator, matrix multiply and attention too: all 17. Matrix multiplies are slow for now (SIMD-group shuffles,
   about 0.6 TFLOPS in FP32), and repeated 4096x4096 multiplies can hang the card (open). Card-run on Tahoe 26.6.2.
 - **README translations** in French, German, Russian, Chinese and Japanese (`docs/translations/`).
+- **The full 16 GiB VRAM BAR works.** With Resizable BAR on and OpenCore's `ResizeAppleGpuBars` at `-1`, macOS used to lose
+  the card's BAR (no desktop), because Apple's PCI driver caps a BAR at 1 GiB. The kext now lifts that cap before PCI is set
+  up: BAR0 comes up at 16384 MiB. It patches only when it finds the cap where it expects it in the loaded IOPCIFamily
+  (macOS 26.5 and 26.6); `rdna4-rebar=0` turns it off. Card-run on Tahoe 26.6.2. `efi.sh` still sets 10 (1 GiB) for now.
 
 - **Safari plays 4K60 video without dropping frames again.** Since 0.5.6 every app with a window waited up to a refresh
   whenever AppKit asked about an image queue, because the GL swap wait from #45 was installed in every process; Safari

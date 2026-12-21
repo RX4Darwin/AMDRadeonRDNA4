@@ -19,6 +19,7 @@
 //
 
 #include <Headers/plugin_start.hpp>
+#include "pcibar.hpp"
 #include "klog.hpp"
 #include "sku.hpp"
 #include "trial.hpp"
@@ -3056,8 +3057,11 @@ void pluginStart() {
 		IOLog("AMDRadeonRDNA4: disabled by rdna4-off boot-arg\n");
 		return;
 	}
+	// First, while PCI is not configured yet: lift IOPCIFamily's 1 GiB BAR cap, so a full VRAM BAR keeps its size (pcibar.cpp).
+	pciBarCompatStart();
 	rdna4LogInit();
 	FBLOG("version " AMDRADEONRDNA4_BUILD);
+	FBLOG("pcibar: %s", pciBarCompatStatus());
 	uint32_t trace = 0;
 	const bool traceArg = PE_parse_boot_argn("rdna4-trace", &trace, sizeof(trace));
 	rdna4TraceLevel = traceArg ? trace : 0;
