@@ -322,6 +322,7 @@ public:
 	// the shared buffer hdcpShm(dtm). False if they are not loaded or the PSP failed it; else the application's status.
 	volatile uint8_t *hdcpShm(bool dtm);
 	bool hdcpRun(bool dtm, uint32_t cmd, uint32_t &status);
+	uint32_t hdcpLoads { 0 };   // times the applications were loaded: a new load (a wake) knows no display or session
 private:
 	uint32_t hdcpDtmSession { 0 }, hdcpSession { 0 };
 	bool     hdcpUp { false };

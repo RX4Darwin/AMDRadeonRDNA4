@@ -499,6 +499,9 @@ public:
 	int  hdcpLevel(uint8_t aux);
 private:
 	int  hdcpAddDisplay(uint8_t aux, uint8_t &dig, uint8_t &link);
+	bool hdcpTopology(uint8_t aux, bool active, uint8_t otg, uint8_t dig, uint8_t link);
+	uint32_t hdcpLoadsSeen { 0 };
+	uint32_t hdcpInDtm[8] {};   // by AUX index: 1 << 24 | OTG << 16 | DIG << 8 | link as DTM has it, 0 not in it
 	uint32_t hdcp1Session[8] {}, hdcp2Session[8] {};   // by AUX index: session + 1, 0 none
 	// AUX engine of the sink whose EDID we cached — the target for DPCD
 	// power writes.

@@ -828,26 +828,64 @@ static void shmZero(volatile uint8_t *shm) {
 // sink that is not a repeater: DTM learns which pipe drives the display, the HDCP application makes An and Aksv, the
 // sink answers with Bksv and R0', the application checks R0' and starts encryption on the DIG. The keys stay in the
 // PSP. Returns the protection level the application reports (1 = encrypted), or a negative step number on failure.
-// The lit DisplayPort pipe AUX `aux` reaches into DTM's topology (add_display_to_topology_v3): 0, or the failed step.
+// Every lit DisplayPort pipe into DTM's topology, and the one AUX `aux` reaches: 0, or the failed step. All of them, as
+// amdgpu adds each display when its stream comes up: with a pipe running that DTM did not know, the application failed
+// HDCP 1.4's first part and kept HDCP 2's encryption off on the others (docs/hdcp-plan.md, 2026-12-22).
 int RDNA4Device::hdcpAddDisplay(uint8_t aux, uint8_t &dig, uint8_t &link) {
-	using namespace HdcpTa;
 	if (!compute)
 		return -1;
-	uint8_t otg = Pipe::kNone;
-	if (sinkAuxValid && sinkAuxInst == aux && pipe.valid())
-		otg = pipe.otg;
+	if (hdcpLoadsSeen != compute->hdcpLoads) {
+		hdcpLoadsSeen = compute->hdcpLoads;
+		bzero(hdcpInDtm, sizeof(hdcpInDtm));
+		bzero(hdcp1Session, sizeof(hdcp1Session));
+		bzero(hdcp2Session, sizeof(hdcp2Session));
+	}
+	uint8_t otgOf[8];   // by AUX index: the lit DisplayPort pipe's OTG
+	memset(otgOf, Pipe::kNone, sizeof(otgOf));
 	for (const ExtraPipe &e : extra)
-		if (otg == Pipe::kNone && e.lit && e.on && e.edidLen && e.aux == aux)
-			otg = e.pipe;
-	if (otg == Pipe::kNone || !Pipe::frontEndOf(&RDNA4Device::pipeRead, this, otg, dig, link)) {
+		if (e.lit && e.on && e.edidLen && !e.hdmi && e.aux < 8)
+			otgOf[e.aux] = e.pipe;
+	if (sinkAuxValid && sinkAuxInst < 8 && pipe.valid())
+		otgOf[sinkAuxInst] = pipe.otg;
+
+	// Displays that went dark leave first, so that their OTG or DIG is free for one that uses it now
+	for (uint8_t a = 0; a < 8; a++)
+		if (hdcpInDtm[a] && otgOf[a] == Pipe::kNone && hdcpTopology(a, false, 0, 0, 0))
+			hdcpInDtm[a] = 0;
+	// ponytail: a lit HDMI pipe is not reported (its handle would be a DDC line, HDCP over HDMI is not written yet)
+	bool found = false;
+	for (uint8_t a = 0; a < 8; a++) {
+		uint8_t d = Pipe::kNone, l = Pipe::kNone;
+		if (otgOf[a] == Pipe::kNone || !Pipe::frontEndOf(&RDNA4Device::pipeRead, this, otgOf[a], d, l))
+			continue;
+		const uint32_t route = 1u << 24 | uint32_t(otgOf[a]) << 16 | uint32_t(d) << 8 | l;
+		if (hdcpInDtm[a] != route) {
+			if (hdcpTopology(a, true, otgOf[a], d, l))
+				hdcpInDtm[a] = route;
+			else if (a == aux)
+				return -3;
+		}
+		if (a == aux) {
+			dig = d;
+			link = l;
+			found = true;
+		}
+	}
+	if (!found) {
 		FBLOG("hdcp: AUX%u: no lit DisplayPort pipe", aux);
 		return -2;
 	}
+	return 0;
+}
+
+// One display into DTM's topology, or out of it (mod_hdcp_add_display_to_topology, remove_display_from_topology).
+bool RDNA4Device::hdcpTopology(uint8_t aux, bool active, uint8_t otg, uint8_t dig, uint8_t link) {
+	using namespace HdcpTa;
 	// dcn401_init_hw: every link's HDCP I2C transfer requests go to the DMCUB (DMUB_CMD__IHC
 	// SET_DIG_HDCP_INTERRUPT_DEST, to_dmu 1), which then serves them for the DIG's HDCP engine. Writing
 	// HDCP_INTERRUPT_DEST alone did not help (docs/hdcp-plan.md); this tells the firmware too. rdna4-hdcpihc=0: not sent.
 	uint32_t ihc = 1;
-	if (!Trial::bootArg("rdna4-hdcpihc", ihc) || ihc) {
+	if (active && (!Trial::bootArg("rdna4-hdcpihc", ihc) || ihc)) {
 		Dmub::Cmd cmd;
 		Dmub::clear(cmd);
 		cmd[0] = Dmub::headerWord(Dmub::CmdIhc, 0, 4);
@@ -861,15 +899,13 @@ int RDNA4Device::hdcpAddDisplay(uint8_t aux, uint8_t &dig, uint8_t &link) {
 	shmZero(dtm);
 	const uint32_t v3[DtmV3Count] = { aux, 1, 0, kControllerD0 + otg, aux + 1u, link, dig, 0, 0, kMaxVersion23, kEncoderDig,
 	                                  link, 1, kDioDirect, link };
-	for (uint32_t i = 0; i < DtmV3Count; i++)
+	for (uint32_t i = 0; i < (active ? DtmV3Count : 1); i++)   // (out: the handle alone, is_active 0)
 		shm32(dtm, kDtmIn + 4 * i) = v3[i];
 	shm32(dtm, kDtmStatus) = kDtmGenericFail;
-	if (!compute->hdcpRun(true, kDtmTopologyV3, st) || st) {
-		FBLOG("hdcp: AUX%u: DTM topology (OTG %u, DIG %u, link %u) refused: status 0x%x", aux, otg, dig, link, st);
-		return -3;
-	}
-	FBLOG("hdcp: AUX%u: DTM has the display: OTG %u, DIG %u, link %u", aux, otg, dig, link);
-	return 0;
+	const bool ok = compute->hdcpRun(true, kDtmTopologyV3, st) && !st;
+	FBLOG("hdcp: AUX%u: display %s DTM %s: OTG %u, DIG %u, link %u (status 0x%x)", aux, active ? "into" : "out of",
+	      ok ? "ok" : "FAILED", otg, dig, link, st);
+	return ok;
 }
 
 int RDNA4Device::hdcp1Start(uint8_t aux) {
@@ -1122,23 +1158,19 @@ int RDNA4Device::hdcpLevel(uint8_t aux) {
 	return static_cast<int>(shm32(ta, h2 ? kH2OutLevel : kH1OutLevel));
 }
 
-// Encryption off and the display out of DTM's topology (mod_hdcp_hdcp1/2_destroy_session, remove_display_from_topology).
+// Encryption off (mod_hdcp_hdcp1/2_destroy_session). The display stays in DTM's topology while it is lit: one missing there
+// kept the others from encrypting (hdcpAddDisplay).
 void RDNA4Device::hdcpStop(uint8_t aux) {
 	using namespace HdcpTa;
 	uint32_t &h1 = hdcp1Session[aux & 7], &h2 = hdcp2Session[aux & 7];
 	if (!compute || (!h1 && !h2))
 		return;
-	volatile uint8_t *dtm = compute->hdcpShm(true), *ta = compute->hdcpShm(false);
+	volatile uint8_t *ta = compute->hdcpShm(false);
 	shmZero(ta);
-	shmZero(dtm);
 	shm32(ta, kIn) = (h2 ? h2 : h1) - 1;
-	uint32_t st = 0, dst = 0;
+	uint32_t st = 0;
 	const bool destroyed = compute->hdcpRun(false, h2 ? kH2Destroy : kH1Destroy, st);
-	shm32(dtm, kDtmIn + 4 * DisplayHandle) = aux;   // is_active 0
-	shm32(dtm, kDtmStatus) = kDtmGenericFail;
-	const bool removed = compute->hdcpRun(true, kDtmTopologyV3, dst);
-	FBLOG("hdcp: AUX%u: HDCP %u session destroyed %s (0x%x), display out of DTM %s (0x%x)", aux, h2 ? 2 : 1,
-	      destroyed ? "ok" : "FAILED", st, removed ? "ok" : "FAILED", dst);
+	FBLOG("hdcp: AUX%u: HDCP %u session destroyed %s (0x%x)", aux, h2 ? 2 : 1, destroyed ? "ok" : "FAILED", st);
 	h1 = h2 = 0;
 }
 
