@@ -481,6 +481,58 @@ static void simd(id<MTLDevice> d, id<MTLCommandQueue> q) {
 	OUT("simd: %s, %d of %d results wrong (0 = executed)", ran ? "ran" : "NOT RUN", bad, N * 11 - 8);
 }
 
+// Threadgroup-array reads of a value another lane of the same row stored (the translator's ldsRowShare: DPP row shares when the group
+// is 16 wide, LDS otherwise): each thread sums t[l.y * 16 + k] * (k + 1) for k 0-3, what threads 0-3 of its group row stored. Groups 16,
+// 8 and 4 wide: the 8 and 4 wide ones must take the LDS path (a row share there would read another group row's lanes).
+static void rowshare(id<MTLDevice> d, id<MTLCommandQueue> q) {
+	enum { W = 64, H = 16 };
+	NSError *err = nil;
+	id<MTLLibrary> lib = [d newLibraryWithSource:
+	    @"#include <metal_stdlib>\nusing namespace metal;\n"
+	     "kernel void rowshare(device const uint *in [[buffer(0)]], device uint *out [[buffer(1)]], constant uint &w [[buffer(2)]],"
+	     " uint2 g [[thread_position_in_grid]], uint2 l [[thread_position_in_threadgroup]]) {"
+	     " threadgroup uint t[256]; t[l.y * 16 + l.x] = in[g.y * w + g.x]; threadgroup_barrier(mem_flags::mem_threadgroup);"
+	     " uint s = 0; for (uint k = 0; k < 4; k++) s += t[l.y * 16 + k] * (k + 1); out[g.y * w + g.x] = s; }"
+	    options:nil error:&err];
+	id<MTLComputePipelineState> p = lib ? [d newComputePipelineStateWithFunction:[lib newFunctionWithName:@"rowshare"] error:&err] : nil;
+	if (!p) {
+		OUT("rowshare: NOT RUN (%s)", err.localizedDescription.UTF8String);
+		return;
+	}
+	id<MTLBuffer> in = [d newBufferWithLength:W * H * 4 options:MTLResourceStorageModeShared];
+	id<MTLBuffer> out = [d newBufferWithLength:W * H * 4 options:MTLResourceStorageModeShared];
+	uint32_t *src = in.contents;
+	for (int i = 0; i < W * H; i++)
+		src[i] = i * 7 + 3;
+	int bad = 0, total = 0;
+	for (unsigned tw = 16; tw >= 4; tw /= 2) {
+		memset(out.contents, 0xff, W * H * 4);
+		const uint32_t w = W;
+		id<MTLCommandBuffer> cb = [q commandBuffer];
+		id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+		[e setComputePipelineState:p];
+		[e setBuffer:in offset:0 atIndex:0];
+		[e setBuffer:out offset:0 atIndex:1];
+		[e setBytes:&w length:4 atIndex:2];
+		[e dispatchThreads:MTLSizeMake(W, H, 1) threadsPerThreadgroup:MTLSizeMake(tw, 64 / tw, 1)];
+		[e endEncoding];
+		[cb commit];
+		[cb waitUntilCompleted];
+		const uint32_t *o = out.contents;
+		for (int y = 0; y < H; y++)
+			for (int x = 0; x < W; x++) {
+				const int x0 = x - x % (int)tw;
+				uint32_t want = 0;
+				for (int k = 0; k < 4; k++)
+					want += src[y * W + x0 + k] * (k + 1);
+				total++;
+				if (o[y * W + x] != want && bad++ == 0)
+					OUT("rowshare: group %ux%u, thread (%d, %d): got %u, want %u", tw, 64 / tw, x, y, o[y * W + x], want);
+			}
+	}
+	OUT("rowshare: ran, %d of %d results wrong (0 = executed)", bad, total);
+}
+
 // Stencil and multisampling on our own device (Maps' passes: Depth32Float_Stencil8, 4x BGRA8 sRGB resolved into the drawable): a 64x64
 // target, the left half marked in the stencil (ref 1, replace), then a full quad drawn where the stencil equals 1 (green). With `samples` 4
 // the target and the stencil are 4x and resolved into a 1x texture. Then a 4x white triangle on black: its edges' resolved pixels between.
@@ -2869,7 +2921,7 @@ int main(int argc, char **argv) {
 	@autoreleasepool {
 		const char *mode = argc > 1 ? argv[1] : "info";
 		if (!strcmp(mode, "all")) {
-			const char *modes[] = {"info", "blit", "compute", "grid", "mix", "two", "twolib", "feat", "bytes", "simd", "render", "tri", "tricol", "vbuf", "drawmodes", "texdraw", "blend", "blendx", "varyings", "texsize", "surfdraw", "manyinst", "viewport", "texlinear", "fragpos", "glyphs", "coverage2", "ctex", "fbfetch", "cube", "dualsrc"};
+			const char *modes[] = {"info", "blit", "compute", "grid", "mix", "two", "twolib", "feat", "bytes", "simd", "render", "tri", "tricol", "vbuf", "drawmodes", "texdraw", "blend", "blendx", "varyings", "texsize", "surfdraw", "manyinst", "viewport", "texlinear", "fragpos", "glyphs", "coverage2", "ctex", "fbfetch", "cube", "dualsrc", "rowshare"};
 			for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
 				pid_t pid = fork();
 				if (pid == 0) {
@@ -3405,6 +3457,8 @@ int main(int argc, char **argv) {
 			bytes(d, q);
 		else if (!strcmp(mode, "simd"))
 			simd(d, q);
+		else if (!strcmp(mode, "rowshare"))
+			rowshare(d, q);
 		else if (!strcmp(mode, "render"))
 			render(d, q);
 		else if (!strcmp(mode, "tri"))

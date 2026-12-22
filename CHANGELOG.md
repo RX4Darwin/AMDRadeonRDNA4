@@ -7,6 +7,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 - **100 and 120 Hz for an LG UltraGear+ at 3440x1440 (#132).** Request timings for its two fast DisplayPort modes in the boot
   display's table; 0.5.10 refused both. The reporter ran 120 Hz with the same timings on a build of their own. Host-tested only.
+- **Faster f32 matrix multiply in Metal kernels.** The translator turns a kernel's reads of 32-bit values that a row of 16
+  threads shared through threadgroup memory into DPP lane reads, when one thread wrote each value and a barrier sits between.
+  MLX-style tiled f32 GEMM: 4.18 -> 4.48 TFLOP/s on the RX 9070 XT (2048^3, three runs each); f16 unchanged (16-bit values are
+  left alone: widening them made f16 22 % slower). `RDNA4_AIR2AMDGPU_ROWSHARE=0` turns it off (with `RDNA4_SHADER_CACHE=0`, as
+  the shader cache does not see translator switches). mtlprobe's new rowshare check and the suite pass on the card.
 - **RDNA4 Gadget in 16 languages.** The app follows the macOS language: English, French, Spanish, Portuguese (Brazil), German,
   Danish, Swedish, Icelandic, Russian, Chinese (Simplified), Japanese, Korean, Korean (DPRK), Polish, Turkish and Arabic, from a
   string catalog (`userspace/gadget/Localizable.xcstrings`) that `make gadget` compiles. The translations are machine-made and
