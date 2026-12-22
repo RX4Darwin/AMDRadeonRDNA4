@@ -1,6 +1,6 @@
 <div align="center">
 
-[English](../../README.md) | [Français](README.fr.md) | [Español](README.es.md) | [Português](README.pt-BR.md) | [Deutsch](README.de.md) | [Dansk](README.da.md) | [Svenska](README.sv.md) | [Íslenska](README.is.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [العربية](README.ar.md) | [Русский](README.ru.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [조선말](README.ko-KP.md)
+[English](../../README.md) | [Français](README.fr.md) | [Español](README.es.md) | [Português](README.pt-BR.md) | [Deutsch](README.de.md) | [Dansk](README.da.md) | [Svenska](README.sv.md) | [Íslenska](README.is.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [हिन्दी](README.hi.md) | [Русский](README.ru.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [조선말](README.ko-KP.md)
 
 # AMDRadeonRDNA4
 
@@ -35,7 +35,7 @@ MacKernelSDK; também pode ser compilado de forma cruzada no Apple Silicon e no 
 O macOS não tem driver para RDNA 3 nem RDNA 4: o suporte da Apple a placas AMD termina no RDNA 2, e um driver RDNA 2 não pode ser
 aplicado à Navi 48 falsificando o ID (seus fluxos de comandos são de outra arquitetura). O AMDRadeonRDNA4 controla a própria placa:
 
-- **Telas**: até quatro, em DisplayPort e HDMI, com todos os modos que o monitor oferece, troca de modo, hot-plug,
+- **Telas**: até quatro, em DisplayPort e HDMI, com os modos do monitor, troca de modo, hot-plug,
   repouso da tela e repouso do sistema. O controlador de vídeo (DCN 4.01) é programado pelo kext, com base no display core
   do `amdgpu`.
 - **Metal, OpenGL e Vulkan** para a área de trabalho e os apps: o driver traz seu próprio driver Metal para a placa, em seu
@@ -57,7 +57,7 @@ nome.
 | <sub>Radeon RX 9070</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC3`)</sub> | <sub>**Suportada, usada por usuários.** A área de trabalho no acelerador próprio do driver com Metal e OpenGL: Sequoia 15.8.2 com três telas 4K (um colaborador, PRs 45, 61, 119, 125), Tahoe 26.7.3 com duas telas DisplayPort e uma tela 5K a 240 Hz (issues #106, #124).</sub> |
 | <sub>Radeon RX 9070 GRE</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC2`)</sub> | <sub>**Suportada, usada por usuários.** Numa placa de revisão `0xC2` no Tahoe 26.7.2, a área de trabalho é composta na placa com Metal desde a 0.4.0 (issue #10); no Sequoia 15.8.3 a área de trabalho acelerada roda na 0.5.4, onde o Weather.app aborta ao compilar um kernel do Metal Performance Shaders (issue #108, aberta). Suas 48 unidades de computação são informadas.</sub> |
 | <sub>Radeon AI PRO R9700</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7551`</sub> | <sub>**Suportada, usada por um colaborador.** Repassada (passthrough) ao Sequoia 15.8.1 numa VM Proxmox: a área de trabalho no acelerador próprio do driver a 3440x1440, jogos Metal, trocas de modo e a tela de inicialização na sua própria taxa de atualização (PRs 46-49, 55, 56). A fixação do clock de memória para blanks verticais curtos e a proteção do GFXOFF para VMs estão na PR 54 (aberta). Ainda não rodou em bare metal.</sub> |
-| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**Experimental: usada só por usuários.** Numa RX 9060 XT 8 GB (Tahoe 26.6.2, duas telas HDMI, issue #34) toda a inicialização roda e o WindowServer compõe na placa: Liquid Glass, Metal, HDMI a 144 e 240 Hz. Numa RX 9060 XT 16 GB em uma máquina com iGPU Intel (Tahoe 26.7.2, issue #42) a inicialização termina, mas o WindowServer aborta ao configurar as telas (aberta). A RX 9060 XT de outro usuário controla um MSI MP243X a 75 e 100 Hz por DisplayPort (Tahoe 26.7.4, issue #127). O kext traz o conjunto de firmware próprio da placa (PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0), escolhido pela versão de GC que a placa informa. Medido numa RX 9060 XT 16 GB no Linux: as mesmas bases de registradores e o mesmo `GB_ADDR_CONFIG` da RX 9070 XT, 2 shader engines e 32 unidades de computação, os caminhos de vídeo da sua VBIOS (dois DisplayPort, um HDMI) interpretados pelos testes no host, e os fluxos de triângulo e de triângulo colorido do kext desenhando corretamente; o kext também passa por todas as etapas da inicialização no emulador com a VBIOS e o firmware dessa placa (PR 17). Suas telas, o gerenciamento de energia e o layout da tabela do SMU 14.0.2 ainda não foram controlados pelo kext.</sub> |
+| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**Experimental: usada só por usuários.** Numa RX 9060 XT 8 GB (Tahoe 26.6.2, duas telas HDMI, issue #34) toda a inicialização roda e o WindowServer compõe na placa: Liquid Glass, Metal, HDMI a 144 e 240 Hz. Numa RX 9060 XT 16 GB em uma máquina com iGPU Intel (Tahoe 26.7.2, issue #42) a inicialização termina, mas o WindowServer aborta ao configurar as telas (aberta). A RX 9060 XT de outro usuário controla um MSI MP243X a 75 e 100 Hz por DisplayPort (Tahoe 26.7.4, issue #127). O kext traz o conjunto de firmware próprio da placa (PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0), escolhido pela versão de GC que a placa informa. Medido numa RX 9060 XT 16 GB no Linux: as mesmas bases de registradores e o mesmo `GB_ADDR_CONFIG` da RX 9070 XT, 2 shader engines e 32 unidades de computação, os caminhos de vídeo da sua VBIOS (dois DisplayPort, um HDMI) interpretados pelos testes no host, e os fluxos de triângulo e de triângulo colorido do kext desenhando corretamente; o kext também passa por todas as etapas da inicialização no emulador com a VBIOS e o firmware dessa placa (PR 17). Ele não foi rodado aqui numa placa Navi 44.</sub> |
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>Como a RX 9060 XT, não testada; por enquanto é nomeada e contada como uma RX 9060 XT (32 unidades de computação).</sub> |
 
 Tudo o que difere entre as placas (tamanho da VRAM, shader engines, caminhos de vídeo, a posição do pool de computação) é lido
@@ -97,7 +97,7 @@ travou a máquina em `ODM_MEM_PWR_CTRL2`; o kext nunca o lê, e `docs/emu-linux.
   pipes extras, com sequências de registradores geradas a partir do próprio código DCN 4.01 do Linux: HDMI em qualquer conector HDMI,
   DisplayPort com o treinamento de link próprio do kext (`rdna4-head2dp=1`), monitores HDMI atrás de adaptadores DP++ passivos.
 - **Hot-plug** da segunda tela: desconectá-la a deixa offline no macOS, conectá-la a acende de novo, inclusive quando
-  ela passa para o outro conector HDMI.
+  ela passa para o outro conector HDMI. No Tahoe a tela precisa estar conectada na inicialização ([Problemas conhecidos](#problemas-conhecidos)).
 - **HiDPI e modos escalados**, maiores que o monitor ("parece 2560x1440" num monitor 4K), escalados na placa.
 - **Cursor por hardware** em todas as telas, inclusive HiDPI (o WindowServer então não redesenha nada quando o ponteiro se move).
 - **Taxa de atualização variável (FreeSync)** em monitores DisplayPort que a aceitam (48-144 Hz nos dois da máquina de testes), nas taxas de atualização
@@ -175,7 +175,7 @@ Ativado por padrão; `rdna4-vcn=0` deixa o motor de vídeo desligado, `rdna4-gva
 
 - **MetalFX** na placa: seu upscaler espacial como AMD FSR 1 e seu upscaler temporal como AMD FSR 3.1 (as configurações de MetalFX do Quake II e do
   MetalQuake).
-- Na aba Tweaks do RDNA4Gadget: **Super Resolution** (FSR 1 para jogos desenhados abaixo do tamanho da tela, com uma escala de renderização),
+- Na aba Tweaks do [RDNA4 Gadget](#rdna4-gadget): **Super Resolution** (FSR 1 para jogos desenhados abaixo do tamanho da tela, com uma escala de renderização),
   **Anti-Lag** (Anti-Lag 2 para jogos Vulkan que o incorporam).
 
 ### Escalonamento
@@ -213,53 +213,28 @@ placa até um reboot (em investigação). Os números aleatórios do MLX (`mx.ra
   ligado nesse caso). Enquanto um app (não o WindowServer) trabalha, ele fica ligado: por 250 ms após um desenho e 2 s após um dispatch de computação
   (`debug.rdna4_gfxoff_gfx_ms`, `debug.rdna4_gfxoff_ms`), e o trabalho de computação pede ao firmware de gerenciamento de energia seu
   perfil COMPUTE (`debug.rdna4_workload`). O clock de memória escala com as telas ligadas.
-- **Controle das ventoinhas** na aba Fans do RDNA4Gadget: a curva da própria placa ou uma personalizada de cinco pontos, incluindo zero RPM.
-- **RDNA4Gadget** (`RDNA4Gadget.app` em /Applications, pelo instalador; `make gadget`, `userspace/gadget`): um app de barra de menus com a temperatura e a potência da placa, suas leituras num
-  popover, o driver instalado comparado com a release mais recente (com uma notificação quando sai uma), instalação, atualização e remoção
-  (o kext na EFI pela qual o OpenCore inicializou, via `efi.sh` e seu backup). As chaves SMC de um plug-in de GPU do VirtualSMC (`TGDD`,
-  `TG0P`, ...) são mostradas quando existe um.
+- **Controle das ventoinhas**: a curva da própria placa ou uma personalizada de cinco pontos, incluindo zero RPM ([RDNA4 Gadget](#rdna4-gadget)).
 - Configurações persistentes: `sudo sysctl debug.rdna4_settings="on rdna4-gfxcap=2000"` (a variável NVRAM `rdna4-settings`), aplicadas a
   cada inicialização com prioridade menor que um argumento de boot de mesmo nome, para `rdna4-pvcursor`, `rdna4-accelgl`, `rdna4-head2dp`, `rdna4-pvfast`,
   `rdna4-hotplug` e `rdna4-gfxcap`. Uma inicialização que não dura dois minutos as desativa.
 
-### Ainda não implementado
+## RDNA4 Gadget
 
-- Apps iniciados antes de o acelerador do driver estar pronto (alguns segundos após a inicialização) desenham na CPU até serem reiniciados.
-- No Tahoe, uma tela conectada após a inicialização não recebe tela acelerada (elas são contadas na inicialização; `rdna4-accelbare=0`
-  mostra ao WindowServer as portas não usadas como antes do Tahoe, onde isso funciona: não testado no Tahoe).
-- No modo paravirtual (`rdna4-pvgpu=1`): sem ray tracing, Metal heaps, argument buffers nem indirect command buffers,
-  e no máximo 16 texturas por estágio (por isso o WebGL do Chrome via Dawn não roda). O driver nativo (o padrão) tem esses recursos.
-- Display Stream Compression (DSC) além de um modo: 3840x2160 a 144 Hz funciona na tela de inicialização DisplayPort atrás de
-  um console OpenCore de 3840x2160, inclusive ao lado de uma segunda tela. Não na segunda tela em si, não em outros modos DSC
-  (4K120), e não depois que o monitor é desconectado com ele em funcionamento.
-- Modos maiores que o console do OpenCore numa tela de inicialização DisplayPort (a partir de uma superfície separada) só quando ela é a
-  única tela conectada; com uma segunda tela, a área de trabalho fica no tamanho do console ou menor. Não para uma tela de
-  inicialização HDMI.
-- DisplayPort MST.
-- HDR numa segunda tela ou via HDMI (roda numa tela de inicialização DisplayPort cujo EDID aceita HDR10, com os metadados
-  HDR (PQ) e BT.2020, a 10 bits por componente); os dados de masterização ficam a cargo do monitor.
-- Áudio via HDMI (o áudio DisplayPort funciona em cada tela DisplayPort, ouvido no Samsung da máquina de testes).
-- HDCP: conteúdo protegido (compras e aluguéis no app Apple TV, streams com DRM no Safari) não é reproduzido. `rdna4-hdcp=1` carrega
-  a aplicação confiável de HDCP do PSP e executa os handshakes HDCP 1.4 e 2.2 como teste (`debug.rdna4_hdcp`), mas a
-  aplicação nunca informa o link como criptografado ([docs/hdcp-plan.md](../hdcp-plan.md)); de qualquer forma, é improvável que o FairPlay aceite
-  a decodificação de vídeo própria do driver (issue #109).
-- Occlusion queries do Metal: um resultado de visibilidade sempre responde "visível" (ainda sem contadores de oclusão), então o occlusion
-  culling desenha tudo. Também sem tesselação, indirect command buffers nem placement heaps.
-- Vídeo por hardware: ainda não há mudança de tamanho num quadro inter (escalonamento de referência do VP9 e do AV1); uma mudança de tamanho num quadro-chave
-  é acompanhada para H.264, VP9 e AV1 (não testado para HEVC).
-- Preempção do trabalho gráfico de um app: o MES roda as filas dos apps em revezamento, mas sem um register shadow não consegue interromper um
-  quadro que já está rodando. Um desenho que trava na fila de um app ainda exige reinicialização, como acontecia no ring gráfico.
-- Uma placa que não é a tela de inicialização: o driver encontra sua memória a partir da tela que o firmware acendeu, então com outra
-  GPU como tela principal do firmware, a computação para na etapa de firmware (issue #42).
-- Numa máquina Zen 2 (AM4), o runtime de computação não subia após uma reinicialização a quente (as escritas do SDMA nunca chegam) até
-  a máquina ser desligada (issue #40; quem a relatou fechou-a sem dizer se ainda acontece).
-- Escalonamento do clock de memória com duas telas 4K acesas, um modo de tela de inicialização acima de 600 MHz (2560x1440@144, 4K144), ou um modo
-  cujo blank vertical seja menor que 600 us (curto demais para esconder uma troca de clock de memória: a maioria das altas taxas de atualização, e
-  2560x1440 a 60 Hz com reduced blanking, issue #104): nesse caso o clock de memória é mantido no nível máximo (os planos
-  sofriam underflow quando ele caía); com uma tela em 4K60 ou menos, ou uma 4K ao lado de uma menor, a memória escala e seu
-  deep sleep funciona (`rdna4-uclk=<MHz>` sempre mantém um mínimo).
-- As placas Navi 44 (RX 9060 XT, RX 9060) só rodaram em máquinas de usuários, uma das quais para no WindowServer
-  (veja *Placas suportadas*).
+![RDNA4 Gadget: as leituras na barra de menus e as abas Driver, Tweaks, Fans e Gadget](../images/gadget.gif)
+
+Um app de barra de menus para a placa e o driver. O instalador coloca o `RDNA4Gadget.app` em /Applications; `make gadget` o compila
+a partir de `userspace/gadget`. Ele precisa do macOS 13 ou posterior.
+
+- **Leituras**: a temperatura da placa, e sua potência se você quiser, na barra de menus. Um clique mostra o hotspot, os clocks da GPU e
+  da memória, a carga, a ventoinha e a memória de vídeo em uso, com gráficos da temperatura e da potência dos últimos dois minutos.
+- **Driver**: a versão instalada ao lado da release mais recente, com uma notificação quando sai uma nova. Ele instala, atualiza
+  e remove o driver: o kext vai para a EFI pela qual o OpenCore inicializou, e o `config.plist` antigo é guardado para que se possa
+  voltar atrás. Builds de teste só são oferecidas se você pedir.
+- **Tweaks**: Super Resolution (AMD FSR 1) com uma escala de renderização e nitidez, MetalFX via AMD FSR, FSR 4 para jogos do Windows
+  no Wine, Anti-Lag e Anti-Lag 2.
+- **Fans**: a curva de ventoinha da própria placa ou uma personalizada de cinco pontos, e se a ventoinha para quando a placa está fria (zero RPM).
+- **Outros plug-ins de GPU**: as chaves SMC de um plug-in de GPU do VirtualSMC (`TGDD`, `TG0P`, ...) são mostradas quando existe um.
+- **Idiomas** (a partir da próxima release): o app segue o idioma do macOS, nos mesmos 18 idiomas deste README.
 
 ## Instalação
 
@@ -427,7 +402,7 @@ padrão).
 | `rdna4-dpdual-khz=<kHz>` | O clock TMDS que se considera que um adaptador DP++ passivo suporta. |
 | `rdna4-accel=0` | O WindowServer não fica no acelerador próprio do driver (padrão 4; após uma inicialização em que ele não sobreviveu, a próxima o deixa de fora). |
 | `rdna4-earlypresent=0` | Os commits do WindowServer esperam até que seus desenhos estejam no ring, como antes (padrão: em vez disso, seus presents esperam, para que ele possa desenhar o quadro da próxima tela enquanto isso). |
-| `rdna4-headvbl=0` | Sem interrupções VBL dos blanks verticais das saídas no acelerador próprio do driver (padrão ativado: o tempo de VBL do IOFramebuffer, pelo qual os display links avançam, acompanha a tela). |
+| `rdna4-headvbl=0` ou `=1` | Interrupções VBL dos blanks verticais das telas no acelerador próprio do driver, desativadas ou ativadas (o tempo de VBL do IOFramebuffer, pelo qual os display links avançam, acompanha então a tela). Ativadas por padrão antes do Tahoe, desativadas no Tahoe. |
 | `rdna4-accelgl=0` | OpenGL em software no acelerador próprio do driver (padrão 1: o renderizador GL-on-Metal da Apple no dispositivo Metal do driver; `sysctl debug.rdna4_accelgl` o alterna para apps iniciados depois). |
 | `rdna4-webkitgpu=0` | Deixa o processo de GPU em sandbox do Safari com a política do sistema (padrão ativado: ele tem permissão para carregar o bundle do driver, então o WebGL roda na placa). |
 | `rdna4-mes=0` | O trabalho gráfico de todos os apps no único ring gráfico, não em filas MES próprias (padrão 6; `rdna4-mesdepth=<n>`: quantos command buffers do WindowServer sua fila comporta, padrão 1, 0 = sem limite; `rdna4-n48ndepth=<n>`: quantos envios de um app Vulkan (RADV) o ring gráfico comporta de uma vez, padrão 1, 0 = sem limite). |
@@ -568,4 +543,65 @@ BSD-2-Clause-Patent; o resto do repositório é BSD-3-Clause.
 
 O que é cada diretório e arquivo-fonte: [docs/index.md](../index.md). As notas de projeto e as medições da
 GPU paravirtual estão em `docs/m0-pvgpu.md` e `docs/m1-stream.md`, as do driver Metal nativo em
-`docs/native-metal-spike.md`. As licenças do que uma release distribui: [docs/licenses.md](../licenses.md).
+`docs/native-metal-spike.md`.
+
+## Problemas conhecidos
+
+### Monitores e modos
+
+- No Tahoe, uma tela que não estava conectada na inicialização não acende quando é conectada depois: reinicie com ela
+  conectada. (`rdna4-accelbare=0` mostra ao WindowServer as portas não usadas, como antes do Tahoe, onde isso funciona; não testado no
+  Tahoe.)
+- Alguns modos DisplayPort rápidos são recusados e a tela fica num modo mais lento: sem DSC, a tela de inicialização precisa de um
+  timing da tabela própria do kext. Uma issue com o nome do monitor e as linhas `modes:` do log faz com que um modo seja adicionado (como
+  nas issues #107, #127 e #132).
+- O Display Stream Compression (DSC, para modos como 3840x2160 a 120, 144 e 240 Hz) só funciona na tela de inicialização DisplayPort,
+  no primeiro conector DisplayPort da placa, com o console do OpenCore no tamanho do próprio modo. O 4K a 240 Hz pode
+  faltar ao lado de uma segunda tela. O DSC não funciona numa segunda tela, nem depois que o monitor é desconectado com ele em funcionamento.
+- Modos maiores que o console do OpenCore só funcionam numa tela de inicialização DisplayPort quando ela é a única tela conectada.
+  Uma tela de inicialização HDMI fica no tamanho do console, exceto um monitor 4K atrás de um adaptador DP++ passivo. Definir
+  `Resolution` do OpenCore como `Max` evita os dois casos.
+- Sem DisplayPort MST (monitores em cadeia, hubs e docks MST).
+- Sem HDMI 2.1 (FRL): o HDMI vai só até 600 MHz, 3840x2160 a 60 Hz.
+- O HDR só roda numa tela de inicialização DisplayPort cujo EDID aceita HDR10, e os dados de masterização ficam a cargo do monitor.
+- Sem áudio via HDMI.
+- Numa tela HDR, uma taxa de atualização fixa escolhida em Telas pode voltar como Variável após uma reinicialização (issue #52).
+
+### Gráficos, computação e vídeo
+
+- O Metal não tem tesselação, indirect command buffers nem placement heaps. As occlusion queries sempre respondem "visível", então o
+  occlusion culling desenha tudo.
+- No modo paravirtual (`rdna4-accel=0 rdna4-pvgpu=1`) não há ray tracing, Metal heaps, argument buffers nem indirect command buffers,
+  e há no máximo 16 texturas por estágio, por isso o WebGL do Chrome não roda. O driver nativo (o padrão) tem tudo isso, exceto
+  indirect command buffers.
+- O OpenGL na placa precisa do renderizador do Tahoe 26.6.2; em outras versões do Tahoe, o OpenGL roda em software.
+- Um quadro que já está rodando não pode ser interrompido: a placa só passa do trabalho gráfico de um app para o de outro entre
+  um job e o seguinte, então um jogo pesado pode fazer a área de trabalho engasgar. Um desenho que trava exige uma reinicialização.
+- Janelas do Chromium e do Electron às vezes mostram blocos de 64 pixels de uma imagem mais antiga (issue #114).
+- O vídeo em navegadores pode perder quadros, visto com uma única tela (issue #112); `rdna4-headvbl=1` ajudou quem relatou o problema.
+- Um stream VP9 ou AV1 que muda de tamanho entre quadros-chave (escalonamento de referência) não é decodificado, nem a super-resolução
+  do AV1. Uma mudança de tamanho num quadro-chave é acompanhada.
+- MLX: multiplicações de matrizes 4096x4096 repetidas podem travar a placa até uma reinicialização, e `mx.random` não é traduzido.
+- HDCP: conteúdo protegido (compras e aluguéis no app Apple TV, streams com DRM no Safari) não é reproduzido. `rdna4-hdcp=1` executa
+  os handshakes HDCP 1.4 e 2.2 como teste via DisplayPort (`debug.rdna4_hdcp`, [docs/hdcp-plan.md](../hdcp-plan.md)); até a 0.5.10 o
+  link não informava criptografia. De qualquer forma, é improvável que o FairPlay aceite a decodificação de vídeo própria do driver
+  (issue #109).
+
+### Máquinas e placas
+
+- A placa precisa controlar a tela principal do firmware. Se outra GPU a controla (uma iGPU Intel, por exemplo), a computação e o
+  Metal do driver não iniciam.
+- O clock de memória fica no nível máximo, o que custa energia em repouso, enquanto uma tela que não a de inicialização roda em
+  4K, enquanto o modo da tela de inicialização está acima de 600 MHz (4K a 144 Hz), e em modos cujo blank vertical é menor que
+  600 us (a maioria das altas taxas de atualização, e muitos modos de 60 Hz com reduced blanking).
+- As placas Navi 44 (RX 9060 XT, RX 9060) só rodaram em máquinas de usuários. Numa delas o WindowServer para enquanto
+  configura as telas (issue #42).
+- Numa RX 9070 GRE no Sequoia 15.8.3, o Weather.app fecha ao abrir (issue #108).
+- Repassada (passthrough) a uma VM (Proxmox, VFIO), a placa pode congelar o host quando o macOS foi desligado ou reiniciado e a VM
+  inicia de novo (issue #130).
+
+## Licença
+
+O AMDRadeonRDNA4 é distribuído sob a [BSD 3-Clause License](../../LICENSE), copyright (c) 2026 Sunneva N. Mariu. Uma release também
+traz componentes sob suas próprias licenças, entre eles o firmware da AMD: [docs/licenses.md](../licenses.md) os lista. O dispositivo
+QEMU em `emu/` é GPL-2.0-or-later e seu driver GOP, BSD-2-Clause-Patent; nenhum dos dois está numa release.

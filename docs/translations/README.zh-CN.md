@@ -1,6 +1,6 @@
 <div align="center">
 
-[English](../../README.md) | [Français](README.fr.md) | [Español](README.es.md) | [Português](README.pt-BR.md) | [Deutsch](README.de.md) | [Dansk](README.da.md) | [Svenska](README.sv.md) | [Íslenska](README.is.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [العربية](README.ar.md) | [Русский](README.ru.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [조선말](README.ko-KP.md)
+[English](../../README.md) | [Français](README.fr.md) | [Español](README.es.md) | [Português](README.pt-BR.md) | [Deutsch](README.de.md) | [Dansk](README.da.md) | [Svenska](README.sv.md) | [Íslenska](README.is.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [हिन्दी](README.hi.md) | [Русский](README.ru.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [조선말](README.ko-KP.md)
 
 # AMDRadeonRDNA4
 
@@ -32,7 +32,7 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 
 macOS 没有 RDNA 3 或 RDNA 4 的驱动：Apple 对 AMD 的支持止步于 RDNA 2，而 RDNA 2 的驱动也无法通过仿冒 ID 套用到 Navi 48 上（它的命令流属于另一种架构）。AMDRadeonRDNA4 自己驱动这张显卡：
 
-- **显示**：最多四台显示器，支持 DisplayPort 和 HDMI，提供显示器支持的全部模式，支持切换分辨率、热插拔、显示器睡眠和系统睡眠。显示控制器（DCN 4.01）由内核扩展（kext）参照 `amdgpu` 的 display core 自行编程。
+- **显示**：最多四台显示器，支持 DisplayPort 和 HDMI，提供显示器自身的模式，支持切换分辨率、热插拔、显示器睡眠和系统睡眠。显示控制器（DCN 4.01）由内核扩展（kext）参照 `amdgpu` 的 display core 自行编程。
 - **Metal、OpenGL 和 Vulkan**，覆盖桌面与应用：驱动自带一个针对这张显卡的 Metal 驱动，运行在它自己的加速器上，因此 WindowServer 在显卡上合成画面，Metal、OpenGL 和 Vulkan 应用（通过 MoltenVK）也在显卡上绘制——默认如此，无需虚拟 GPU（使用 `make PVGPU=1` 构建）。macOS 的半虚拟化 GPU 驱动作为备选方案保留（`rdna4-accel=0 rdna4-pvgpu=1`）。
 - **计算**：GFX12 命令处理器、它的环形缓冲区（ring）、内存管理，以及一个运行 gfx1201 内核的计算运行时，全部从零写成。
 
@@ -46,7 +46,7 @@ macOS 没有 RDNA 3 或 RDNA 4 的驱动：Apple 对 AMD 的支持止步于 RDNA
 | <sub>Radeon RX 9070</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC3`)</sub> | <sub>**已支持，已有用户运行。** 桌面运行在驱动自己的加速器上，Metal 和 OpenGL 可用：Sequoia 15.8.2 搭配三台 4K 显示器（一位贡献者，PR 45、61、119、125），Tahoe 26.7.3 搭配两台 DisplayPort 显示器以及一台 240 Hz 的 5K 显示器（issue #106、#124）。</sub> |
 | <sub>Radeon RX 9070 GRE</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC2`)</sub> | <sub>**已支持，已有用户运行。** 在一张修订版本 `0xC2` 的卡上，Tahoe 26.7.2 自 0.4.0 起桌面即通过 Metal 在显卡上合成（issue #10）；在 Sequoia 15.8.3 上，0.5.4 的加速桌面可以运行，但 Weather.app 在编译 Metal Performance Shaders 内核时会中止（issue #108，未解决）。它的 48 个计算单元能被正确报告。</sub> |
 | <sub>Radeon AI PRO R9700</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7551`</sub> | <sub>**已支持，已有贡献者运行。** 在 Proxmox 虚拟机中直通给 Sequoia 15.8.1：桌面以 3440x1440 运行在驱动自己的加速器上，Metal 游戏、分辨率切换、启动显示器以其自身刷新率运行均可用（PR 46-49、55、56）。针对短垂直消隐的显存频率保持，以及虚拟机下的 GFXOFF 防护，在 PR 54 中（未合并）。尚未在实体机上运行过。</sub> |
-| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**实验性：仅有用户运行。** 在一张 RX 9060 XT 8 GB 上（Tahoe 26.6.2，两台 HDMI 显示器，issue #34），整个初始化流程跑通，WindowServer 在显卡上合成：Liquid Glass、Metal、144 Hz 与 240 Hz 的 HDMI。在一台带 Intel 核显的机器中的 RX 9060 XT 16 GB 上（Tahoe 26.7.2，issue #42），初始化可以完成，但 WindowServer 在设置显示器时中止（未解决）。另一位用户的 RX 9060 XT 通过 DisplayPort 以 75 Hz 和 100 Hz 驱动一台 MSI MP243X（Tahoe 26.7.4，issue #127）。kext 自带这张卡的整套固件（PSP 14.0.2、SMU 14.0.2、SDMA 7.0.0、GC 12.0.0），根据显卡报告的 GC 版本选用。在 Linux 下对一张 RX 9060 XT 16 GB 的实测：寄存器基址和 `GB_ADDR_CONFIG` 与 RX 9070 XT 相同，2 个着色器引擎、32 个计算单元，其 VBIOS 中的显示通路（两个 DisplayPort、一个 HDMI）可被主机端测试正确解析，kext 的三角形与彩色三角形命令流绘制正确；kext 还能在模拟器中用这张卡的 VBIOS 和固件跑完每个初始化阶段（PR 17）。它的显示输出、电源管理以及 SMU 14.0.2 的表结构尚未由 kext 实际驱动过。</sub> |
+| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**实验性：仅有用户运行。** 在一张 RX 9060 XT 8 GB 上（Tahoe 26.6.2，两台 HDMI 显示器，issue #34），整个初始化流程跑通，WindowServer 在显卡上合成：Liquid Glass、Metal、144 Hz 与 240 Hz 的 HDMI。在一台带 Intel 核显的机器中的 RX 9060 XT 16 GB 上（Tahoe 26.7.2，issue #42），初始化可以完成，但 WindowServer 在设置显示器时中止（未解决）。另一位用户的 RX 9060 XT 通过 DisplayPort 以 75 Hz 和 100 Hz 驱动一台 MSI MP243X（Tahoe 26.7.4，issue #127）。kext 自带这张卡的整套固件（PSP 14.0.2、SMU 14.0.2、SDMA 7.0.0、GC 12.0.0），根据显卡报告的 GC 版本选用。在 Linux 下对一张 RX 9060 XT 16 GB 的实测：寄存器基址和 `GB_ADDR_CONFIG` 与 RX 9070 XT 相同，2 个着色器引擎、32 个计算单元，其 VBIOS 中的显示通路（两个 DisplayPort、一个 HDMI）可被主机端测试正确解析，kext 的三角形与彩色三角形命令流绘制正确；kext 还能在模拟器中用这张卡的 VBIOS 和固件跑完每个初始化阶段（PR 17）。本项目未在 Navi 44 显卡上运行过它。</sub> |
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>同 RX 9060 XT，未经测试；目前按 RX 9060 XT 命名和计数（32 个计算单元）。</sub> |
 
 各张卡之间的所有差异（显存容量、着色器引擎、显示通路、计算内存池的位置）都从显卡上读取，而不是预设（`src/sku.hpp` 只保存名称和计算单元数量）。当 `lib/linux-firmware/amdgpu/` 中同时有两种芯片的固件时，一个 kext 会同时带上两套固件（`tools/build/fetch-firmware.sh` 会把两套都下载下来）；如果构建时缺少某张卡的固件，该卡会停在固件阶段，并给出相应提示。
@@ -76,7 +76,7 @@ macOS 没有 RDNA 3 或 RDNA 4 的驱动：Apple 对 AMD 的支持止步于 RDNA
 - 固件（GOP）点亮的显示器会被无闪屏、无重置地接管：通过 DisplayPort AUX 或 HDMI DDC 读取其 EDID，将其模式提供给 macOS，并在系统设置中显示显示器名称。
 - 在 DisplayPort 和 HDMI 上根据显示器 EDID 中的模式**切换分辨率**：HDMI 最高 600 MHz（HDMI 2.0，加扰，适用于声明支持 SCDC 的显示器）；DisplayPort 上，对于超出固件链路训练能力的模式，由 kext 重新训练链路（2560x1440 144 Hz、3840x2160 60 Hz）。支持高刷新率（1920x1080 120 Hz 与 144 Hz）。
 - **多显示器**：除启动显示器外最多再接三台（`rdna4-heads`），已测试同时使用两台。kext 自行点亮额外的 pipe，所用寄存器序列由 Linux 自身的 DCN 4.01 代码生成：任一 HDMI 接口上的 HDMI、使用 kext 自己的链路训练的 DisplayPort（`rdna4-head2dp=1`），以及接在被动 DP++ 转接头后面的 HDMI 显示器。
-- 第二台显示器的**热插拔**：拔出后它在 macOS 中下线，插回后重新点亮，换到另一个 HDMI 接口也一样。
+- 第二台显示器的**热插拔**：拔出后它在 macOS 中下线，插回后重新点亮，换到另一个 HDMI 接口也一样。在 Tahoe 上，显示器必须在启动时就已接好（[已知问题](#已知问题)）。
 - **HiDPI 和缩放模式**，可大于显示器原生分辨率（在 4K 显示器上"看起来像 2560x1440"），在显卡上缩放。
 - 每台显示器都有**硬件光标**，HiDPI 下也是（指针移动时 WindowServer 无需重绘任何内容）。
 - **可变刷新率（FreeSync）**，适用于支持它的 DisplayPort 显示器（测试机的两台为 48-144 Hz），可在显示器的最高刷新率下使用，开启 HDR 时也可用。
@@ -120,7 +120,7 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 ### 超分辨率与游戏设置
 
 - 显卡上的 **MetalFX**：其空间超分以 AMD FSR 1 实现，时间超分以 AMD FSR 3.1 实现（Quake II 和 MetalQuake 中的 MetalFX 设置）。
-- RDNA4Gadget 的 Tweaks 标签页中：**Super Resolution**（为以低于屏幕尺寸绘制的游戏提供 FSR 1，可设置渲染比例），**Anti-Lag**（为内置支持 Anti-Lag 2 的 Vulkan 游戏提供 Anti-Lag 2）。
+- [RDNA4 Gadget](#rdna4-gadget) 的 Tweaks 标签页中：**Super Resolution**（为以低于屏幕尺寸绘制的游戏提供 FSR 1，可设置渲染比例），**Anti-Lag**（为内置支持 Anti-Lag 2 的 Vulkan 游戏提供 Anti-Lag 2）。
 
 ### 调度
 
@@ -139,28 +139,21 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 - 电源管理固件运行其各项功能：图形频率随负载变化（负载下 3.2 GHz，空闲时约 250 MHz），显示相关频率保持在显示器所需的水平。
 - 传感器：温度、功耗、频率和占用率（`rdna4-run sensors`），也会以 Apple 的 AMD 驱动所用的键名出现在加速器的 `PerformanceStatistics` 中，因此活动监视器的 GPU 历史记录、AMD Power Gadget 和 iStat 都能读取。
 - **GFXOFF**：图形模块空闲 100 ms 后断电（画面静止时约省 3 W；`rdna4-gfxoff=0` 关闭此功能），在 MES 调度应用队列时也是如此（`sudo sysctl debug.rdna4_mesgfxoff=0` 则让它在此时保持通电）。当某个应用（而非 WindowServer）在工作时它保持通电：绘制后 250 ms、计算调度后 2 s（`debug.rdna4_gfxoff_gfx_ms`、`debug.rdna4_gfxoff_ms`），并且计算任务会向电源管理固件请求其 COMPUTE 配置（`debug.rdna4_workload`）。在显示器负载下显存频率可以调节。
-- RDNA4Gadget 的 Fans 标签页中的**风扇控制**：使用显卡自带的曲线，或自定义五点曲线，支持零转速停转。
-- **RDNA4Gadget**（安装包会将 `RDNA4Gadget.app` 装到 /Applications；`make gadget`、`userspace/gadget`）：一个菜单栏应用，显示显卡的温度和功耗，在弹出窗口中显示各项读数，比较已安装的驱动与最新发布版本（有新版本时发送通知），并负责安装、更新和卸载（把 kext 装进 OpenCore 启动时所用的 EFI，通过 `efi.sh` 及其备份完成）。如果有 VirtualSMC GPU 插件，还会显示它的 SMC 键（`TGDD`、`TG0P` 等）。
+- **风扇控制**：使用显卡自带的曲线，或自定义五点曲线，支持零转速停转（[RDNA4 Gadget](#rdna4-gadget)）。
 - 持久设置：`sudo sysctl debug.rdna4_settings="on rdna4-gfxcap=2000"`（NVRAM 变量 `rdna4-settings`），每次启动时读取，优先级低于同名的启动参数，适用于 `rdna4-pvcursor`、`rdna4-accelgl`、`rdna4-head2dp`、`rdna4-pvfast`、`rdna4-hotplug` 和 `rdna4-gfxcap`。如果一次启动撑不过两分钟，这些设置会被关闭。
 
-### 尚未实现
+## RDNA4 Gadget
 
-- 在驱动的加速器就绪之前（启动后几秒钟）启动的应用会使用 CPU 绘制，直到重新启动该应用。
-- 在 Tahoe 上，启动后才接入的显示器得不到加速显示（显示器数量在启动时确定；`rdna4-accelbare=0` 会像 Tahoe 之前那样把未使用的端口展示给 WindowServer，那时这样是可行的：尚未在 Tahoe 上尝试）。
-- 半虚拟化模式下（`rdna4-pvgpu=1`）：不支持光线追踪、Metal 堆、参数缓冲区或间接命令缓冲区，每个阶段最多 16 个纹理（因此通过 Dawn 实现的 Chrome WebGL 无法运行）。原生驱动（默认）支持这些功能。
-- 显示流压缩（DSC）只支持一种模式：3840x2160 144 Hz 可以在 DisplayPort 启动显示器上工作，前提是 OpenCore 控制台为 3840x2160，同时接第二台显示器也可以。第二台显示器本身不支持，其他 DSC 模式（4K120）不支持，运行中拔出显示器后也不支持。
-- DisplayPort 启动显示器上大于 OpenCore 控制台的模式（来自独立的 surface）仅在它是唯一连接的显示器时可用；接上第二台显示器后，桌面保持控制台的尺寸或更小。HDMI 启动显示器不支持。
-- DisplayPort MST。
-- 第二台显示器或 HDMI 上的 HDR（HDR 可在 EDID 声明支持 HDR10 的 DisplayPort 启动显示器上运行，带 HDR 元数据（PQ）和 BT.2020，每分量 10 位）；mastering 数据交由显示器处理。
-- HDMI 音频（DisplayPort 音频可在每台 DisplayPort 显示器上运行，已在测试机的 Samsung 上听到声音）。
-- HDCP：受保护内容（Apple TV 应用中购买和租借的内容、Safari 中的 DRM 流）无法播放。`rdna4-hdcp=1` 会加载 PSP 的 HDCP 可信应用，并以测试方式执行 HDCP 1.4 和 2.2 握手（`debug.rdna4_hdcp`），但该应用从未报告链路已加密（[docs/hdcp-plan.md](../hdcp-plan.md)）；而且无论如何 FairPlay 都不太可能接受驱动自己的视频解码（issue #109）。
-- Metal 遮挡查询：可见性结果总是返回"可见"（尚无遮挡计数器），因此遮挡剔除会绘制所有内容。同样不支持曲面细分、间接命令缓冲区和 placement heap。
-- 硬件视频：尚不支持在帧间预测帧处改变尺寸（VP9 和 AV1 的参考帧缩放）；在关键帧处改变尺寸对 H.264、VP9 和 AV1 已支持（HEVC 未尝试）。
-- 抢占应用的图形任务：MES 会轮流运行各应用的队列，但没有寄存器影子（register shadow）就无法中断正在运行的帧。应用队列上挂起的绘制仍然需要重启，和在图形 ring 上时一样。
-- 非启动显示器所在的显卡：驱动根据固件点亮的显示器找到显存，因此当另一块 GPU 作为固件的主显示设备时，计算会停在固件阶段（issue #42）。
-- 在一台 Zen 2（AM4）机器上，热重启后计算运行时曾无法启动（SDMA 的写入始终没有落地），直到机器断电（issue #40；报告者关闭了它，但没有说明问题是否仍然存在）。
-- 在以下情况下显存频率无法调节：点亮两台 4K 显示器、启动显示器模式超过 600 MHz（2560x1440@144、4K144），或某个模式的垂直消隐短于 600 us（太短，无法掩盖显存频率切换：大多数高刷新率，以及带缩减消隐的 2560x1440 60 Hz，issue #104）：此时显存频率保持在最高档（频率下降时 plane 会出现下溢）；当只有一台 4K60 或更低的显示器，或一台 4K 显示器加一台较小的显示器时，显存频率可以调节，并且其深度睡眠可用（`rdna4-uclk=<MHz>` 可始终保持一个最低值）。
-- Navi 44 显卡（RX 9060 XT、RX 9060）只在用户的机器上运行过，其中一台停在 WindowServer 阶段（见 *支持的显卡*）。
+![RDNA4 Gadget：菜单栏中的读数，以及 Driver、Tweaks、Fans 和 Gadget 标签页](../images/gadget.gif)
+
+一个用于显卡和驱动的菜单栏应用。安装包会将 `RDNA4Gadget.app` 装到 /Applications；`make gadget` 则从 `userspace/gadget` 构建它。需要 macOS 13 或更高版本。
+
+- **读数**：在菜单栏中显示显卡的温度，也可以选择同时显示功耗。点击后会显示热点温度、GPU 和显存频率、负载、风扇以及已用显存，并附有最近两分钟的温度和功耗曲线图。
+- **Driver**：并列显示已安装的版本与最新发布版本，有新版本时发送通知。它负责安装、更新和卸载驱动：kext 会装进 OpenCore 启动时所用的 EFI，旧的 `config.plist` 会保留下来以便恢复。只有在你主动要求时才会提供测试版本。
+- **Tweaks**：Super Resolution（AMD FSR 1），可设置渲染比例和锐度；通过 AMD FSR 实现的 MetalFX；用于 Wine 下 Windows 游戏的 FSR 4；Anti-Lag 和 Anti-Lag 2。
+- **Fans**：使用显卡自带的风扇曲线或自定义五点曲线，并可设置显卡温度较低时风扇是否停转（零转速）。
+- **其他 GPU 插件**：如果有 VirtualSMC GPU 插件，会显示它的 SMC 键（`TGDD`、`TG0P` 等）。
+- **语言**（自下一个发布版本起）：应用跟随 macOS 的语言，支持与本 README 相同的 18 种语言。
 
 ## 安装
 
@@ -292,7 +285,7 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 | `rdna4-dpdual-khz=<kHz>` | 假定被动 DP++ 转接头所能承载的 TMDS 时钟。 |
 | `rdna4-accel=0` | WindowServer 不运行在驱动自己的加速器上（默认 4；如果某次启动中它未能存活，下次启动会跳过它）。 |
 | `rdna4-earlypresent=0` | WindowServer 的提交像以前一样等到其绘制命令进入 ring 后才进行（默认：改为让其 present 等待，这样它可以同时绘制下一台显示器的帧）。 |
-| `rdna4-headvbl=0` | 在驱动自己的加速器上不产生来自各显示头垂直消隐的 VBL 中断（默认开启：IOFramebuffer 的 VBL 时间——display link 依此计时——跟随显示器）。 |
+| `rdna4-headvbl=0` 或 `=1` | 在驱动自己的加速器上，关闭或开启来自各显示器垂直消隐的 VBL 中断（开启后，IOFramebuffer 的 VBL 时间——display link 依此计时——跟随显示器）。Tahoe 之前的系统默认开启，Tahoe 上默认关闭。 |
 | `rdna4-accelgl=0` | 在驱动自己的加速器上 OpenGL 使用软件渲染（默认 1：Apple 的 GL-on-Metal 渲染器运行在驱动的 Metal 设备上；`sysctl debug.rdna4_accelgl` 可为之后启动的应用切换）。 |
 | `rdna4-webkitgpu=0` | Safari 沙盒化的 GPU 进程交由系统策略处理（默认开启：允许其加载驱动 bundle，从而让 WebGL 在显卡上运行）。 |
 | `rdna4-mes=0` | 所有应用的图形任务都在同一个图形 ring 上，而不是各自的 MES 队列（默认 6；`rdna4-mesdepth=<n>`：WindowServer 的队列可容纳多少个命令缓冲区，默认 1，0 = 不限制；`rdna4-n48ndepth=<n>`：图形 ring 同时可容纳多少个 Vulkan（RADV）应用的提交，默认 1，0 = 不限制）。 |
@@ -400,4 +393,42 @@ tools/vm/vm-opencore.sh --kext "$(make -s product-dir VMTEST=1)"/AMDRadeonRDNA4.
 
 ## 文档
 
-各目录和源文件的说明：[docs/index.md](../index.md)。半虚拟化 GPU 的设计笔记和测量数据位于 `docs/m0-pvgpu.md` 和 `docs/m1-stream.md`，原生 Metal 驱动的则位于 `docs/native-metal-spike.md`。发布版本所附带内容的许可证：[docs/licenses.md](../licenses.md)。
+各目录和源文件的说明：[docs/index.md](../index.md)。半虚拟化 GPU 的设计笔记和测量数据位于 `docs/m0-pvgpu.md` 和 `docs/m1-stream.md`，原生 Metal 驱动的则位于 `docs/native-metal-spike.md`。
+
+## 已知问题
+
+### 显示器与模式
+
+- 在 Tahoe 上，启动时未连接的显示器在之后接入时不会点亮：请接好它再重启。（`rdna4-accelbare=0` 会像 Tahoe 之前那样把未使用的端口展示给 WindowServer，那时这样是可行的；尚未在 Tahoe 上尝试。）
+- 部分高速 DisplayPort 模式会被拒绝，显示器停留在较慢的模式：不使用 DSC 时，启动显示器需要 kext 自带表格中的时序。提交一个 issue，附上显示器名称和日志中的 `modes:` 行，相应的模式就会被加入（如 issue #107、#127 和 #132）。
+- 显示流压缩（DSC，用于 3840x2160 120 Hz、144 Hz 和 240 Hz 等模式）只能在 DisplayPort 启动显示器上工作，该显示器须接在显卡的第一个 DisplayPort 接口上，且 OpenCore 控制台的尺寸须与该模式一致。接有第二台显示器时，4K 240 Hz 可能不会出现。DSC 在第二台显示器上不可用，在运行中拔出显示器之后也不可用。
+- DisplayPort 启动显示器上大于 OpenCore 控制台的模式仅在它是唯一连接的显示器时可用。HDMI 启动显示器保持控制台的尺寸，接在被动 DP++ 转接头后面的 4K 显示器除外。将 OpenCore 的 `Resolution` 设为 `Max` 可以避免这两个问题。
+- 不支持 DisplayPort MST（菊花链显示器、MST 集线器和扩展坞）。
+- 不支持 HDMI 2.1（FRL）：HDMI 最高 600 MHz，即 3840x2160 60 Hz。
+- HDR 只能在 EDID 声明支持 HDR10 的 DisplayPort 启动显示器上运行，mastering 数据交由显示器处理。
+- 不支持 HDMI 音频。
+- 在 HDR 显示器上，于"显示器"设置中选定的固定刷新率在重启后可能变回"可变"（issue #52）。
+
+### 图形、计算与视频
+
+- Metal 不支持曲面细分、间接命令缓冲区和 placement heap。遮挡查询总是返回"可见"，因此遮挡剔除会绘制所有内容。
+- 半虚拟化模式下（`rdna4-accel=0 rdna4-pvgpu=1`）不支持光线追踪、Metal 堆、参数缓冲区和间接命令缓冲区，每个阶段最多 16 个纹理，因此 Chrome 的 WebGL 无法运行。除间接命令缓冲区外，原生驱动（默认）支持以上全部功能。
+- 显卡上的 OpenGL 需要 Tahoe 26.6.2 的渲染器；在其他 Tahoe 版本上，OpenGL 以软件方式运行。
+- 已经在运行的帧无法中断：显卡只能在任务与任务之间切换各应用的图形工作，因此负载很重的游戏可能使桌面卡顿。挂起的绘制需要重启才能恢复。
+- Chromium 和 Electron 窗口有时会出现 64 像素的方块，显示较早的画面（issue #114）。
+- 浏览器中的视频可能丢帧，见于只接一台显示器的情况（issue #112）；`rdna4-headvbl=1` 对报告者有所帮助。
+- 在关键帧之间改变尺寸的 VP9 或 AV1 码流（参考帧缩放）无法解码，AV1 super-resolution 也无法解码。在关键帧处改变尺寸则已支持。
+- MLX：重复进行 4096x4096 矩阵乘法可能使显卡挂起，直到重启；`mx.random` 无法转换。
+- HDCP：受保护内容（Apple TV 应用中购买和租借的内容、Safari 中的 DRM 流）无法播放。`rdna4-hdcp=1` 会以测试方式在 DisplayPort 上执行 HDCP 1.4 和 2.2 握手（`debug.rdna4_hdcp`，[docs/hdcp-plan.md](../hdcp-plan.md)）；截至 0.5.10，链路未报告已加密。而且无论如何 FairPlay 都不太可能接受驱动自己的视频解码（issue #109）。
+
+### 机器与显卡
+
+- 这张显卡必须是固件的主显示设备。如果以另一块 GPU（例如 Intel 核显）为主显示设备，驱动的计算和 Metal 不会启动。
+- 在以下情况下显存频率保持在最高档，从而增加空闲功耗：启动显示器以外的某台显示器以 4K 运行时；启动显示器的模式超过 600 MHz 时（4K 144 Hz）；以及使用垂直消隐短于 600 us 的模式时（大多数高刷新率，以及许多带缩减消隐的 60 Hz 模式）。
+- Navi 44 显卡（RX 9060 XT、RX 9060）只在用户的机器上运行过。在其中一台上，WindowServer 在设置显示器时停止（issue #42）。
+- 在 Sequoia 15.8.3 下的 RX 9070 GRE 上，Weather.app 一打开就会退出（issue #108）。
+- 直通给虚拟机（Proxmox、VFIO）时，如果 macOS 关机或重启后虚拟机再次启动，显卡可能使宿主机死机（issue #130）。
+
+## 许可证
+
+AMDRadeonRDNA4 以 [BSD 3-Clause License](../../LICENSE) 发布，版权所有 (c) 2026 Sunneva N. Mariu。发布版本还附带采用各自许可证的组件，其中包括 AMD 的固件：[docs/licenses.md](../licenses.md) 列出了这些组件。`emu/` 中的 QEMU 设备采用 GPL-2.0-or-later 许可，其 GOP 驱动采用 BSD-2-Clause-Patent 许可；两者都不包含在发布版本中。
