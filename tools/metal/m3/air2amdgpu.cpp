@@ -2245,7 +2245,7 @@ static bool accessesLds(Function &k) {
 // shares from registers when it is 16, the original otherwise. Taken only when the array has that one store and every read of it is
 // in the store's block after a barrier (the same lanes active at both), at an offset from the store's that is a constant 0-15
 // elements once l.x is taken out, the rest the same across a row (l.y, l.z, uniform values). The f32 tiled GEMM read half its LDS
-// traffic this way (Garnet, on RADV, got 7.9 TFLOP/s to our 4.1-4.7, 2026-12-21).
+// traffic this way (2026-12-21).
 static void ldsRowShare(Function &k, FunctionAnalysisManager &fam) {
 	unsigned sizeArg;
 	if (!k.hasFnAttribute("rdna4-size-x-arg") || k.getFnAttribute("rdna4-size-x-arg").getValueAsString().getAsInteger(10, sizeArg))
