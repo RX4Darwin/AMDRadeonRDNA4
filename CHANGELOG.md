@@ -12,6 +12,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
   MLX-style tiled f32 GEMM: 4.18 -> 4.48 TFLOP/s on the RX 9070 XT (2048^3, three runs each); f16 unchanged (16-bit values are
   left alone: widening them made f16 22 % slower). `RDNA4_AIR2AMDGPU_ROWSHARE=0` turns it off (with `RDNA4_SHADER_CACHE=0`, as
   the shader cache does not see translator switches). mtlprobe's new rowshare check and the suite pass on the card.
+- **HDCP encrypts the DisplayPort link (opt-in test, `rdna4-hdcp=1`).** HDCP 1.4 failed and HDCP 2.2 authenticated without
+  encrypting while another display was lit, because the PSP's topology application was told only about the display being
+  authenticated; it is now told about every lit one. On the rig's two DisplayPort monitors: 1.4 on each alone, 2.2 on the one
+  that has it, both at once, and again after a display sleep. Not run: HDMI, system sleep, a mode switch. Protected video
+  still does not play: FairPlay stops before the link matters.
 - **RDNA4 Gadget in 18 languages.** The app follows the macOS language: English, French, Spanish, Portuguese (Brazil), German,
   Danish, Swedish, Icelandic, Russian, Chinese (Simplified), Japanese, Korean, Korean (DPRK), Polish, Turkish, Arabic,
   Persian and Hindi (Arabic and Persian right to left), from a string catalog (`userspace/gadget/Localizable.xcstrings`) that

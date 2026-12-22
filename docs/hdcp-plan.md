@@ -34,44 +34,28 @@ Opt-in: `rdna4-hdcp=1`. Off by default.
    `HDCP1_ENABLE_ENCRYPTION`, `HDCP1_GET_ENCRYPTION_STATUS`. Then the link
    check every 2 s, and teardown on unplug, mode change and sleep.
 
-   **Status (2026-12-16): first part fails in the TA, cause unknown.** The
-   test path is `sysctl debug.rdna4_hdcp=<aux>` (needs `rdna4-hdcp=1`;
-   `-1-aux` tears down; reading gives the last step's result, -9 = first
-   part). On both DP displays: DTM accepts the display, the session gives
-   An and Aksv, the sink takes them and answers with Bksv and R0', and the
-   DIG's HDCP engine compares R0 and R0' and says they match
-   (`HDCP_LINK0_STATUS` 0x31001001: AUTH_SUCCESS, RI_MATCHES,
-   R0_COMPUTATION_DONE, keys loaded). Yet `HDCP1_FIRST_PART_AUTHENTICATION`
-   returns TA status 1 (generic failure), authentication 1 (first part
-   failed). A deliberately wrong R0' makes the engine report AUTH_FAIL
-   instead, so the TA does hand our R0' to the engine; the failure comes
-   after the compare. Ruled out on the card: the 100 ms R0' wait; DTM v2
-   instead of v3, the controller and DDC numbering; an HDCP INITIALIZE
-   (not in this TA); the HDCP clock gates (DIO_CLK_CNTL), the per-DIG
-   interrupt destination (HDCP_INTERRUPT_DEST); Bcaps forms; loading HDCP
-   before DTM and no GET_SRM (Linux's order; now the default). An HDCP soft
+   **Status (2026-12-22): works on both DP displays, alone and together.**
+   The test path is `sysctl debug.rdna4_hdcp=<aux>` (needs `rdna4-hdcp=1`;
+   `-1-aux` ends the session; reading gives the protection level, or the
+   failed step as a negative number, -9 = first part). Until then the first
+   part failed in the TA although the DIG's engine said R0 and R0' match
+   (`HDCP_LINK0_STATUS` 0x31001001); the cause was DTM's topology, see "Card
+   run 2026-12-22". Not the cause, all tried on the card: the 100 ms R0'
+   wait, DTM v2, the controller and DDC numbering, an HDCP INITIALIZE, the
+   HDCP clock gates, `HDCP_INTERRUPT_DEST`, the auth interrupt masks, Bcaps
+   forms, the load order, the PSP loading the DMCUB firmware. An HDCP soft
    reset (DIG_BE_CLK_CNTL bit 6) before the session makes CREATE_SESSION
-   fail. Also ruled out: the auth interrupt masks (with the destination set
-   to the host or to the DMU; AUTH_SUCCESS_INT latches and nobody acks it),
-   and the PSP loading the DMCUB firmware itself as Linux does
-   (`psp_load_non_psp_fw`, with rdna4-dmubload=1). The Samsung (AUX0, DIG0)
-   fails exactly like the Lenovo, so it is not the display. No lead left;
-   next would be comparing register state with a Linux boot doing HDCP on
-   this card.
+   fail. The link check every 2 s and teardown are not written.
 4. **HDCP 2.x** (`hdcp2_execution.c`): written for a DP sink that is no
    repeater (`sysctl debug.rdna4_hdcp=8+aux`, `16+aux` reads the open
    session's level). On the Samsung (2026-12-17, RxCaps 02 00 02) every
    step passes: CREATE_SESSION_V2, AKE_Init, the certificate, No_Stored_km,
    H' and pairing info, the locality check on the first try, SKE_Send_Eks
-   with stream type 0, SET_ENCRYPTION (status 0). The sink never raises
-   REAUTH_REQ or a link integrity failure (RxStatus 0x00). But
-   `HDCP2_GET_ENCRYPTION_STATUS` says protection level 0, at once and 5 s
-   later, so whether the link really encrypts is unknown: Linux never reads
-   that command for HDCP 2, and no public DCN 4.01 register shows HDCP 2
-   state (`HDCP_LINK0_STATUS` stays 0x30000300, it is HDCP 1.4's).
+   with stream type 0, SET_ENCRYPTION (status 0). Since
+   2026-12-22 `HDCP2_GET_ENCRYPTION_STATUS` says protection level 1 at once;
+   it said 0 before, for the same reason as HDCP 1.4's failure.
    `HDCP2_ENABLE_DP_STREAM_ENCRYPTION` is refused (status 1) on single
-   stream, as Linux's MST-only use suggests. The same pattern as 1.4: the
-   protocol passes, the TA does not report encryption.
+   stream, as Linux's MST-only use suggests.
 5. **HDMI**, the same over DDC.
 6. **Tell macOS**: report the link's real protection level where
    IOFramebuffer asks for it. Never report protection the link does not have.
@@ -113,6 +97,41 @@ Fedora 45 (kernel 7.3.4) on the rig, `tools/linux/hdcp-capture.sh`
   Linux at 4K144 DSC; `dsc-snap.py` (248 registers) is safe. Fedora's
   console is kmscon, which holds DRM master: switch to an empty VT
   (`chvt 6`, autovt masked) so the desktop lets go with the displays lit.
+
+## Card run 2026-12-22: DTM has to know every lit display
+
+The test path told DTM only about the display it was authenticating. With the
+rig's other display lit and not in DTM's topology, the HDCP application
+failed HDCP 1.4's first part, and authenticated HDCP 2.2 but left encryption
+off. amdgpu adds each display when its stream comes up, so DTM always has
+all of them.
+
+How it showed: attempts succeeded only while the other display had a session,
+even a failed one. The session handle did not matter (0 and 1 both work). An
+HDCP 2.2 session waiting at level 0 went to level 1 when the other display's
+session was opened and back to 0 when it was closed; opening and closing also
+put that display into DTM's topology and took it out.
+
+`hdcpAddDisplay` now reports every lit DisplayPort pipe before a handshake,
+takes out those that went dark, and `hdcpStop` leaves a lit display in. RX
+9070 XT, Samsung (AUX0) and Lenovo (AUX1), `rdna4-hdcp=1`:
+
+- HDCP 1.4 with no other session open: 6 of 6 (3 on each display).
+- HDCP 2.2 on the Samsung with no other session open: 2 of 2.
+- Samsung on 2.2 and Lenovo on 1.4 together; the Samsung stays at level 1
+  after the Lenovo's session is closed.
+- After a display sleep and wake, new handshakes work (1.4 on both, 2.2 on the
+  Samsung). Sessions open across it: the Lenovo's 1.4 session reads level 0
+  and needs a new handshake; the Samsung's 2.2 session still reads level 1.
+
+Also sent for each DIG since this run: `DMUB_CMD__IHC` (95) /
+`SET_DIG_HDCP_INTERRUPT_DEST`, `to_dmu` 1, as `dcn401_init_hw` does. The
+firmware consumes it. Alone it changed nothing; whether the working handshake
+needs it was not tried (`rdna4-hdcpihc=0`: not sent).
+
+Not done or not run: HDMI (a lit HDMI pipe is not reported to DTM, so a
+DisplayPort display beside one would probably still fail), a handshake after
+a system sleep or a mode switch.
 
 ## What is where
 

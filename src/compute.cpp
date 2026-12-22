@@ -2643,6 +2643,7 @@ void RDNA4Compute::stageHdcp() {
 	hdcpDtmSession = dtm;
 	hdcpSession = hdcp;
 	hdcpUp = true;
+	hdcpLoads++;
 	// out_msg.hdcp_get_srm: srm_version, srm_buf_size. amdgpu asks only when user space reads the SRM; here only with
 	// rdna4-hdcp=2.
 	if (on < 2)
