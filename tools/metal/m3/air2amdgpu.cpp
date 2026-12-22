@@ -2005,9 +2005,8 @@ static void ldsRowShare(Function &k, FunctionAnalysisManager &fam) {
 			continue;
 		StoreInst *st = stores[0];
 		Type *t = st->getValueOperand()->getType();
-		// 32-bit values only: 16-bit ones, widened around each lane read, made the f16 GEMM 22 % slower on the card (2026-12-22)
 		const unsigned elem = t->getPrimitiveSizeInBits() / 8;
-		if (elem != 4 || !t->isSingleValueType() || t->isVectorTy() || t->isPointerTy())
+		if ((elem != 2 && elem != 4) || !t->isSingleValueType() || t->isVectorTy() || t->isPointerTy())
 			continue;
 		// in the store's block, after it and a barrier
 		bool barrier = false, ordered = true;
@@ -2219,6 +2218,10 @@ static bool waveOf32(const Function &k) {
 	for (const Instruction &i : instructions(k)) {
 		if (auto *f = dyn_cast<FenceInst>(&i); f && f->getSyncScopeID() == wavefront)
 			return true;
+		// (ldsRowShare's own row shares of 16 lanes read the same in either wave)
+		if (auto *d = dyn_cast<IntrinsicInst>(&i); d && d->getIntrinsicID() == Intrinsic::amdgcn_update_dpp &&
+		                                           (cast<ConstantInt>(d->getArgOperand(2))->getZExtValue() & ~0xfull) == 0x150)
+			continue;
 		if (auto *c = dyn_cast<CallBase>(&i); c && c->getCalledFunction())
 			for (const StringRef p : prefixes)
 				if (c->getCalledFunction()->getName().starts_with(p))
@@ -2456,8 +2459,8 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 		if (!rowsEnv || atoi(rowsEnv))
 			ldsRowShare(*entry, fam);
 	}
-	if (getenv("RDNA4_AIR2AMDGPU_IR"))   // the kernel or shader as it goes to the code generator
-		entry->print(errs());
+	if (getenv("RDNA4_AIR2AMDGPU_IR"))   // the module as it goes to the code generator (llc takes it)
+		entry->getParent()->print(errs(), nullptr);
 
 	// Waves of 64 where a kernel is plain per-thread work (waveOf32), and only if it fits: no scratch, 32 VGPRs or fewer as waves of 32.
 	// Compiled again from a clone (the code generator takes the module), and kept when the wave-of-64 build fits too (16 waves of 64 a

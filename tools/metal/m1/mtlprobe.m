@@ -530,6 +530,52 @@ static void rowshare(id<MTLDevice> d, id<MTLCommandQueue> q) {
 					OUT("rowshare: group %ux%u, thread (%d, %d): got %u, want %u", tw, 64 / tw, x, y, o[y * W + x], want);
 			}
 	}
+	// ... and in multiply-adds, of float and of half (the shares fold into them), on grids that are no multiple of the group: the narrower
+	// groups at the edge have fewer threads a row
+	lib = [d newLibraryWithSource:
+	    @"#include <metal_stdlib>\nusing namespace metal;\n"
+	     "template <typename T> void body(device const float *in, device float *out, uint w, uint2 g, uint2 l, threadgroup T *t) {"
+	     " t[l.y * 16 + l.x] = T(in[g.y * w + g.x]); threadgroup_barrier(mem_flags::mem_threadgroup);"
+	     " float s = 0; for (uint k = 0; k < 4; k++) s += float(t[l.y * 16 + k]) * float(k + 1); out[g.y * w + g.x] = s; }\n"
+	     "kernel void rowf(device const float *in [[buffer(0)]], device float *out [[buffer(1)]], constant uint &w [[buffer(2)]],"
+	     " uint2 g [[thread_position_in_grid]], uint2 l [[thread_position_in_threadgroup]]) { threadgroup float t[256]; body(in, out, w, g, l, t); }\n"
+	     "kernel void rowh(device const float *in [[buffer(0)]], device float *out [[buffer(1)]], constant uint &w [[buffer(2)]],"
+	     " uint2 g [[thread_position_in_grid]], uint2 l [[thread_position_in_threadgroup]]) { threadgroup half t[256]; body(in, out, w, g, l, t); }"
+	    options:nil error:&err];
+	static const uint32_t grids[][2] = {{64, 64}, {60, 64}, {64, 60}, {52, 38}, {20, 20}, {5, 40}};
+	for (int i = 0; i < 12; i++) {
+		const uint32_t w = grids[i % 6][0], h = grids[i % 6][1];
+		p = lib ? [d newComputePipelineStateWithFunction:[lib newFunctionWithName:i < 6 ? @"rowf" : @"rowh"] error:&err] : nil;
+		if (!p) {
+			OUT("rowshare: NOT RUN (%s)", err.localizedDescription.UTF8String);
+			return;
+		}
+		in = [d newBufferWithLength:w * h * 4 options:MTLResourceStorageModeShared];
+		out = [d newBufferWithLength:w * h * 4 options:MTLResourceStorageModeShared];
+		float *values = in.contents;
+		for (uint32_t j = 0; j < w * h; j++)
+			values[j] = j % 509;
+		memset(out.contents, 0xff, w * h * 4);
+		id<MTLCommandBuffer> cb = [q commandBuffer];
+		id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+		[e setComputePipelineState:p];
+		[e setBuffer:in offset:0 atIndex:0];
+		[e setBuffer:out offset:0 atIndex:1];
+		[e setBytes:&w length:4 atIndex:2];
+		[e dispatchThreads:MTLSizeMake(w, h, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+		[e endEncoding];
+		[cb commit];
+		[cb waitUntilCompleted];
+		const float *o = out.contents;
+		for (uint32_t j = 0; j < w * h; j++) {
+			float want = 0;
+			for (int k = 0; k < 4; k++)
+				want += values[j / w * w + j % w / 16 * 16 + k] * (k + 1);
+			total++;
+			if (!(o[j] == want) && bad++ == 0)
+				OUT("rowshare: %s, grid %ux%u, thread (%u, %u): got %g, want %g", i < 6 ? "float" : "half", w, h, j % w, j / w, o[j], want);
+		}
+	}
 	OUT("rowshare: ran, %d of %d results wrong (0 = executed)", bad, total);
 }
 

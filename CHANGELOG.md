@@ -7,11 +7,12 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 - **100 and 120 Hz for an LG UltraGear+ at 3440x1440 (#132).** Request timings for its two fast DisplayPort modes in the boot
   display's table; 0.5.10 refused both. The reporter ran 120 Hz with the same timings on a build of their own. Host-tested only.
-- **Faster f32 matrix multiply in Metal kernels.** The translator turns a kernel's reads of 32-bit values that a row of 16
-  threads shared through threadgroup memory into DPP lane reads, when one thread wrote each value and a barrier sits between.
-  MLX-style tiled f32 GEMM: 4.18 -> 4.48 TFLOP/s on the RX 9070 XT (2048^3, three runs each); f16 unchanged (16-bit values are
-  left alone: widening them made f16 22 % slower). `RDNA4_AIR2AMDGPU_ROWSHARE=0` turns it off (with `RDNA4_SHADER_CACHE=0`, as
-  the shader cache does not see translator switches). mtlprobe's new rowshare check and the suite pass on the card.
+- **Faster matrix multiply in Metal kernels.** The translator turns a kernel's reads of values that a row of 16 threads shared
+  through threadgroup memory into lane reads folded into the multiply-add, in waves of 64, when one thread wrote each value and
+  a barrier sits between. The LLVM the translator is built with gets a small patch for the folding
+  (`tools/metal/m3/llvm-dpp-combine.patch`). A 16x16-tiled 2048^3 GEMM on the RX 9070 XT, Private buffers: f32 4.2 -> 6.8
+  TFLOP/s, f16 4.6 -> 6.8 (7.6 for the first second, while the card boosts). `RDNA4_AIR2AMDGPU_ROWSHARE=0` turns it off (with
+  `RDNA4_SHADER_CACHE=0`, as the shader cache does not see translator switches).
 - **HDCP encrypts the DisplayPort link (opt-in test, `rdna4-hdcp=1`).** HDCP 1.4 failed and HDCP 2.2 authenticated without
   encrypting while another display was lit, because the PSP's topology application was told only about the display being
   authenticated; it is now told about every lit one. On the rig's two DisplayPort monitors: 1.4 on each alone, 2.2 on the one
