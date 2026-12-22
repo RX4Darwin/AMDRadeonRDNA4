@@ -813,7 +813,7 @@ void RDNA4Compute::runStages() {
 	// W24: engine busy survey at each stage, only with rdna4-gfxpm bit 16.
 	// A GFXCLK soft max survives warm reboots in the SMU (rdna4-gfxcap, the pm
 	// cap probe): remind whenever a pm boot-arg is present.
-	uint32_t capArg = 0, cgArg = 0;
+	uint32_t capArg = 0;
 	if (requestedGfxPm() || requestedGfxCap(capArg) || !gfxCgIsDefault() || requestedGfxOff())
 		CLOG("pm: reminder: a GFXCLK soft max set by an earlier boot (rdna4-gfxcap, or a cap probe that was not "
 		     "restored) and clock gating written by rdna4-gfxcg stay in force across warm reboots; "
