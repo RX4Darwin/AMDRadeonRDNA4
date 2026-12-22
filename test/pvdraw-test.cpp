@@ -142,6 +142,12 @@ int main() {
 		const uint64_t seven[4] = {bitsOf(7.0), bitsOf(7.0), 0, 0}, minus[4] = {bitsOf(-3.0), bitsOf(-3.0), 0, 0};
 		CHECK(clearPattern(103, seven, p) && p == 7 && clearPattern(104, minus, p) && p == 0xfffffffdu && !clearPattern(103, minus, p) && !clearPattern(103, c, p));
 		CHECK(colourInfo(65, true) == 0x00020705u && colourInfo(80, true) == 0x0002880au && colourInfo(0, false) == 0x0002800au);
+		// Mesa's rule (ac_init_cb_surface): BLEND_CLAMP for UNORM, SNORM and SRGB, BLEND_BYPASS instead for integers, neither for floats
+		static const uint8_t targets[] = {10, 12, 13, 22, 25, 30, 32, 53, 54, 55, 62, 63, 65, 70, 71, 72, 80, 81, 90, 92, 94, 103, 104, 105, 110, 112, 115, 125};
+		for (uint32_t f : targets) {
+			const uint32_t info = colourInfo(f, false), type = info >> 8 & 7;   // NUMBER_TYPE: 0 UNORM, 1 SNORM, 4 UINT, 5 SINT, 6 SRGB, 7 FLOAT
+			CHECK((info >> 15 & 1) == (type < 2 || type == 6) && (info >> 16 & 1) == (type == 4 || type == 5));
+		}
 		CHECK(colourInfo(103, false) == 0x0003040bu && colourInfo(104, true) == 0x0003050bu);   // RG32Uint, RG32Sint: 32_32, BLEND_BYPASS
 		CHECK(colourInfo(63, false) == 0x00030405u);   // RG16Uint: 16_16 UINT, BLEND_BYPASS
 		{   // signed normalized: clamped to [-1, 1] and rounded, two's complement; 8 NUMBER_SNORM formats (a shader pack's normals)
