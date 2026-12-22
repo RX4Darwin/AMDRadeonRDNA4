@@ -1205,6 +1205,8 @@ struct BootDp {
 	bool                gone { false };   // it was low for a second since the link was last good
 	bool                returned { false };   // it came back less than 30 s ago (the checks below)
 	bool                lost { false };   // the link did not fit the stream then, and setting the mode again has not cured it yet
+	bool                restart { false };   // a DSC stream was lit again for it with HDR on: its input is still to be restarted
+	uint32_t            inputOff { 0 };   // polls until the input comes on again
 	uint32_t            same { 0 };       // polls it has read that way
 	uint32_t            polls { 0 };
 } bootDp;
@@ -1212,7 +1214,6 @@ struct BootDp {
 // The display's pin is back: does it have the link the stream is made for? A pulled cable leaves the firmware's own training to put it
 // back; a monitor that lost its power came back with one lane and no DSC, a black screen (card, 2026-12-22). Then the link is trained
 // by the kext and macOS's mode set again, with its refresh, HDR and sound.
-// Not cured: the Samsung G70D then shows HDR washed out at 4K144 until a display sleep and wake (docs/dsc-plan.md).
 void bootLinkCheck(RDNA4Device &dev) {
 	if (!bootState || pvHeads || (dev.bootLinkFits() && !bootDp.lost))   // (paravirtual displays: their mode is not this framebuffer's)
 		return;
@@ -1222,11 +1223,35 @@ void bootLinkCheck(RDNA4Device &dev) {
 	const bool set = bootState->ndrv.relit();
 	dev.bootLinkLost = false;
 	bootDp.lost = !set || !dev.bootLinkFits();
+	bootDp.restart = !bootDp.lost && dev.dscOrUhbrLit() && bootState->ndrv.hdrOn();
 	FBLOG("dptrain: the boot display's mode set again: %s", bootDp.lost ? "NOT cured" : "done");
+}
+
+// Just powered up, the Samsung G70D took the HDR of a DSC stream for SDR, a washed-out picture, until its input went off and on
+// again (docs/dsc-plan.md); 4 s after its return that was too early. True while the input is off: nothing else is looked at then.
+bool bootInputRestart(RDNA4Device &dev) {
+	if (bootDp.restart && bootDp.same > 30 && dev.displayPowerOn) {
+		bootDp.restart = false;
+		bootDp.inputOff = 1500 / kHpdPollMs;
+		FBLOG("dptrain: the boot display's input off for 1.5 s, for its HDR");
+		dev.setDisplayPower(false);
+		return true;
+	}
+	if (!bootDp.inputOff)
+		return false;
+	if (!--bootDp.inputOff && bootState->ndrv.displayOn()) {   // (else macOS put it to sleep meanwhile, and wakes it)
+		dev.setDisplayPower(true);
+		(void)bootState->ndrv.relit();
+	}
+	return true;
 }
 
 void bootDpPoll(OSObject *, IOTimerEventSource *timer) {
 	RDNA4Device &dev = *bootDp.dev;
+	if (bootInputRestart(dev)) {
+		timer->setTimeoutMS(kHpdPollMs);
+		return;
+	}
 	const bool present = dev.bootSinkPresent();
 	if (present != bootDp.seen) {
 		FBLOG("dptrain: the boot display's HPD pin went %s", present ? "high" : "low");

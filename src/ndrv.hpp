@@ -331,6 +331,8 @@ public:
 	bool control(uint16_t code, void *params, int32_t &ret);
 
 	int32_t currentModeId() const { return current; }
+	bool hdrOn() const { return isHdrId(current); }
+	bool displayOn() const { return !(syncState & kSyncDisableHV); }   // macOS has not put the display to sleep
 	const Modes::Mode *runningMode() const { return runFor(current); }   // the current mode as the pipe runs it
 	// The pipe was lit again from nothing (the cold start after a power loss) in a mode of the cold start's: the current one
 	// programmed again, with its refresh and HDR as switchMode leaves them.
