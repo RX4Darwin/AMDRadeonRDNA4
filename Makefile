@@ -4,7 +4,7 @@
 #   make                  the kext and the programs that go to the test machine
 #   make CONFIG=DEBUG     the same without optimisation and with DEBUG defined
 #   make VMTEST=1         the VM smoke-test variant (see below)
-#   make PVGPU=1          with the fake paravirtual GPU of M0 (rdna4-pvgpu, emulator only; see below)
+#   make PVGPU=0          without the paravirtual GPU and what the native accelerator shares with it (see below)
 #   make test             the host tests (no GPU needed)
 #   make clean            remove what this Makefile builds; `make distclean` removes Build/
 #   make product-dir      print the directory the products of this configuration go to
