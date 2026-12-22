@@ -220,7 +220,11 @@ RoPE, 행렬곱하기와 scaled dot-product attention이 모두 CPU에서의 MLX
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget: 차림표띠의 측정값과 Driver, Tweaks, Fans, Gadget 탭](../images/gadget.gif)
+
+</div>
 
 카드와 구동프로그람을 위한 차림표띠 응용프로그람이다. 설치프로그람이 `RDNA4Gadget.app`을 /Applications에 넣으며
 `make gadget`은 `userspace/gadget`에서 그것을 구축한다. macOS 13 또는 그 이상이 필요하다.

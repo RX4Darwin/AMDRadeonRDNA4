@@ -217,7 +217,11 @@ MLX's random numbers (`mx.random`) do not translate yet.
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget: the readings in the menu bar and the Driver, Tweaks, Fans and Gadget tabs](docs/images/gadget.gif)
+
+</div>
 
 A menu bar app for the card and the driver. The installer puts `RDNA4Gadget.app` into /Applications; `make gadget` builds it
 from `userspace/gadget`. It needs macOS 13 or later.

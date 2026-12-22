@@ -228,7 +228,11 @@ softmax, сортировка, RMS norm, RoPE, умножение матриц �
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget: показания в строке меню и вкладки Driver, Tweaks, Fans и Gadget](../images/gadget.gif)
+
+</div>
 
 Приложение в строке меню для карты и драйвера. Установщик помещает `RDNA4Gadget.app` в /Applications; `make gadget` собирает
 его из `userspace/gadget`. Требуется macOS 13 или новее.

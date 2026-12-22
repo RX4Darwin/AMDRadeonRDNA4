@@ -221,7 +221,11 @@ aléatoires de MLX (`mx.random`) ne se traduisent pas encore.
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget : les mesures dans la barre des menus et les onglets Driver, Tweaks, Fans et Gadget](../images/gadget.gif)
+
+</div>
 
 Une application de barre des menus pour la carte et le pilote. L'installeur place `RDNA4Gadget.app` dans /Applications ; `make gadget` la
 compile à partir de `userspace/gadget`. Elle nécessite macOS 13 ou ultérieur.

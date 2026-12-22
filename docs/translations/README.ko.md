@@ -144,7 +144,11 @@ macOS의 OpenGL 4.1은 Metal 위에서 동작하므로(`AppleMetalOpenGLRenderer
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget: 메뉴 막대의 측정값과 Driver, Tweaks, Fans, Gadget 탭](../images/gadget.gif)
+
+</div>
 
 카드와 드라이버를 위한 메뉴 막대 앱이다. 설치 프로그램이 `RDNA4Gadget.app`을 /Applications에 넣으며, `make gadget`은 `userspace/gadget`에서 이를 빌드한다. macOS 13 이상이 필요하다.
 

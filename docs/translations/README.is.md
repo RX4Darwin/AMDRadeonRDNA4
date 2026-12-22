@@ -221,7 +221,11 @@ Slembitölur MLX (`mx.random`) þýðast ekki enn.
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget: mæligildin í valmyndastikunni og fliparnir Driver, Tweaks, Fans og Gadget](../images/gadget.gif)
+
+</div>
 
 Valmyndastikuforrit fyrir kortið og rekilinn. Uppsetningarforritið setur `RDNA4Gadget.app` í /Applications; `make gadget` smíðar
 það úr `userspace/gadget`. Það þarf macOS 13 eða nýrra.

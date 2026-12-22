@@ -144,7 +144,11 @@ macOS の OpenGL 4.1 は Metal 上で動作します（`AppleMetalOpenGLRenderer
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget：メニューバーの読み取り値と、Driver、Tweaks、Fans、Gadget の各タブ](../images/gadget.gif)
+
+</div>
 
 カードとドライバーのためのメニューバーアプリです。インストーラーが `RDNA4Gadget.app` を /Applications に入れます。`make gadget` を使うと `userspace/gadget` からビルドできます。macOS 13 以降が必要です。
 

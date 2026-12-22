@@ -218,7 +218,11 @@ langsomme (omkring 0,6 TFLOPS i FP32), og gentagne 4096x4096-multiplikationer ka
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget: målingerne i menulinjen og fanerne Driver, Tweaks, Fans og Gadget](../images/gadget.gif)
+
+</div>
 
 En menulinje-app til kortet og driveren. Installeren lægger `RDNA4Gadget.app` i /Applications; `make gadget` bygger den
 fra `userspace/gadget`. Den kræver macOS 13 eller nyere.

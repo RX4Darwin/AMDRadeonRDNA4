@@ -144,7 +144,11 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget: القراءات في شريط القائمة وتبويبات Driver وTweaks وFans وGadget](../images/gadget.gif)
+
+</div>
 
 تطبيق في شريط القائمة للبطاقة وبرنامج التشغيل. يضع المثبّت `RDNA4Gadget.app` في /Applications؛ ويبنيه `make gadget` من `userspace/gadget`. يحتاج إلى macOS 13 أو أحدث.
 

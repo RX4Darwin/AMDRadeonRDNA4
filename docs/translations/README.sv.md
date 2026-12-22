@@ -223,7 +223,11 @@ omstart (undersöks). MLX slumptal (`mx.random`) översätts inte än.
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget: mätvärdena i menyraden och flikarna Driver, Tweaks, Fans och Gadget](../images/gadget.gif)
+
+</div>
 
 En menyradsapp för kortet och drivrutinen. Installationsprogrammet lägger `RDNA4Gadget.app` i /Applications; `make gadget`
 bygger den från `userspace/gadget`. Den kräver macOS 13 eller senare.

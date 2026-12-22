@@ -144,7 +144,11 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget：菜单栏中的读数，以及 Driver、Tweaks、Fans 和 Gadget 标签页](../images/gadget.gif)
+
+</div>
 
 一个用于显卡和驱动的菜单栏应用。安装包会将 `RDNA4Gadget.app` 装到 /Applications；`make gadget` 则从 `userspace/gadget` 构建它。需要 macOS 13 或更高版本。
 
