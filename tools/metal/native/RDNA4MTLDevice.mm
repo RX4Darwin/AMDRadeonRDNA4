@@ -7922,6 +7922,39 @@ struct DrawStep {
 	}
 };
 
+// The recorded draws' memory, kept for the next ones, the last freed first: 10,000 draws of 3.6 KB made and freed a command buffer had
+// malloc give the pages back and fault them in again. At most kSteps (15 MB) kept.
+template <typename T> struct StepPool {
+	using value_type = T;
+	StepPool() = default;
+	template <typename U> StepPool(const StepPool<U> &) {}
+	template <typename U> bool operator==(const StepPool<U> &) const { return true; }
+	template <typename U> bool operator!=(const StepPool<U> &) const { return false; }
+	enum { kSteps = 4096 };
+	static inline os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+	static inline void *first = nullptr;   // each free block's first word: the next
+	static inline uint32_t kept = 0;
+	T *allocate(size_t n)
+	{
+		os_unfair_lock_lock(&lock);
+		void *at = n == 1 ? first : nullptr;
+		if (at)
+			first = *(void **)at, kept--;
+		os_unfair_lock_unlock(&lock);
+		return at ? (T *)at : std::allocator<T>().allocate(n);
+	}
+	void deallocate(T *at, size_t n)
+	{
+		os_unfair_lock_lock(&lock);
+		const bool keep = n == 1 && kept < kSteps;
+		if (keep)
+			*(void **)at = first, first = at, kept++;
+		os_unfair_lock_unlock(&lock);
+		if (!keep)
+			std::allocator<T>().deallocate(at, n);
+	}
+};
+
 @implementation RDNA4MTLRenderEncoder {
 	RDNA4MTLCommandBuffer *_commandBuffer;
 	RDNA4MTLTexture *_targets[8];   // the pass's colour attachments of this device
@@ -8438,7 +8471,7 @@ struct DrawStep {
 		// Made once, zeroed, and shared with the step that runs it (not built on the stack and copied into the block, 3 KB twice a draw).
 		// One allocation: kept in a command buffer's store of 16-step blocks (53 KB each, outside malloc's small zone) instead, OpenMW ran
 		// 8 % slower (2026-12-03).
-		const std::shared_ptr<DrawStep> step = std::make_shared<DrawStep>();
+		const std::shared_ptr<DrawStep> step = std::allocate_shared<DrawStep>(StepPool<DrawStep>());
 		RDNA4Draw &d = step->d;
 		const uint32_t *pipelineVs = _pipeline ? _pipeline.vs : nullptr, *pipelinePs = _pipeline ? _pipeline.ps : nullptr;
 		d.type = (uint32_t)type, d.start = (uint32_t)start, d.count = (uint32_t)count, d.instances = (uint32_t)instances;
