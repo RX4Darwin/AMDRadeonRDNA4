@@ -34,8 +34,8 @@ enum FanControl {
             return nil
         } catch {
             return FileManager.default.fileExists(atPath: conf.path)
-                ? "Could not write the fan settings: \(error.localizedDescription)"
-                : "The driver package's fan helper is not installed (fan.conf is missing): install the package again."
+                ? String(localized: "Could not write the fan settings: \(error.localizedDescription)")
+                : String(localized: "The driver package's fan helper is not installed (fan.conf is missing): install the package again.")
         }
     }
 }
@@ -134,7 +134,7 @@ struct FanView: View {
                         Text(fanStatus(g)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
                     }
                 }
-                Text(message ?? "Now: \(applied)").font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(message ?? String(localized: "Now: \(applied)")).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
         .onAppear { refresh() }
@@ -144,12 +144,12 @@ struct FanView: View {
     private func fanStatus(_ g: GPUReading) -> String {
         guard let rpm = g.fanRPM else { return "" }
         if rpm > 0 { return String(format: "%.0f RPM", rpm) }
-        return applied.contains("zero 1") || applied.hasPrefix("auto (") ? "fan stopped (zero RPM)" : "fan stopped"
+        return applied.contains("zero 1") || applied.hasPrefix("auto (") ? String(localized: "fan stopped (zero RPM)") : String(localized: "fan stopped")
     }
 
     private func refresh() {
         limits = FanControl.limits()
-        applied = FanControl.sysctl("debug.rdna4_fan") ?? "unknown"
+        applied = FanControl.sysctl("debug.rdna4_fan") ?? String(localized: "unknown")
         stopTemp = min(max(stopTemp, stops.lowerBound), stops.upperBound)
     }
 

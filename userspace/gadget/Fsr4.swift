@@ -33,7 +33,7 @@ enum Fsr4 {
 
     static func install(into prefix: URL) async throws {
         try check(prefix)
-        guard let shim else { throw GadgetError("this RDNA4 Gadget was built without amdxc64.dll (tools/build/amdxc64.sh, then make gadget)") }
+        guard let shim else { throw GadgetError(String(localized: "this RDNA4 Gadget was built without amdxc64.dll (tools/build/amdxc64.sh, then make gadget)")) }
         let amd = try await fetchAMD()
         let s = system32(prefix)
         for (from, name) in [(shim, "amdxc64.dll"), (amd, "amdxcffx64.dll")] {
@@ -58,8 +58,8 @@ enum Fsr4 {
 
     /// A prefix, and no Wine running: wineserver writes the registry back when it quits, which would undo the change.
     private static func check(_ prefix: URL) throws {
-        guard isPrefix(prefix) else { throw GadgetError("\(prefix.path) is not a Wine prefix (no drive_c/windows/system32 or user.reg)") }
-        guard Driver.run("/usr/bin/pgrep", ["-x", "wineserver"]) == nil else { throw GadgetError("quit the Wine programs first (wineserver is running)") }
+        guard isPrefix(prefix) else { throw GadgetError(String(localized: "\(prefix.path) is not a Wine prefix (no drive_c/windows/system32 or user.reg)")) }
+        guard Driver.run("/usr/bin/pgrep", ["-x", "wineserver"]) == nil else { throw GadgetError(String(localized: "quit the Wine programs first (wineserver is running)")) }
     }
 
     /// AMD's DLL, from the cache or from AMD, checked against the size and hash of the build this was tested with.
@@ -70,11 +70,11 @@ enum Fsr4 {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let (tmp, response) = try await URLSession.shared.download(from: amdURL)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw GadgetError("AMD's server did not give amdxcffx64.dll (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)); it may have been taken down")
+            throw GadgetError(String(localized: "AMD's server did not give amdxcffx64.dll (HTTP \((response as? HTTPURLResponse)?.statusCode ?? 0)); it may have been taken down"))
         }
         let data = try Data(contentsOf: tmp)
         guard data.count == amdSize, sha256(data) == amdSHA256 else {
-            throw GadgetError("amdxcffx64.dll from AMD is not the build this was tested with (\(data.count) bytes); not installed")
+            throw GadgetError(String(localized: "amdxcffx64.dll from AMD is not the build this was tested with (\(data.count) bytes); not installed"))
         }
         try? FileManager.default.removeItem(at: file)
         try FileManager.default.moveItem(at: tmp, to: file)

@@ -60,7 +60,7 @@ enum Driver {
         req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
         req.setValue("RDNA4Gadget", forHTTPHeaderField: "User-Agent")
         let (data, response) = try await URLSession.shared.data(for: req)
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw GadgetError("GitHub answered \((response as? HTTPURLResponse)?.statusCode ?? 0)") }
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw GadgetError(String(localized: "GitHub answered \((response as? HTTPURLResponse)?.statusCode ?? 0)")) }
         return try JSONDecoder().decode([Release].self, from: data)
     }
 
@@ -94,7 +94,7 @@ enum Driver {
 
     /// Downloads the release's RELEASE zip and unpacks it; the folder.
     static func fetch(_ release: Release) async throws -> URL {
-        guard let asset = release.releaseZip else { throw GadgetError("\(release.tag_name) has no RELEASE zip") }
+        guard let asset = release.releaseZip else { throw GadgetError(String(localized: "\(release.tag_name) has no RELEASE zip")) }
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("RDNA4Gadget/\(release.tag_name)", isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
@@ -102,7 +102,7 @@ enum Driver {
         let (file, _) = try await URLSession.shared.download(from: asset.browser_download_url)
         let zip = dir.appendingPathComponent(asset.name)
         try FileManager.default.moveItem(at: file, to: zip)
-        guard run("/usr/bin/ditto", ["-x", "-k", zip.path, dir.path]) != nil else { throw GadgetError("could not unpack \(asset.name)") }
+        guard run("/usr/bin/ditto", ["-x", "-k", zip.path, dir.path]) != nil else { throw GadgetError(String(localized: "could not unpack \(asset.name)")) }
         return dir
     }
 
@@ -117,7 +117,7 @@ enum Driver {
             default: break
             }
         }
-        guard let k = kext, let p = pkg, let e = efi else { throw GadgetError("the release is missing its kext, package or efi.sh") }
+        guard let k = kext, let p = pkg, let e = efi else { throw GadgetError(String(localized: "the release is missing its kext, package or efi.sh")) }
         return (k, p, e)
     }
 
@@ -125,7 +125,7 @@ enum Driver {
     /// backup as the way back. Asks for an administrator's password once.
     static func install(from dir: URL, dryRun: Bool = false) throws -> String {
         let p = try parts(in: dir)
-        guard let disk = bootEFI() else { throw GadgetError("the EFI OpenCore booted from was not found (no boot-path in NVRAM)") }
+        guard let disk = bootEFI() else { throw GadgetError(String(localized: "the EFI OpenCore booted from was not found (no boot-path in NVRAM)")) }
         return try Admin.run(installScript(p, disk: disk, dryRun: dryRun))
     }
 
@@ -139,10 +139,10 @@ enum Driver {
 
     /// Removes it: the user space (the bundle's uninstall.sh) and the kext, the config.plist back as it was before the last install.
     static func uninstall() throws -> String {
-        guard let disk = bootEFI() else { throw GadgetError("the EFI OpenCore booted from was not found (no boot-path in NVRAM)") }
+        guard let disk = bootEFI() else { throw GadgetError(String(localized: "the EFI OpenCore booted from was not found (no boot-path in NVRAM)")) }
         let res = bundlePath + "/Contents/Resources"
         guard FileManager.default.fileExists(atPath: res + "/efi.sh") else {
-            throw GadgetError("the installed driver bundle has no efi.sh (installed without its package, or older than 0.4.0)")
+            throw GadgetError(String(localized: "the installed driver bundle has no efi.sh (installed without its package, or older than 0.4.0)"))
         }
         let tmp = NSTemporaryDirectory() + "rdna4-efi.sh"   // (uninstall.sh removes the bundle it is in)
         let mount = "/Volumes/RDNA4EFI"
@@ -196,7 +196,7 @@ enum Admin {
         var error: NSDictionary?
         let result = NSAppleScript(source: "do shell script \"\(escaped)\" with administrator privileges")?.executeAndReturnError(&error)
         if let error {
-            throw GadgetError((error[NSAppleScript.errorMessage] as? String) ?? "the command failed")
+            throw GadgetError((error[NSAppleScript.errorMessage] as? String) ?? String(localized: "the command failed"))
         }
         return result?.stringValue ?? ""
     }

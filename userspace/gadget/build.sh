@@ -16,6 +16,10 @@ xcrun swiftc -O -target x86_64-apple-macos13.0 -sdk "$(xcrun --show-sdk-path)" -
 	-o "$app/Contents/MacOS/RDNA4Gadget" "$here"/main.swift "$here"/Model.swift "$here"/Views.swift "$here"/Sensors.swift \
 	"$here"/Driver.swift "$here"/Fan.swift "$here"/Fsr4.swift
 sed "s/@VERSION@/$version/g" "$here/Info.plist" > "$app/Contents/Info.plist"
+# The UI's translations: Localizable.xcstrings (Xcode's string catalog, the English text as the key) as <lang>.lproj/Localizable.strings;
+# an empty en.lproj so that English stays chosen for someone who lists it above another of the app's languages
+xcrun xcstringstool compile "$here/Localizable.xcstrings" --output-directory "$app/Contents/Resources"
+mkdir -p "$app/Contents/Resources/en.lproj"
 # Proton's amdxc64.dll for the Tweaks tab's FSR 4 under Wine, with its licence, when tools/build/amdxc64.sh has built it (needs mingw-w64)
 root=$(cd "$here/../.." && pwd)
 if [ -f "$root/Build/amdxc64/amdxc64.dll" ]; then

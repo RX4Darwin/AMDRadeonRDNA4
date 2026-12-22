@@ -4,6 +4,25 @@
 <dict>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>en</string>
+		<string>fr</string>
+		<string>es</string>
+		<string>pt-BR</string>
+		<string>de</string>
+		<string>da</string>
+		<string>sv</string>
+		<string>is</string>
+		<string>ru</string>
+		<string>zh-Hans</string>
+		<string>ja</string>
+		<string>ko</string>
+		<string>ko-KP</string>
+		<string>pl</string>
+		<string>tr</string>
+		<string>ar</string>
+	</array>
 	<key>CFBundleExecutable</key>
 	<string>RDNA4Gadget</string>
 	<key>CFBundleIdentifier</key>

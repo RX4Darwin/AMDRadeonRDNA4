@@ -47,8 +47,8 @@ struct GadgetView: View {
         HStack(alignment: .firstTextBaseline) {
             Image(systemName: "cpu").foregroundStyle(.red)
             VStack(alignment: .leading, spacing: 1) {
-                Text(model.gpus.first?.name ?? "No GPU readings").font(.headline)
-                Text(model.build.map { "AMDRadeonRDNA4 \($0)" } ?? (model.installed.map { "AMDRadeonRDNA4 \($0) (not running)" } ?? "AMDRadeonRDNA4 not installed"))
+                Text(model.gpus.first?.name ?? String(localized: "No GPU readings")).font(.headline)
+                Text(model.build.map { "AMDRadeonRDNA4 \($0)" } ?? (model.installed.map { String(localized: "AMDRadeonRDNA4 \($0) (not running)") } ?? String(localized: "AMDRadeonRDNA4 not installed")))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -58,26 +58,26 @@ struct GadgetView: View {
         if let g = model.gpus.first {
             Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 4) {
                 GridRow {
-                    Reading(label: "Temperature", value: g.temperature.map { String(format: "%.0f °C", $0) })
-                    Reading(label: "Hotspot", value: g.hotspotC.map { String(format: "%.0f °C", $0) })
-                    Reading(label: "Power", value: g.powerW.map { String(format: "%.0f W", $0) })
+                    Reading(label: String(localized: "Temperature"), value: g.temperature.map { String(format: "%.0f °C", $0) })
+                    Reading(label: String(localized: "Hotspot"), value: g.hotspotC.map { String(format: "%.0f °C", $0) })
+                    Reading(label: String(localized: "Power"), value: g.powerW.map { String(format: "%.0f W", $0) })
                 }
                 GridRow {
-                    Reading(label: "GPU clock", value: g.coreMHz.map { String(format: "%.0f MHz", $0) })
-                    Reading(label: "Memory", value: g.memoryMHz.map { String(format: "%.0f MHz", $0) })
-                    Reading(label: "Load", value: g.utilization.map { String(format: "%.0f %%", $0) })
+                    Reading(label: String(localized: "GPU clock"), value: g.coreMHz.map { String(format: "%.0f MHz", $0) })
+                    Reading(label: String(localized: "Memory"), value: g.memoryMHz.map { String(format: "%.0f MHz", $0) })
+                    Reading(label: String(localized: "Load"), value: g.utilization.map { String(format: "%.0f %%", $0) })
                 }
                 GridRow {
-                    Reading(label: "Fan", value: g.fanRPM.map { $0 == 0 ? "stopped" : String(format: "%.0f RPM", $0) })
-                    Reading(label: "VRAM", value: g.vramUsed.map { used in   // in GiB, as macOS and AMD state a card's memory
+                    Reading(label: String(localized: "Fan"), value: g.fanRPM.map { $0 == 0 ? String(localized: "stopped") : String(format: "%.0f RPM", $0) })
+                    Reading(label: String(localized: "VRAM"), value: g.vramUsed.map { used in   // in GiB, as macOS and AMD state a card's memory
                         g.vramTotal.map { String(format: "%.1f / %.0f GB", used / 0x1p30, $0 / 0x1p30) } ?? String(format: "%.1f GB", used / 0x1p30)
                     })
-                    Reading(label: "Driver", value: g.driver.isEmpty ? nil : g.driver.replacingOccurrences(of: "Accelerator", with: ""))
+                    Reading(label: String(localized: "Driver"), value: g.driver.isEmpty ? nil : g.driver.replacingOccurrences(of: "Accelerator", with: ""))
                 }
             }
             HStack(spacing: 10) {
-                Sparkline(values: model.history, color: .orange, label: "°C, 2 min")
-                Sparkline(values: model.powerHistory, color: .red, label: "W, 2 min")
+                Sparkline(values: model.history, color: .orange, label: String(localized: "°C, 2 min"))
+                Sparkline(values: model.powerHistory, color: .red, label: String(localized: "W, 2 min"))
             }
             .frame(height: 38)
             if !g.smc.isEmpty {
@@ -91,10 +91,10 @@ struct GadgetView: View {
 
     private var driver: some View {
         VStack(alignment: .leading, spacing: 6) {
-            LabeledContent("Installed", value: model.installed ?? "none")
+            LabeledContent("Installed", value: model.installed ?? String(localized: "none"))
             if let l = model.latest {
                 LabeledContent("Latest") {
-                    Link(l.version + (l.prerelease ? " (test build)" : ""), destination: l.html_url)
+                    Link(l.prerelease ? String(localized: "\(l.version) (test build)") : l.version, destination: l.html_url)
                 }
             } else if let e = model.checkError {
                 Text("Could not check for releases: \(e)").font(.caption).foregroundStyle(.secondary)
@@ -102,7 +102,7 @@ struct GadgetView: View {
             Toggle("Include test builds", isOn: $model.includePrereleases).font(.caption)
             HStack {
                 if let l = model.latest, model.installed == nil || model.updateAvailable || model.installed == l.version {
-                    Button(model.installed == nil ? "Install \(l.version)" : model.updateAvailable ? "Update to \(l.version)" : "Reinstall \(l.version)") {
+                    Button(model.installed == nil ? String(localized: "Install \(l.version)") : model.updateAvailable ? String(localized: "Update to \(l.version)") : String(localized: "Reinstall \(l.version)")) {
                         model.install(l)
                     }
                     .disabled(model.busy != nil || l.releaseZip == nil)
@@ -199,8 +199,9 @@ struct TweaksView: View {
     }
 
     // FSR 1's quality modes (AMD's names and scales)
-    private static let modes: [(String, Int)] = [("Off: the game's own size", 100), ("Ultra Quality (77 %)", 77), ("Quality (67 %)", 67),
-                                                 ("Balanced (59 %)", 59), ("Performance (50 %)", 50)]
+    private static let modes: [(String, Int)] = [(String(localized: "Off: the game's own size"), 100), (String(localized: "Ultra Quality (77 %)"), 77),
+                                                 (String(localized: "Quality (67 %)"), 67), (String(localized: "Balanced (59 %)"), 59),
+                                                 (String(localized: "Performance (50 %)"), 50)]
 
     // shown as 0-100 % (Adrenalin's way), kept as stops below the sharpest: 100 % is 0, 0 % is 2 stops
     private var sharpnessPercent: Int { max(0, 2000 - sharpness) / 20 }
@@ -252,7 +253,7 @@ struct TweaksView: View {
                 if fsr4Busy { ProgressView().controlSize(.small) }
             }
             .disabled(fsr4Busy)
-            Text(fsr4Status.isEmpty ? (Fsr4.installed(in: URL(fileURLWithPath: fsr4Prefix)) ? "Installed in this prefix." : "Not installed in this prefix.") : fsr4Status)
+            Text(fsr4Status.isEmpty ? (Fsr4.installed(in: URL(fileURLWithPath: fsr4Prefix)) ? String(localized: "Installed in this prefix.") : String(localized: "Not installed in this prefix.")) : fsr4Status)
                 .font(.caption)
             Text("D3D12 games with FSR 3.1 get AMD's FSR 4 instead, as Proton gives it on Linux, in a Wine that runs on this driver's Vulkan with vkd3d-proton. Install puts Proton's amdxc64.dll and AMD's amdxcffx64.dll (FSR 4.0.0, 17.8 MB, downloaded from AMD) into the prefix and sets FSR4_UPGRADE=1 there. Quit the prefix's programs first.")
                 .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -264,7 +265,7 @@ struct TweaksView: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.showsHiddenFiles = true
-        panel.message = "Choose a Wine prefix (the folder with drive_c and user.reg)"
+        panel.message = String(localized: "Choose a Wine prefix (the folder with drive_c and user.reg)")
         panel.directoryURL = URL(fileURLWithPath: fsr4Prefix)
         NSApp.activate(ignoringOtherApps: true)
         if panel.runModal() == .OK, let url = panel.url {
@@ -276,11 +277,11 @@ struct TweaksView: View {
     private func runFsr4(install: Bool) {
         let prefix = URL(fileURLWithPath: fsr4Prefix)
         fsr4Busy = true
-        fsr4Status = install ? "Installing…" : "Removing…"
+        fsr4Status = install ? String(localized: "Installing…") : String(localized: "Removing…")
         Task {
             do {
                 if install { try await Fsr4.install(into: prefix) } else { try Fsr4.remove(from: prefix) }
-                fsr4Status = install ? "Installed in this prefix." : "Removed from this prefix."
+                fsr4Status = install ? String(localized: "Installed in this prefix.") : String(localized: "Removed from this prefix.")
             } catch {
                 fsr4Status = error.localizedDescription
             }

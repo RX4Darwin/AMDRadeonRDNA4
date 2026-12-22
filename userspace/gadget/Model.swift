@@ -75,23 +75,23 @@ final class GadgetModel: ObservableObject {
         if updateAvailable, let l = latest, l.tag_name != notifiedTag {
             notifiedTag = l.tag_name
             let c = UNMutableNotificationContent()
-            c.title = "AMDRadeonRDNA4 \(l.version) is out"
-            c.body = installed.map { "You have \($0). Open RDNA4 Gadget to update." } ?? "Open RDNA4 Gadget to install it."
+            c.title = String(localized: "AMDRadeonRDNA4 \(l.version) is out")
+            c.body = installed.map { String(localized: "You have \($0). Open RDNA4 Gadget to update.") } ?? String(localized: "Open RDNA4 Gadget to install it.")
             try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: l.tag_name, content: c, trigger: nil))
         }
     }
 
     func install(_ release: Release) {
         guard busy == nil else { return }
-        busy = "Downloading \(release.tag_name)…"
+        busy = String(localized: "Downloading \(release.tag_name)…")
         Task {
             do {
                 let dir = try await Driver.fetch(release)
-                busy = "Installing \(release.tag_name)…"
+                busy = String(localized: "Installing \(release.tag_name)…")
                 let dry = ProcessInfo.processInfo.environment["RDNA4GADGET_DRYRUN"] == "1"
-                log = try Driver.install(from: dir, dryRun: dry) + (dry ? "\n(dry run: nothing written)" : "\nRestart to use \(release.version).")
+                log = try Driver.install(from: dir, dryRun: dry) + "\n" + (dry ? String(localized: "(dry run: nothing written)") : String(localized: "Restart to use \(release.version)."))
             } catch {
-                log = "Not installed: \(error.localizedDescription)"
+                log = String(localized: "Not installed: \(error.localizedDescription)")
             }
             busy = nil
             refreshDriver()
@@ -100,11 +100,11 @@ final class GadgetModel: ObservableObject {
 
     func uninstall() {
         guard busy == nil else { return }
-        busy = "Removing the driver…"
+        busy = String(localized: "Removing the driver…")
         do {
-            log = try Driver.uninstall() + "\nRestart to finish."
+            log = try Driver.uninstall() + "\n" + String(localized: "Restart to finish.")
         } catch {
-            log = "Not removed: \(error.localizedDescription)"
+            log = String(localized: "Not removed: \(error.localizedDescription)")
         }
         busy = nil
         refreshDriver()
