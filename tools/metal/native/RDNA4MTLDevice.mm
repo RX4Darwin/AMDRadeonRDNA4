@@ -12025,6 +12025,7 @@ RDNA4_ANSWER_MISSING
 	BOOL _gpuIdleSynced;                 // YES when all prior work on gfx ring ended with an idleBarrier (no redundant leading idleBarrier needed)
 	std::atomic<bool> _l2CleanForCompute;
 	std::atomic<uint64_t> _l2InvGen;
+	uint32_t _clRunDispatches;   // the open compute run's dispatches so far
 	uint32_t _clPackOff;                 // next 64-byte-aligned kernarg offset in _batchFirst + _batchCount - 1 when _clComputeRun
 	uint64_t _clProgGpu;                 // last compute state in the current packed run
 	uint32_t _clRsrc1, _clRsrc2, _clLds, _clTmpring, _clSize[3];
@@ -13232,6 +13233,11 @@ enum { kCopyLayouts = 2 * kSlots };
 		_clLds = lds;
 		_clTmpring = curTmpring;
 		_clSize[0] = size[0], _clSize[1] = size[1], _clSize[2] = size[2];
+		// The card has nothing to do: these to it now, the rest while it runs them. (All of a command buffer's 100 small dispatches were
+		// built before the first was submitted, 50 us in which the card stood still.)
+		enum { kKickAt = 16 };
+		if (++_clRunDispatches == kKickAt && _fencePassed.load() >= _lastFence)
+			return [self flushBatch];
 		return nil;
 	}
 	uint32_t slot = 0;
@@ -13328,6 +13334,7 @@ enum { kCopyLayouts = 2 * kSlots };
 		else if (!clCont)
 			_clRunInvalidatedL2 = NO;
 		_clPackOff = 0x100 + (uint32_t)alignedKa;
+		_clRunDispatches = clCont ? _clRunDispatches + 1 : 1;
 		_clProgGpu = k->gpu;
 		_clRsrc1 = (uint32_t)k->rsrc1;
 		_clRsrc2 = rsrc2;

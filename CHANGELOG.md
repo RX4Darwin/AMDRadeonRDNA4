@@ -28,6 +28,9 @@ otherwise). The newest version is on top. How versions and branches work is in `
   calls its own accessors directly instead of through Objective-C's dispatch, fetches the next draw's memory ahead, and releases
   finished draws after the command buffer has completed, not before. On a scaled 5120x2880 desktop vkQuake2's demo went from 155 to
   206 fps, 10,000 draws in a pass from 1.57 to 0.87 µs each, and 1000 from 1.03 to 0.87.
+- **Small compute jobs finish sooner.** The kext looks for a finished job every microsecond for the first 20, instead of every 10, and
+  a command buffer of many small dispatches gives an idle card its first 16 while the rest are still being built. One 4 MiB copy in a
+  kernel takes 19 µs instead of 28, a hundred of them run at 2480 GB/s instead of 2390.
 - **Metal no longer claims tessellation.** The device answered YES to `supportsTessellation` although patch draws put nothing on
   screen; it now answers NO, so an app that asks can take its other path.
 - **HDCP encrypts the DisplayPort link (opt-in test, `rdna4-hdcp=1`).** HDCP 1.4 failed and HDCP 2.2 authenticated without

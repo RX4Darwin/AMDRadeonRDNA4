@@ -4884,12 +4884,14 @@ IOReturn RDNA4Compute::rtWaitGfxFence(const void *owner, uint32_t fence, uint32_
 	}
 	const uint64_t t0 = mach_absolute_time();
 	uint32_t polls = 0;
-	for (; own && polls < 200; polls++) {
+	// The first 20 us in steps of one, spinning: a small job is done by then, and a step of 10 (XNU sleeps for it) made it wait 5 to 10 us
+	// longer. More of them only burn the CPU: 100 doubled what a command buffer of 0.3 ms cost (2026-12-22).
+	for (; own && polls < 218; polls++) {
 		if (fenceReached(*own, fence)) {
 			absolutetime_to_nanoseconds(mach_absolute_time() - t0, &ns);
 			return kIOReturnSuccess;
 		}
-		IODelay(10);
+		IODelay(polls < 20 ? 1 : 10);
 	}
 	Locked g(rtLock);
 	IdleUse idle(this, "wait-gfx");          // P2: a synchronous client operation (no-op unless rdna4-gfxidle=1)
