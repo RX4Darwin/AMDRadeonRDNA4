@@ -129,6 +129,29 @@ Fedora 45 (kernel 7.3.4) on the rig, `tools/linux/hdcp-capture.sh`
   fired), and the Lenovo's DTM topology, by tracing `psp_dtm_invoke` across a modeset off/on
   on tty6 (amdgpu adds displays when their streams come up).
 
+## Card run 2026-12-22: HDCP 1.4 works when another session is open
+
+Kext 0.6.0 (v0.5.10-13-gb7423104, IHC command in), Samsung on AUX0/DIG0 and Lenovo on
+AUX1/DIG1, both DP, boot-args `rdna4-hdcp=1`; one boot with the IHC command, one with
+`rdna4-hdcpihc=0`.
+
+- The IHC command makes no difference: the firmware consumes it ("DMU: consumed", trace
+  code 0x16 with 0x5f), and the results below are the same with and without it.
+- `FIRST_PART_AUTHENTICATION` succeeds exactly when another HDCP 1 session is already open
+  in the TA, even a failed one, and fails (status 0x1, authentication 1) when none is.
+  It does not matter which display goes first. Over 20 attempts on two boots there was no
+  exception. Closing every session (`sysctl debug.rdna4_hdcp=-1-aux`) and retrying fails
+  again, so it is not the number of sessions since the TA loaded.
+- A failed attempt leaves its session open (`hdcp1Start` does not destroy it), so the next
+  attempt on that display gets `CREATE_SESSION` status 0x3 until it is stopped.
+- Both displays encrypted at once, by this order: 0 (fails, session kept), 1
+  (authenticated), -1 (AUX0 closed), 0 (authenticated). `HDCP_LINK0_STATUS` reads
+  0x31001001 after the first part whether it failed or not.
+
+Next: log each session handle (the first may be 0, and something may treat 0 as "none");
+compare with Linux's first `psp_hdcp_invoke` after boot, if the capture can be made without
+the tty6 freeze. The sequence that worked needs a second display, so it is not a fix for one display.
+
 ## What is where
 
 - `src/psp.cpp`: `loadTa`, `invokeTa` (`psp_ta_load`, `psp_ta_invoke`).
