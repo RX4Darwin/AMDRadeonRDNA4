@@ -120,6 +120,9 @@ takes out those that went dark, and `hdcpStop` leaves a lit display in. RX
 - HDCP 2.2 on the Samsung with no other session open: 2 of 2.
 - Samsung on 2.2 and Lenovo on 1.4 together; the Samsung stays at level 1
   after the Lenovo's session is closed.
+- After a display sleep and wake, new handshakes work (1.4 on both, 2.2 on the
+  Samsung). Sessions open across it: the Lenovo's 1.4 session reads level 0
+  and needs a new handshake; the Samsung's 2.2 session still reads level 1.
 
 Also sent for each DIG since this run: `DMUB_CMD__IHC` (95) /
 `SET_DIG_HDCP_INTERRUPT_DEST`, `to_dmu` 1, as `dcn401_init_hw` does. The
@@ -128,7 +131,7 @@ needs it was not tried (`rdna4-hdcpihc=0`: not sent).
 
 Not done or not run: HDMI (a lit HDMI pipe is not reported to DTM, so a
 DisplayPort display beside one would probably still fail), a handshake after
-sleep/wake or a mode switch.
+a system sleep or a mode switch.
 
 ## What is where
 
