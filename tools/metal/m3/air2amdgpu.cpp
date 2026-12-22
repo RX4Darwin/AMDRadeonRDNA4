@@ -30,6 +30,7 @@
 #include "llvm/Analysis/ValueTracking.h"
 #include "llvm/BinaryFormat/MsgPackDocument.h"
 #include "llvm/Bitcode/BitcodeReader.h"
+#include "llvm/Analysis/VectorUtils.h"
 #include "llvm/IR/CFG.h"
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/IntrinsicInst.h"
@@ -56,6 +57,7 @@
 #include "llvm/Target/TargetMachine.h"
 #include "llvm/TargetParser/Triple.h"
 #include "llvm/Transforms/InstCombine/InstCombine.h"
+#include "llvm/Transforms/Scalar/EarlyCSE.h"
 #include "llvm/Transforms/Scalar/InferAddressSpaces.h"
 #include "llvm/Transforms/Scalar/SROA.h"
 #include "llvm/Transforms/Utils/Cloning.h"
@@ -417,8 +419,8 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 // simdgroup_matrix_8x8_multiply_accumulate(A, B, C) = A x B + C, 8x8 matrices spread over the 32 lanes of a SIMD group: a lane's <64 x T>
 // holds its own two elements at 0 and 1 (thread_elements), row fm and columns fn, fn + 1 with fm = 4 b4 + 2 b2 + b1, fn = 4 b3 + 2 b0 for
 // lane bits b4..b0 (Apple's layout, as MLX's steel/gemm/mma.h reads it). Each lane gathers its row of A (4 lanes) and its two columns of
-// B (8 lanes) by shuffles and sums in float: 24 shuffles, 16 FMAs. A, B and C may be float, half or bfloat (D is C's type). ponytail:
-// shuffles, not gfx12's WMMA; WMMA (16x16 tiles) when GEMM speed matters.
+// B (8 lanes) by shuffles and sums in float: 24 shuffles, 16 FMAs. A, B and C may be float, half or bfloat (D is C's type). For what does
+// not fit the matrix units (matrixUnits below).
 static Value *matrixMultiplyAccumulate(IRBuilder<> &b, CallInst *c) {
 	Type *f32 = b.getFloatTy();
 	Value *lane = b.CreateIntrinsic(Intrinsic::amdgcn_mbcnt_lo, {}, {b.getInt32(-1), b.getInt32(0)});
@@ -451,6 +453,288 @@ static Value *matrixMultiplyAccumulate(IRBuilder<> &b, CallInst *c) {
 	for (unsigned e = 0; e < 2; e++)
 		r = b.CreateInsertElement(r, vt->getElementType()->isFloatTy() ? d[e] : b.CreateFPTrunc(d[e], vt->getElementType()), uint64_t(e));
 	return r;
+}
+
+// Whether the multiply-accumulates stay calls of kMatrixMark through the optimiser, for matrixUnits(); false: spelled out as above.
+static bool gMatrixUnits = false;
+static const char kMatrixMark[] = "rdna4.mma8";
+static const char kNotForUnits[] = "not for the matrix units";   // compile()'s answer: again, with gMatrixUnits off
+
+// The multiply-accumulate as a call of kMatrixMark on each lane's own two elements of A, B and C (C and the result as float).
+static Value *matrixMark(IRBuilder<> &b, CallInst *c) {
+	Value *x[3];
+	for (unsigned i = 0; i < 3; i++)
+		x[i] = b.CreateShuffleVector(c->getArgOperand(i), ArrayRef<int>{0, 1});
+	auto *f2 = FixedVectorType::get(b.getFloatTy(), 2);
+	x[2] = b.CreateFPExt(x[2], f2);   // (as it is when it is float already)
+	auto name = [](Type *t) { return t->getScalarType()->isHalfTy() ? ".f16" : t->getScalarType()->isBFloatTy() ? ".bf16" : ".f32"; };
+	Module &m = *c->getModule();
+	FunctionCallee f = m.getOrInsertFunction((kMatrixMark + Twine(name(x[0]->getType())) + name(x[1]->getType())).str(), f2, x[0]->getType(),
+	                                         x[1]->getType(), f2);
+	auto *fn = cast<Function>(f.getCallee());
+	fn->setMemoryEffects(MemoryEffects::none());
+	for (Attribute::AttrKind k : {Attribute::Convergent, Attribute::NoUnwind, Attribute::WillReturn, Attribute::NoCallback, Attribute::NoFree})
+		fn->addFnAttr(k);
+	auto *vt = cast<FixedVectorType>(c->getType());
+	Value *r = b.CreateFPTrunc(b.CreateCall(f, x), FixedVectorType::get(vt->getElementType(), 2));
+	SmallVector<int, 64> wide(vt->getNumElements(), PoisonMaskElem);
+	wide[0] = 0;
+	wide[1] = 1;
+	return b.CreateShuffleVector(r, wide);
+}
+
+// The marked multiply-accumulates of an optimised kernel on gfx12's matrix units: V_WMMA_F32_16X16X16_F16 / _BF16 does D = A x B + C on
+// 16x16 matrices of a whole wave of 32 (RDNA4 ISA 7.12), here two by two tiles of 8x8 and two steps of depth at a time. For a GEMM's shape
+// only (MLX's steel kernels): a block that loops onto itself, whose multiplies are every row tile with every column tile, A and B
+// widened from half or bfloat (the units take no float), the sums kept in the loop's phis. False, nothing changed that counts, for
+// anything else.
+//
+// The matrices change layout on the way. Metal's: lane bits 4..0 = r2 c2 r1 r0 c1, the lane's two elements c0. The units number rows,
+// columns and depth freely as long as A, B and C agree, so the numbering is the one with the fewest moves:
+//   A: lane = k2 r2 r1 r0 t (t: which row tile), dword = step k1, half k0
+//   B: lane = k2 c2 u c0 c1 (u: which column tile), dword = step k1, half k0
+//   C: lane = r2 c2 u c0 c1, VGPR = r1 r0 t
+// B and C stay within their row of 16 lanes; A crosses once.
+static bool matrixUnitsLoop(ArrayRef<CallInst *> marks) {
+	BasicBlock *loop = marks[0]->getParent();
+	Function &k = *loop->getParent();
+	auto *br = dyn_cast<BranchInst>(loop->getTerminator());
+	if (!br || !br->isConditional() || (br->getSuccessor(0) == loop) == (br->getSuccessor(1) == loop))
+		return false;
+	BasicBlock *exit = br->getSuccessor(br->getSuccessor(0) == loop);
+
+	// The chains: a sum's multiplies in order, each one's C the result of the one before.
+	struct Chain { SmallVector<Value *, 4> a, b; PHINode *in = nullptr, *out = nullptr; };
+	SmallVector<Chain, 32> chains;
+	size_t steps = 0;
+	for (CallInst *c : marks) {
+		auto *phi = dyn_cast<PHINode>(c->getArgOperand(2));
+		if (!phi)
+			continue;
+		if (phi->getParent() != loop || !phi->hasOneUse())
+			return false;
+		Chain ch;
+		ch.in = phi;
+		for (CallInst *at = c;; ) {
+			ch.a.push_back(at->getArgOperand(0));
+			ch.b.push_back(at->getArgOperand(1));
+			if (at->hasOneUse())
+				if (auto *next = dyn_cast<CallInst>(*at->user_begin()); next && is_contained(marks, next) && next->getArgOperand(2) == at) {
+					at = next;
+					continue;
+				}
+			if (phi->getIncomingValueForBlock(loop) != at || any_of(at->users(), [&](User *u) { return u != phi && cast<Instruction>(u)->getParent() == loop; }))
+				return false;
+			// out of the loop through one phi of its exit: made here where only the loop leads there (an unrolled loop's rest follows it)
+			for (User *u : at->users())
+				if (auto *out = dyn_cast<PHINode>(u); out && out->getParent() == exit)
+					ch.out = out;
+			if (ch.out ? !at->hasNUses(2) : exit->getSinglePredecessor() != loop)
+				return false;
+			if (!ch.out) {
+				ch.out = PHINode::Create(at->getType(), 1, "", exit->begin());
+				at->replaceUsesOutsideBlock(ch.out, loop);
+				ch.out->addIncoming(at, loop);
+			}
+			break;
+		}
+		steps += ch.a.size();
+		chains.push_back(std::move(ch));
+	}
+	SmallVector<SmallVector<Value *, 4>, 8> rows, cols;
+	std::map<std::pair<size_t, size_t>, Chain *> tile;
+	auto place = [](SmallVectorImpl<SmallVector<Value *, 4>> &list, const SmallVector<Value *, 4> &key) {
+		const size_t at = find(list, key) - list.begin();
+		if (at == list.size())
+			list.push_back(key);
+		return at;
+	};
+	for (Chain &ch : chains) {
+		const size_t r = place(rows, ch.a), c = place(cols, ch.b);
+		tile[{r, c}] = &ch;
+	}
+	const size_t depth = chains.empty() ? 0 : chains[0].a.size();
+	if (steps != marks.size() || tile.size() != chains.size() || rows.size() * cols.size() != chains.size() || rows.size() % 2 || cols.size() % 2 ||
+	    any_of(chains, [&](const Chain &ch) { return ch.a.size() != depth; }))
+		return false;
+
+	IRBuilder<> b(k.getContext());
+	Type *i32 = b.getInt32Ty(), *small = nullptr;
+	// a lane's two elements of a tile as one dword of the type they were widened from; null when they were not
+	auto narrow = [&](Value *v) -> Value * {
+		Value *h[2];
+		for (unsigned e = 0; e < 2; e++) {
+			Value *x = findScalarElement(v, e);
+			if (x && x->getType()->isFloatTy())
+				x = isa<FPExtInst>(x) ? cast<FPExtInst>(x)->getOperand(0) : nullptr;
+			if (!x || !(x->getType()->isHalfTy() || x->getType()->isBFloatTy()) || (small && small != x->getType()))
+				return nullptr;
+			small = x->getType();
+			h[e] = x;
+		}
+		Value *p = b.CreateInsertElement(PoisonValue::get(FixedVectorType::get(small, 2)), h[0], uint64_t(0));
+		return b.CreateBitCast(b.CreateInsertElement(p, h[1], uint64_t(1)), i32);
+	};
+	b.SetInsertPoint(k.getEntryBlock().getFirstInsertionPt());
+	Value *lane = b.CreateIntrinsic(Intrinsic::amdgcn_mbcnt_lo, {}, {b.getInt32(-1), b.getInt32(0)});
+	auto bit = [&](unsigned n) { return b.CreateICmpNE(b.CreateAnd(lane, 1u << n), b.getInt32(0)); };
+	Value *const set[2] = {bit(0), bit(1)}, *const across = b.CreateXor(bit(4), bit(3));
+	Value *const halves = b.CreateSelect(set[1], b.getInt32(0x03020706), b.getInt32(0x05040100));   // V_PERM_B32: bytes 0-3 own, 4-7 the other lane's
+
+	// lanes that differ in bit n (0-2) swap: x of the other one, or `old` in the lanes the bank mask leaves out
+	auto other = [&](Value *x, unsigned n, Value *old, unsigned banks) {
+		return b.CreateIntrinsic(Intrinsic::amdgcn_update_dpp, {i32}, {old, x, b.getInt32(0x160 | 1u << n), b.getInt32(15), b.getInt32(banks), b.getFalse()});
+	};
+	// lane bit n and the bit that tells x0 from x1 change places (its own inverse)
+	auto exchange = [&](Value *&x0, Value *&x1, unsigned n) {
+		Value *y0, *y1;
+		if (n == 2) {   // a bank of the bank mask is four lanes in a row (ISA 7.9): one move each
+			y0 = other(x1, n, x0, 0xa);
+			y1 = other(x0, n, x1, 0x5);
+		} else {
+			y0 = b.CreateSelect(set[n], other(x1, n, PoisonValue::get(i32), 15), x0);
+			y1 = b.CreateSelect(set[n], x1, other(x0, n, PoisonValue::get(i32), 15));
+		}
+		x0 = y0;
+		x1 = y1;
+	};
+	auto *f2 = FixedVectorType::get(b.getFloatTy(), 2), *f8 = FixedVectorType::get(b.getFloatTy(), 8);
+	// C from Metal's layout (four tiles, t * 2 + u) to the units'
+	auto toUnits = [&](ArrayRef<Value *> c) -> Value * {
+		if (all_of(c, [](Value *v) { return isa<Constant>(v) && cast<Constant>(v)->isNullValue(); }))
+			return Constant::getNullValue(f8);
+		Value *x[8], *w = PoisonValue::get(FixedVectorType::get(i32, 8));
+		for (unsigned i = 0; i < 8; i++)
+			x[i] = b.CreateBitCast(b.CreateExtractElement(c[i / 2], uint64_t(i % 2)), i32);
+		for (unsigned t = 0; t < 2; t++) {
+			for (unsigned e = 0; e < 2; e++)
+				exchange(x[t * 4 + e], x[t * 4 + 2 + e], 2);   // u and r1
+			for (unsigned r1 = 0; r1 < 2; r1++)
+				exchange(x[t * 4 + r1 * 2], x[t * 4 + r1 * 2 + 1], 1);   // c0 and r0
+			for (unsigned r = 0; r < 4; r++)
+				w = b.CreateInsertElement(w, x[t * 4 + r], uint64_t(r * 2 + t));
+		}
+		return b.CreateBitCast(w, f8);
+	};
+	auto fromUnits = [&](Value *w, MutableArrayRef<Value *> c) {
+		for (unsigned t = 0; t < 2; t++) {
+			Value *x[4];
+			for (unsigned r = 0; r < 4; r++)
+				x[r] = b.CreateBitCast(b.CreateExtractElement(w, uint64_t(r * 2 + t)), i32);
+			for (unsigned r1 = 0; r1 < 2; r1++)
+				exchange(x[r1 * 2], x[r1 * 2 + 1], 1);
+			for (unsigned e = 0; e < 2; e++)
+				exchange(x[e], x[2 + e], 2);
+			for (unsigned u = 0; u < 2; u++) {
+				Value *v = PoisonValue::get(f2);
+				for (unsigned e = 0; e < 2; e++)
+					v = b.CreateInsertElement(v, b.CreateBitCast(x[u * 2 + e], b.getFloatTy()), uint64_t(e));
+				c[t * 2 + u] = v;
+			}
+		}
+	};
+
+	// A and B, two steps at a time (an odd last one with zeros)
+	b.SetInsertPoint(loop->getTerminator());
+	auto gather = [&](SmallVectorImpl<SmallVector<Value *, 4>> &tiles, size_t at, size_t step, bool isA) -> Value * {
+		Value *w = PoisonValue::get(FixedVectorType::get(i32, 4));
+		for (unsigned s = 0; s < 2; s++) {
+			Value *x[2] = {b.getInt32(0), b.getInt32(0)};
+			if (step + s < depth)
+				for (unsigned t = 0; t < 2; t++)
+					if (!(x[t] = narrow(tiles[at + t][step + s])))
+						return nullptr;
+			exchange(x[0], x[1], isA ? 0 : 2);   // A: t and k1; B: u and k1
+			for (unsigned k1 = 0; k1 < 2; k1++) {
+				if (isA) {   // lane bits 4 and 3 change places: the lanes where they differ read the other row
+					Value *y = b.CreateIntrinsic(Intrinsic::amdgcn_permlanex16, {i32}, {PoisonValue::get(i32), x[k1], b.getInt32(0xfedcba98u),
+					                                                                b.getInt32(0x76543210u), b.getTrue(), b.getFalse()});
+					x[k1] = b.CreateSelect(across, y, x[k1]);
+				} else {   // c0 and k0: the halves of lanes that differ in bit 1
+					x[k1] = b.CreateIntrinsic(Intrinsic::amdgcn_perm, {}, {other(x[k1], 1, PoisonValue::get(i32), 15), x[k1], halves});
+				}
+				w = b.CreateInsertElement(w, x[k1], uint64_t(s * 2 + k1));
+			}
+		}
+		return b.CreateBitCast(w, FixedVectorType::get(small->isHalfTy() ? small : b.getInt16Ty(), 8));   // (bfloat goes as i16)
+	};
+	std::map<std::pair<size_t, size_t>, Value *> as, bs;
+	for (size_t step = 0; step < depth; step += 2) {
+		for (size_t r = 0; r < rows.size(); r += 2)
+			if (!(as[{r, step}] = gather(rows, r, step, true)))
+				return false;
+		for (size_t c = 0; c < cols.size(); c += 2)
+			if (!(bs[{c, step}] = gather(cols, c, step, false)))
+				return false;
+	}
+	const Intrinsic::ID wmma = small->isHalfTy() ? Intrinsic::amdgcn_wmma_f32_16x16x16_f16 : Intrinsic::amdgcn_wmma_f32_16x16x16_bf16;
+	for (size_t r = 0; r < rows.size(); r += 2) {
+		for (size_t c = 0; c < cols.size(); c += 2) {
+			Chain *t[4] = {tile[{r, c}], tile[{r, c + 1}], tile[{r + 1, c}], tile[{r + 1, c + 1}]};
+			// the sums around the loop and out of it in the units' layout: converted where they come from other blocks, and after the loop
+			auto carried = [&](PHINode *Chain::*which) {
+				PHINode *like = t[0]->*which, *w = PHINode::Create(f8, like->getNumIncomingValues(), "", like->getIterator());
+				for (BasicBlock *from : like->blocks()) {
+					if (from == loop)
+						continue;
+					Value *in[4];
+					for (unsigned i = 0; i < 4; i++)
+						in[i] = (t[i]->*which)->getIncomingValueForBlock(from);
+					b.SetInsertPoint(from->getTerminator());
+					w->addIncoming(toUnits(in), from);
+				}
+				return w;
+			};
+			PHINode *in = carried(&Chain::in), *out = carried(&Chain::out);
+			b.SetInsertPoint(loop->getTerminator());
+			Value *d = in;
+			for (size_t step = 0; step < depth; step += 2)
+				d = b.CreateIntrinsic(wmma, {f8, as[{r, step}]->getType()}, {as[{r, step}], bs[{c, step}], d});
+			in->addIncoming(d, loop);
+			out->addIncoming(d, loop);
+			b.SetInsertPoint(exit->getFirstInsertionPt());
+			Value *result[4];
+			fromUnits(out, result);
+			for (unsigned i = 0; i < 4; i++)
+				t[i]->out->replaceAllUsesWith(result[i]);
+		}
+	}
+	for (Chain &ch : chains) {
+		ch.out->eraseFromParent();
+		ch.in->replaceAllUsesWith(PoisonValue::get(f2));
+		ch.in->eraseFromParent();
+	}
+	for (CallInst *c : reverse(marks))
+		c->eraseFromParent();
+	return true;
+}
+
+// An optimised kernel's marked multiplies: its loops on the matrix units where they fit, the rest as shuffles. False when none fitted.
+static bool matrixUnits(Function &k, FunctionAnalysisManager &fam) {
+	MapVector<BasicBlock *, SmallVector<CallInst *, 64>> marks;
+	for (Instruction &i : instructions(k))
+		if (auto *c = dyn_cast<CallInst>(&i); c && c->getCalledFunction() && c->getCalledFunction()->getName().starts_with(kMatrixMark))
+			marks[c->getParent()].push_back(c);
+	bool any = false, left = false;
+	for (auto &[block, calls] : marks) {
+		if (matrixUnitsLoop(calls)) {
+			any = true;
+			continue;
+		}
+		left = true;
+		for (CallInst *c : calls) {
+			IRBuilder<> b(c);
+			c->replaceAllUsesWith(matrixMultiplyAccumulate(b, c));
+			c->eraseFromParent();
+		}
+	}
+	if (any && left) {
+		FunctionPassManager tidy;
+		tidy.addPass(EarlyCSEPass());
+		tidy.addPass(InstCombinePass());
+		tidy.run(k, fam);
+	}
+	return any;
 }
 
 // What AIR leaves in the inlined kernel that AMDGPU does not take, rewritten; the reason when something cannot be.
@@ -1489,7 +1773,7 @@ static std::string legalize(Function &k) {
 			if (!r)
 				return f->getName().str() + " is not supported yet";
 		} else if (name.starts_with("simdgroup_matrix_8x8_multiply_accumulate.")) {
-			r = matrixMultiplyAccumulate(b, c);
+			r = gMatrixUnits ? matrixMark(b, c) : matrixMultiplyAccumulate(b, c);
 		} else if (op.starts_with("simd_") || op == "quad_shuffle_xor" || op == "quad_broadcast") {   // (a quad's xor: index 0-3 keeps the lane in its quad)
 			r = simdOp(b, op, c);
 			if (!r)
@@ -2453,6 +2737,8 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 		split.addPass(InstCombinePass());
 		split.run(*entry, fam);
 	}
+	if (gMatrixUnits && !matrixUnits(*entry, fam))
+		return kNotForUnits;
 	if (!pal) {
 		relaxLocalBarriers(*entry);
 		static const char *const rowsEnv = getenv("RDNA4_AIR2AMDGPU_ROWSHARE");
@@ -3822,7 +4108,25 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 	for (const auto &[idx, arg] : roles)
 		simdArgs |= arg.role == Lane || arg.role == SimdInGroup || arg.role == SimdWidth || arg.role == SimdsInGroup;
 	SmallVector<char, 0> object;
-	if (std::string why = compile(*m, kernel, air, false, object, nullptr, ~0u, ~0u, nullptr, !simdArgs); !why.empty())
+	// (compiled twice when the units turn out not to fit, so only where there is half or bfloat to widen)
+	const bool matrices = any_of(*m, [](const Function &f) { return f.getName().starts_with("air.simdgroup_matrix_8x8_multiply_accumulate."); }) &&
+	                      any_of(*m, [](const Function &f) {
+		                      return any_of(instructions(f), [](const Instruction &i) { return isa<FPExtInst>(i) || i.getType()->getScalarType()->is16bitFPTy(); });
+	                      });
+	static const char *const unitsEnv = getenv("RDNA4_AIR2AMDGPU_WMMA");   // 0: never the matrix units
+	std::string why = kNotForUnits;
+	if (matrices && !(unitsEnv && !atoi(unitsEnv))) {
+		std::unique_ptr<Module> copy = CloneModule(*m);
+		gMatrixUnits = true;
+		why = compile(*copy, copy->getFunction(kernel->getName()), copy->getFunction(air->getName()), false, object, nullptr, ~0u, ~0u, nullptr,
+		              !simdArgs);
+		gMatrixUnits = false;
+	}
+	if (!why.empty()) {
+		object.clear();
+		why = compile(*m, kernel, air, false, object, nullptr, ~0u, ~0u, nullptr, !simdArgs);
+	}
+	if (!why.empty())
 		return why;
 	// Link it into a code object (ld.lld -shared), through temporary files: lld's driver reads and writes files.
 	SmallString<128> objPath, elfPath;

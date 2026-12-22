@@ -20,6 +20,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
   (`tools/metal/m3/llvm-dpp-combine.patch`). A 16x16-tiled 2048^3 GEMM on the RX 9070 XT, Private buffers: f32 4.2 -> 6.8
   TFLOP/s, f16 4.6 -> 6.8 (7.6 for the first second, while the card boosts). `RDNA4_AIR2AMDGPU_ROWSHARE=0` turns it off (with
   `RDNA4_SHADER_CACHE=0`, as the shader cache does not see translator switches).
+- **Half-precision matrix multiplies on the card's matrix units.** Metal's `simdgroup_matrix` multiplies, as MLX's GEMM kernels write
+  them, now run as V_WMMA (16x16x16) when A and B are half or bfloat; float inputs stay in shuffles, which the units do not take.
+  MLX on the RX 9070 XT: 3072^3 float16 10.9 -> 21 TFLOP/s and bfloat16 11 -> 22, 4000^3 12 -> 19.5 for both, 4096^3 13.5 -> 15
+  (memory-bound at that stride). `RDNA4_AIR2AMDGPU_WMMA=0` (with `RDNA4_SHADER_CACHE=0`) turns it off.
 - **Metal no longer claims tessellation.** The device answered YES to `supportsTessellation` although patch draws put nothing on
   screen; it now answers NO, so an app that asks can take its other path.
 - **HDCP encrypts the DisplayPort link (opt-in test, `rdna4-hdcp=1`).** HDCP 1.4 failed and HDCP 2.2 authenticated without
