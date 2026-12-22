@@ -5,6 +5,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.5.10 (on `next`, no number yet)
 
+- **A texture let go of right after a blit no longer hangs the card.** Mip levels made on the card, and rows copied from a buffer into
+  a texture in the Mac's memory, were recorded by address only: when the app freed the texture (or the buffer) before they ran, the
+  card read memory that was gone and never came back. One Mixxx launch hung so. Both are now kept until the work is done. Found by
+  @jclsn (#45); the gap is in releases since 0.5.6 too. `test/blit-lifetime-probe.m` checks it; not run on a card yet.
 - **100 and 120 Hz for an LG UltraGear+ at 3440x1440 (#132).** Request timings for its two fast DisplayPort modes in the boot
   display's table; 0.5.10 refused both. The reporter ran 120 Hz with the same timings on a build of their own. Host-tested only.
 - **Metal kernels that reread large Shared buffers run about ten times faster.** Shared memory is the Mac's, so a kernel that goes

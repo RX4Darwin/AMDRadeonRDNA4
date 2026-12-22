@@ -9354,6 +9354,8 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 
 	if (host && from.gpuAddress && offset + bpr * (size.height - 1) + host.bpp * size.width <= from.length &&
 	    !((src | bpr | dst | host.rowBytes | size.width * host.bpp) & 3)) {
+		[_commandBuffer hold:from];   // (the copy keeps their addresses only)
+		[_commandBuffer hold:to];
 		cardRowCopy(_commandBuffer, src, bpr, dst, host.rowBytes, size.width * host.bpp, size.height);
 
 		return;
@@ -9746,6 +9748,10 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 	for (NSUInteger l = 1; l < texture.mipmapLevelCount; l++)
 		if (![t mipLevel:l from:&src to:&dst layout:layout])
 			return NO;
+
+	// The steps keep the levels' addresses only: freed by the app before they ran, the texture's memory was gone under the kernel, whose loads
+	// never came back, and the gfx ring hung (Mixxx, 2026-12-22, PR 45).
+	[_commandBuffer hold:texture];
 
 	for (NSUInteger l = 1; l < texture.mipmapLevelCount; l++) {
 		NSUInteger at = 0;
