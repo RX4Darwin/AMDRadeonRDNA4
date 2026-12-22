@@ -6019,7 +6019,7 @@ static uint32_t readCopyMargin(void)
 - (NSError *)gpuBarrier:(const RDNA4Copy *)copies count:(uint32_t)count fresh:(BOOL)fresh;   // fresh: the caches invalidated before the copies
 - (NSError *)gpuBarrier:(const RDNA4Copy *)copies count:(uint32_t)count fresh:(BOOL)fresh flushAfter:(BOOL)flushAfter;
 // The same, every copy's source in memory of the CPU's (an upload): its DMA reads the source past the L2, so no L2 line of what the CPU
-// wrote can be stale, and the L2's lines of the destinations stay.
+// wrote can be stale and the L2 is not invalidated before the copies.
 - (NSError *)gpuBarrier:(const RDNA4Copy *)copies count:(uint32_t)count fresh:(BOOL)fresh flushAfter:(BOOL)flushAfter uploads:(BOOL)uploads;
 // A kernel on the gfx ring behind the draws before it, not waited for (GL apps, or RDNA4_RINGDISPATCH=1)
 - (BOOL)canDispatchOnRing:(const rdna4_program_t *)k;
@@ -12756,8 +12756,8 @@ static void padSlot(uint32_t *page, uint32_t n)
 }
 
 // An IB of its own in the next slot, as the PV host's rowsOnCard: its idle barrier (RELEASE_MEM of a new sequence number with the colour
-// caches flushed and the L2 written back, end of pipe: after every draw before; WAIT_REG_MEM for it), then DMA_DATA through the L2 (CP_SYNC
-// on the last: the CP goes on once it is copied); the next draw's ACQUIRE_MEM invalidates the shader caches. Waiting instead for the last
+// caches flushed and the L2 written back, end of pipe: after every draw before; WAIT_REG_MEM for it), then DMA_DATA (CP_SYNC on
+// the last: the CP goes on once it is copied) and an ACQUIRE_MEM, as the DMA writes past the L2. Waiting instead for the last
 // draw's own stream fence word hung the ring within seconds (2026-11-20, cause not found). On the CPU (a drain, then 33 MB a 4K target), it
 // was most of WindowServer's frame time.
 - (NSError *)gpuBarrier:(const RDNA4Copy *)copies count:(uint32_t)count
@@ -12784,9 +12784,8 @@ static void padSlot(uint32_t *page, uint32_t n)
 		return rdna4Error(@"a copy or fill on the card without the device's gfx buffers", 0);
 	static uint32_t ib[RDNA4_TRIRUN_PAGE / 4];
 	uint32_t n = ((_lastFence || _batchCount) && !_gpuIdleSynced) ? [self idleBarrier:ib] : 0;
-	// An upload's source is the CPU's memory, read past the L2 (SRC_SEL 0): no L2 line of it can be stale, so the L2's lines of the
-	// destinations stay (the DMA writes through it), and only the shader caches are invalidated after the copies (below). A whole-L2 flush
-	// a batch instead cost 600-1200 of Geekbench 7's Managed uploads a subtest (2026-12-12). RDNA4_UPLOAD_SRC_HOST=0: as before.
+	// An upload's source is the CPU's memory, read past the L2 (SRC_SEL 0): no L2 line of it can be stale, so the L2 is not invalidated
+	// before the copies, only after them (below). RDNA4_UPLOAD_SRC_HOST=0: before them too.
 	static const char *const srcHostEnv = getenv("RDNA4_UPLOAD_SRC_HOST");
 	const bool srcHost = uploads && !(srcHostEnv && srcHostEnv[0] && !atoi(srcHostEnv));
 	if (fresh && count) {   // ACQUIRE_MEM as a draw run's first: what the CPU wrote since is not read from stale L2 lines
@@ -12816,13 +12815,16 @@ static void padSlot(uint32_t *page, uint32_t n)
 		n += 7;
 		at += len;
 	}
-	if (count && !flushAfter) {
+	if (count) {
+		// The shader caches and the L2 invalidated: the CP's DMA writes past the L2 on GFX12 (DST_SEL 3 means the MALL, Mesa's
+		// cp_dma_use_L2 is false), so a line of the destination that a kernel had read stayed, and the next kernel read the old bytes
+		// (a fill after a read, issue 114). The compute run after this does not invalidate again.
 		if (n + 8 > sizeof ib / 4 - 1)
 			return rdna4Error([NSString stringWithFormat:@"%u copies on the card: no room for post-DMA cache invalidation", count], 0);
-		// Invalidate shader L0/L1/GL1 (GLI/GLM/GLK/GLV/GL1) after CP_DMA writes through L2 so subsequent draws/dispatches do not read stale L1 lines.
-		const uint32_t postAcquire[8] = { 0xc0065800u, 0, 0xffffffffu, 0x00ffffffu, 0, 0, 0x0000000au, 0x000003b1u };
+		const uint32_t postAcquire[8] = { 0xc0065800u, 0, 0xffffffffu, 0x00ffffffu, 0, 0, 0x0000000au, 0x0000c3b1u };
 		memcpy(ib + n, postAcquire, sizeof postAcquire);
 		n += 8;
+		[self noteComputeL2Invalidated];
 	}
 	if (flushAfter && count) {
 		if (n + 15 > sizeof ib / 4 - 1)

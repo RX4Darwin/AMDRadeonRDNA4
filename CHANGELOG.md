@@ -31,6 +31,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Small compute jobs finish sooner.** The kext looks for a finished job every microsecond for the first 20, instead of every 10, and
   a command buffer of many small dispatches gives an idle card its first 16 while the rest are still being built. One 4 MiB copy in a
   kernel takes 19 µs instead of 28, a hundred of them run at 2480 GB/s instead of 2390.
+- **A kernel no longer reads old data after a fill.** `fillBuffer` on a Private buffer that a kernel had just read left the old bytes in
+  the GPU's L2 cache, and the next kernel read those: all of them up to 1 MiB, most at 4 MiB. The card's copy engine writes past that
+  cache on RDNA4, and the driver assumed it did not. Found and measured by @LuisFellp (#114). `mtlprobe stalel2` checks fills,
+  uploads, copies and Managed buffers.
 - **Metal no longer claims tessellation.** The device answered YES to `supportsTessellation` although patch draws put nothing on
   screen; it now answers NO, so an app that asks can take its other path.
 - **HDCP encrypts the DisplayPort link (opt-in test, `rdna4-hdcp=1`).** HDCP 1.4 failed and HDCP 2.2 authenticated without

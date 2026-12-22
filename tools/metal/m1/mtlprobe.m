@@ -558,6 +558,86 @@ static void matrix(id<MTLDevice> d, id<MTLCommandQueue> q) {
 		exit(1);
 }
 
+// A kernel's reads after a blit wrote memory the kernel had just read: the CP's DMA goes past the L2 on GFX12, and the L2's lines of the
+// destination were left in place, so the kernel read the old values (issue 114, 2026-12-22). A fill, an upload and a copy, in one command
+// buffer and over two.
+static void staleL2(id<MTLDevice> d, id<MTLCommandQueue> q) {
+	NSError *err = nil;
+	id<MTLLibrary> lib = [d newLibraryWithSource:@"kernel void rd(device const uint *a [[buffer(0)]], device uint *b [[buffer(1)]], uint i [[thread_position_in_grid]]) { b[i] = a[i]; }"
+	                                     options:nil error:&err];
+	id<MTLComputePipelineState> p = lib ? [d newComputePipelineStateWithFunction:[lib newFunctionWithName:@"rd"] error:&err] : nil;
+	if (!p) {
+		OUT("stalel2: NOT RUN (%s)", err.localizedDescription.UTF8String);
+		return;
+	}
+	int bad = 0;
+	const char *const names[] = {"fill", "upload", "copy", "didModifyRange"};
+	for (int how = 0; how < 7; how++) {   // the first three, then all four with a command buffer of its own for each step
+		const int what = how % 3 + (how == 6 ? 3 : 0);
+		for (size_t bytes = 4 << 10; bytes <= 4 << 20; bytes *= 32) {
+			id<MTLBuffer> a = [d newBufferWithLength:bytes options:what == 3 ? MTLResourceStorageModeManaged : MTLResourceStorageModePrivate], other = [d newBufferWithLength:bytes options:MTLResourceStorageModePrivate];
+			id<MTLBuffer> up = [d newBufferWithLength:bytes options:MTLResourceStorageModeShared], warm = [d newBufferWithLength:bytes options:MTLResourceStorageModePrivate];
+			id<MTLBuffer> out = [d newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+			size_t stale = 0;
+			for (int round = 0; round < 8; round++) {
+				const uint8_t before = 0x10 + round, after = 0x80 + round;
+				memset(up.contents, after, bytes);
+				__block id<MTLCommandBuffer> cb = [q commandBuffer];
+				__block id<MTLCommandBuffer> last = nil;
+				void (^step)(void) = ^{
+					if (how >= 3)
+						[cb commit], last = cb, cb = [q commandBuffer];
+				};
+				void (^read)(id<MTLBuffer>) = ^(id<MTLBuffer> to) {
+					id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+					[e setComputePipelineState:p];
+					[e setBuffer:a offset:0 atIndex:0];
+					[e setBuffer:to offset:0 atIndex:1];
+					[e dispatchThreads:MTLSizeMake(bytes / 4, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+					[e endEncoding];
+				};
+				id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+				[b fillBuffer:a range:NSMakeRange(0, bytes) value:before];
+				[b fillBuffer:other range:NSMakeRange(0, bytes) value:after];
+				[b endEncoding];
+				step();
+				read(warm);
+				step();
+				if (what == 3) {
+					[last waitUntilCompleted];
+					memset(a.contents, after, bytes);
+					[a didModifyRange:NSMakeRange(0, bytes)];
+				} else {
+					b = [cb blitCommandEncoder];
+					if (what == 0)
+						[b fillBuffer:a range:NSMakeRange(0, bytes) value:after];
+					else
+						[b copyFromBuffer:what == 1 ? up : other sourceOffset:0 toBuffer:a destinationOffset:0 size:bytes];
+					[b endEncoding];
+				}
+				step();
+				read(warm);   // (not into Shared memory: a kernel that touches it has the L2 flushed before it)
+				step();
+				b = [cb blitCommandEncoder];
+				[b copyFromBuffer:warm sourceOffset:0 toBuffer:out destinationOffset:0 size:bytes];
+				[b endEncoding];
+				[cb commit];
+				[cb waitUntilCompleted];
+				for (size_t i = 0; i < bytes; i++)
+					stale += ((const uint8_t *)out.contents)[i] != after;
+			}
+			if (stale) {
+				bad++;
+				OUT("stalel2: %s of %zu KiB%s: %.1f %% of the bytes read after it are old", names[what], bytes >> 10,
+				    how >= 3 ? ", a command buffer each step" : "", 100.0 * stale / (8.0 * bytes));
+			}
+		}
+	}
+	OUT("stalel2: %d of 21 wrong (0 = kernels read what blits wrote)", bad);
+	if (bad)
+		exit(1);
+}
+
 // Threadgroup-array reads of a value another lane of the same row stored (the translator's ldsRowShare: DPP row shares when the group
 // is 16 wide, LDS otherwise): each thread sums t[l.y * 16 + k] * (k + 1) for k 0-3, what threads 0-3 of its group row stored. Groups 16,
 // 8 and 4 wide: the 8 and 4 wide ones must take the LDS path (a row share there would read another group row's lanes).
@@ -3103,7 +3183,7 @@ int main(int argc, char **argv) {
 	@autoreleasepool {
 		const char *mode = argc > 1 ? argv[1] : "info";
 		if (!strcmp(mode, "all")) {
-			const char *modes[] = {"info", "blit", "compute", "grid", "mix", "two", "twolib", "feat", "bytes", "simd", "render", "tri", "tricol", "vbuf", "drawmodes", "texdraw", "blend", "blendx", "varyings", "texsize", "surfdraw", "manyinst", "viewport", "texlinear", "fragpos", "glyphs", "coverage2", "ctex", "fbfetch", "cube", "dualsrc", "rowshare", "reread", "matrix"};
+			const char *modes[] = {"info", "blit", "compute", "grid", "mix", "two", "twolib", "feat", "bytes", "simd", "render", "tri", "tricol", "vbuf", "drawmodes", "texdraw", "blend", "blendx", "varyings", "texsize", "surfdraw", "manyinst", "viewport", "texlinear", "fragpos", "glyphs", "coverage2", "ctex", "fbfetch", "cube", "dualsrc", "rowshare", "reread", "matrix", "stalel2"};
 			for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
 				pid_t pid = fork();
 				if (pid == 0) {
@@ -3645,6 +3725,8 @@ int main(int argc, char **argv) {
 			reread(d, q);
 		else if (!strcmp(mode, "matrix"))
 			matrix(d, q);
+		else if (!strcmp(mode, "stalel2"))
+			staleL2(d, q);
 		else if (!strcmp(mode, "render"))
 			render(d, q);
 		else if (!strcmp(mode, "tri"))
