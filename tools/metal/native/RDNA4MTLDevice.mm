@@ -7912,6 +7912,7 @@ struct DrawReads {   // inline for most draws (a vector's growth was up to three
 // few draws fill (2026-12-21).
 struct DrawStep {
 	RDNA4Draw d;
+	const DrawStep *next = nullptr;   // the draw recorded after it by the same encoder (alive while this one runs: both are the command buffer's)
 	DrawReads reads;
 	std::vector<uint32_t> levels;
 	DrawStep()
@@ -7923,35 +7924,47 @@ struct DrawStep {
 };
 
 // The recorded draws' memory, kept for the next ones, the last freed first: 10,000 draws of 3.6 KB made and freed a command buffer had
-// malloc give the pages back and fault them in again. At most kSteps (60 MB) kept.
+// malloc give the pages back and fault them in again. Draws are recorded on one thread while another gives finished ones back: those go
+// onto a list of their own without a lock, which the recording side takes whole when its own is empty. At most 2 x kSteps (60 MB) kept.
 template <typename T> struct StepPool {
 	using value_type = T;
 	StepPool() = default;
 	template <typename U> StepPool(const StepPool<U> &) {}
 	template <typename U> bool operator==(const StepPool<U> &) const { return true; }
 	template <typename U> bool operator!=(const StepPool<U> &) const { return false; }
-	enum { kSteps = 16384 };
-	static inline os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
-	static inline void *first = nullptr;   // each free block's first word: the next
-	static inline uint32_t kept = 0;
+	enum { kSteps = 8192 };
+	struct Free { Free *next; };
+	static inline os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;   // of `ours`
+	static inline Free *ours = nullptr;
+	alignas(128) static inline std::atomic<Free *> returned { nullptr };
+	static inline std::atomic<uint32_t> returnedCount { 0 };
 	T *allocate(size_t n)
 	{
+		if (n != 1)
+			return std::allocator<T>().allocate(n);
 		os_unfair_lock_lock(&lock);
-		void *at = n == 1 ? first : nullptr;
-		if (at)
-			first = *(void **)at, kept--;
+		if (!ours && returned.load(std::memory_order_relaxed)) {
+			returnedCount.store(0, std::memory_order_relaxed);
+			ours = returned.exchange(nullptr, std::memory_order_acquire);
+		}
+		Free *at = ours;
+		if (at) {
+			ours = at->next;
+			for (size_t line = 0; ours && line < sizeof(T); line += 64)   // (the next draw's, by then in the cache)
+				__builtin_prefetch((char *)ours + line, 1);
+		}
 		os_unfair_lock_unlock(&lock);
-		return at ? (T *)at : std::allocator<T>().allocate(n);
+		return at ? (T *)at : std::allocator<T>().allocate(1);
 	}
 	void deallocate(T *at, size_t n)
 	{
-		os_unfair_lock_lock(&lock);
-		const bool keep = n == 1 && kept < kSteps;
-		if (keep)
-			*(void **)at = first, first = at, kept++;
-		os_unfair_lock_unlock(&lock);
-		if (!keep)
+		if (n != 1 || returnedCount.fetch_add(1, std::memory_order_relaxed) >= kSteps) {
 			std::allocator<T>().deallocate(at, n);
+			return;
+		}
+		Free *f = (Free *)at;
+		f->next = returned.load(std::memory_order_relaxed);
+		while (!returned.compare_exchange_weak(f->next, f, std::memory_order_release, std::memory_order_relaxed)) {}
 	}
 };
 
@@ -7962,6 +7975,7 @@ template <typename T> struct StepPool {
 	// whose vertex shader writes [[render_target_array_index]] draws once into each layer (RDNA4_MTLC_TABLE_LAYER)
 	RDNA4MTLTexture *_layered[8];
 	NSUInteger _layeredLevel[8], _layerCount;
+	DrawStep *_lastStep;   // its last recorded draw (for DrawStep::next only)
 	RDNA4MTLRenderPipeline *_pipeline;
 	uint64_t _addresses[2][kTableBuffers];
 	uint32_t _vertexStrides[kTableBuffers];
@@ -8472,6 +8486,9 @@ template <typename T> struct StepPool {
 		// One allocation: kept in a command buffer's store of 16-step blocks (53 KB each, outside malloc's small zone) instead, OpenMW ran
 		// 8 % slower (2026-12-03).
 		const std::shared_ptr<DrawStep> step = std::allocate_shared<DrawStep>(StepPool<DrawStep>());
+		if (_lastStep)
+			_lastStep->next = step.get();
+		_lastStep = step.get();
 		RDNA4Draw &d = step->d;
 		const uint32_t *pipelineVs = _pipeline ? _pipeline.vs : nullptr, *pipelinePs = _pipeline ? _pipeline.ps : nullptr;
 		d.type = (uint32_t)type, d.start = (uint32_t)start, d.count = (uint32_t)count, d.instances = (uint32_t)instances;
@@ -8678,6 +8695,12 @@ template <typename T> struct StepPool {
 			// draw's own target, read as a texture (Core Animation's backdrops), is read from a copy the card makes (the PV host's staged copy);
 			// read in place while drawn, WindowServer's first native frames hung the gfx ring (2026-11-20).
 			RDNA4Draw &dd = step->d;   // (run once: changed in place)
+			if (const char *next = (const char *)step->next) {   // (recorded thousands of draws ago: out of the cache by now)
+				for (size_t line = 0; line < offsetof(RDNA4Draw, textures) + 64; line += 64)
+					__builtin_prefetch(next + line);
+				for (size_t line = offsetof(RDNA4Draw, samplers); line < sizeof(DrawStep); line += 64)
+					__builtin_prefetch(next + line);
+			}
 			static const BOOL tinyScissor = getenv("RDNA4_TINYSCISSOR") != nullptr;   // (diagnostic) a pixel a draw: what the card's shading costs
 			if (tinyScissor)
 				dd.scissor[2] = dd.scissor[3] = dd.covered[2] = dd.covered[3] = 1;
@@ -9954,6 +9977,21 @@ static BOOL drawnBeforeScheduled(void)
 	return on;
 }
 
+// Many recorded draws released on a queue of their own: 10,000 took 0.45 ms, which the command buffer's completion waited for.
+static void letGoLater(NSMutableArray<RDNA4Op> *__strong &ops)
+{
+	enum { kMany = 256 };
+	static dispatch_queue_t queue = dispatch_queue_create("org.rdna4.letgo", DISPATCH_QUEUE_SERIAL);
+	const NSUInteger count = ops.count;
+	void *last = (void *)CFBridgingRetain(ops);
+
+	ops = nil;
+	if (count >= kMany)
+		dispatch_async_f(queue, last, [](void *array) { CFRelease(array); });
+	else if (last)
+		CFRelease(last);
+}
+
 @implementation RDNA4MTLCommandBuffer {
 	RDNA4MTLCommandQueue *_queue;
 	NSMutableArray<RDNA4Op> *_ops;
@@ -10730,7 +10768,8 @@ static int64_t earlyBacklog(void)
 			RTRACE(60, @"command buffer %@: %lu steps, %lu draws, %lu drawables%@%@", self.label ?: @"-", (unsigned long)self->_ops.count,
 			       (unsigned long)self->_draws.count, (unsigned long)self->_drawables.count, self->_error ? @": " : @"",
 			       self->_error.localizedDescription ?: @"");
-			[self->_ops removeAllObjects];
+			letGoLater(self->_ops);
+			self->_ops = nil;
 			for (id<MTLDrawable> d in self->_drawables)
 				[d present];
 			[self->_drawables removeAllObjects];
@@ -12457,6 +12496,8 @@ static const uint32_t kCodeSlab = 4u << 20, kCodeGrain = 256;   // the hardware'
 - (NSError *)takeSlot:(uint32_t *)slot
 {
 	*slot = _slot++ % kSlots;
+	for (uint32_t at = kMiscUsedFrom, next = _slot % kSlots; at < kMiscUsedTo; at += 64)   // the next draw's tables: 512 slots are more than the cache holds
+		__builtin_prefetch(_miscCpu + (uint64_t)next * kMiscBytes + at, 1);
 	NSError *why = _batchCount && (!*slot || _batchCount >= kBatchSlots) ? [self flushBatch] : nil;
 	if (why)
 		return why;
