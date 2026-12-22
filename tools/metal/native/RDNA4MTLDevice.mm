@@ -7487,14 +7487,14 @@ static NSError *indirectGroups(RDNA4MTLDevice *device, id<MTLBuffer> b, NSUInteg
 }
 
 // A kernel that reads its Shared inputs many times over does so across PCIe: a tiled GEMM's f32 tiles 128 times each, 33 ms where the same
-// kernel takes 2.5 ms from VRAM (metal-bench, 2026-12-22). Its inputs are then copied into VRAM right before it, in order with the
+// kernel takes 2.5 ms from VRAM (metal-bench, 2026-12-22); MLX's 4096^3 multiply 309 ms, 17 with the copies. Its inputs are then copied into VRAM right before it, in order with the
 // work around it, and the kernel reads the copies. Which kernels gain is measured: the first dispatch of a kernel over a given amount is
 // timed as it is; if it took several times what reading its inputs once does, the next is timed with the copies, and the faster way kept.
 // RDNA4_REREAD=0: never copied.
 // ponytail: copied again for every dispatch, also of an input that did not change (nothing tells the driver that the CPU wrote it).
 enum { kRereadUnknown, kRereadTry, kRereadCopy, kRereadDirect };
 struct Reread { int state; uint64_t us; };
-constexpr uint64_t kRereadMin = 1 << 20, kRereadMax = 256 << 20, kRereadThreads = 1 << 18, kHostBytesPerUs = 25000;
+constexpr uint64_t kRereadMin = 1 << 20, kRereadMax = 256 << 20, kRereadThreads = 1 << 14, kHostBytesPerUs = 25000;
 
 static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pipeline, DispatchStep &step, BOOL onQueue, NSError *(^run)(void))
 {
