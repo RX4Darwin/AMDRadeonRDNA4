@@ -560,7 +560,10 @@ Hvað hver mappa og hver frumkóðaskrá er: [docs/index.md](../index.md). Hönn
   #107, #127 og #132).
 - Display Stream Compression (DSC, fyrir skjáhami eins og 3840x2160 á 120, 144 og 240 Hz) virkar aðeins á DisplayPort-ræsiskjánum,
   á fyrsta DisplayPort-tengi kortsins, með OpenCore-stjórnborðið (console) í sömu stærð og skjáhamurinn. 4K á 240 Hz getur vantað
-  þegar annar skjár er tengdur. DSC virkar ekki á öðrum skjánum, og ekki eftir að skjárinn er tekinn úr sambandi meðan það er í gangi.
+  þegar annar skjár er tengdur. DSC virkar ekki á öðrum skjánum.
+- DisplayPort-ræsiskjár sem missir rafmagnið, en ekki bara snúruna, helst svartur til og með 0.5.10 þar til skjáhamnum
+  er breytt (lagað fyrir næstu útgáfu). Á Samsung Odyssey G70D virðist HDR á 144 Hz svo upplitað þar til skjárinn hefur
+  sofnað og vaknað aftur.
 - Skjáhamir stærri en OpenCore-stjórnborðið virka á DisplayPort-ræsiskjá aðeins þegar hann er eini tengdi skjárinn. HDMI-ræsiskjár
   helst í stærð stjórnborðsins, nema 4K-skjár á bak við óvirkt DP++-millistykki. Sé `Resolution` í OpenCore stillt á `Max` er
   komist hjá hvoru tveggja.

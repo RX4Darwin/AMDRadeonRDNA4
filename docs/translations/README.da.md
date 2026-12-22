@@ -560,7 +560,10 @@ Hvad hver mappe og kildefil er: [docs/index.md](../index.md). Designnoterne og m
   (som i issues #107, #127 og #132).
 - Display Stream Compression (DSC, til tilstande som 3840x2160 ved 120, 144 og 240 Hz) virker kun på DisplayPort-boot-skærmen,
   på kortets første DisplayPort-stik, med OpenCore-konsollen i tilstandens egen størrelse. 4K ved 240 Hz kan mangle
-  ved siden af en anden skærm. DSC virker ikke på en anden skærm, og heller ikke efter at skærmen er blevet frakoblet, mens den kører.
+  ved siden af en anden skærm. DSC virker ikke på en anden skærm.
+- En DisplayPort-boot-skærm, der mister strømmen og ikke kun sit kabel, forbliver sort til og med 0.5.10, indtil
+  skærmtilstanden ændres (rettet til næste udgivelse). På en Samsung Odyssey G70D ser HDR ved 144 Hz derefter udvasket
+  ud, indtil skærmen har sovet og er vågnet igen.
 - Tilstande større end OpenCore-konsollen virker på en DisplayPort-boot-skærm kun, når den er den eneste tilsluttede skærm.
   En HDMI-boot-skærm forbliver ved konsollens størrelse, undtagen en 4K-skærm bag en passiv DP++-adapter. Med OpenCores
   `Resolution` sat til `Max` undgås begge dele.

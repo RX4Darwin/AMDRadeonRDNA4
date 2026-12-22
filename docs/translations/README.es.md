@@ -563,7 +563,10 @@ GPU paravirtual están en `docs/m0-pvgpu.md` y `docs/m1-stream.md`, las del cont
   en los issues #107, #127 y #132).
 - Display Stream Compression (DSC, para modos como 3840x2160 a 120, 144 y 240 Hz) solo funciona en la pantalla de arranque DisplayPort,
   en el primer conector DisplayPort de la tarjeta, con la consola de OpenCore al tamaño del propio modo. El 4K a 240 Hz puede
-  faltar junto a una segunda pantalla. DSC no funciona en una segunda pantalla, ni después de desconectar el monitor mientras funciona.
+  faltar junto a una segunda pantalla. DSC no funciona en una segunda pantalla.
+- Una pantalla de arranque DisplayPort que se queda sin corriente, no solo sin cable, permanece en negro hasta la 0.5.10
+  inclusive mientras no se cambie su modo de pantalla (corregido para la próxima versión publicada). En un Samsung
+  Odyssey G70D, el HDR a 144 Hz se ve después descolorido hasta que la pantalla entra en reposo y se reactiva.
 - Los modos mayores que la consola de OpenCore funcionan en una pantalla de arranque DisplayPort solo cuando es la única pantalla conectada.
   Una pantalla de arranque HDMI se queda en el tamaño de la consola, salvo un monitor 4K detrás de un adaptador DP++ pasivo. Poner
   `Resolution` de OpenCore en `Max` evita ambas cosas.

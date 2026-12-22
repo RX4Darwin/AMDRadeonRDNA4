@@ -561,7 +561,10 @@ paravirtuellen GPU stehen in `docs/m0-pvgpu.md` und `docs/m1-stream.md`, die zum
   ergänzt (wie in den Issues #107, #127 und #132).
 - Display Stream Compression (DSC, für Modi wie 3840x2160 mit 120, 144 und 240 Hz) funktioniert nur auf dem DisplayPort-Boot-Display,
   am ersten DisplayPort-Anschluss der Karte, mit der OpenCore-Konsole in der Größe des Modus selbst. 4K mit 240 Hz kann neben einem zweiten
-  Display fehlen. DSC funktioniert nicht auf einem zweiten Display und auch nicht, nachdem der Monitor im laufenden Betrieb abgezogen wurde.
+  Display fehlen. DSC funktioniert nicht auf einem zweiten Display.
+- Ein DisplayPort-Boot-Display, das den Strom verliert und nicht nur sein Kabel, bleibt bis einschließlich 0.5.10
+  schwarz, bis sein Anzeigemodus geändert wird (für die nächste Version behoben). Auf einem Samsung Odyssey G70D wirkt
+  HDR bei 144 Hz danach ausgewaschen, bis das Display geschlafen hat und wieder aufgewacht ist.
 - Modi, die größer als die OpenCore-Konsole sind, funktionieren auf einem DisplayPort-Boot-Display nur, wenn es das einzige angeschlossene
   Display ist. Ein HDMI-Boot-Display bleibt bei der Größe der Konsole, außer bei einem 4K-Monitor hinter einem passiven DP++-Adapter. Steht
   `Resolution` in OpenCore auf `Max`, tritt beides nicht auf.

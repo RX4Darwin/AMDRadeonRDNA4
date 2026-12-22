@@ -406,7 +406,8 @@ tools/vm/vm-opencore.sh --kext "$(make -s product-dir VMTEST=1)"/AMDRadeonRDNA4.
 
 - Tahoe에서는 부팅할 때 연결되어 있지 않던 디스플레이를 나중에 꽂아도 켜지지 않는다. 연결한 상태로 재부팅해야 한다. (`rdna4-accelbare=0`은 Tahoe 이전처럼 사용하지 않는 포트를 WindowServer에 보여 준다. Tahoe 이전에는 이렇게 하면 동작하지만, Tahoe에서는 시도해 보지 않았다.)
 - 일부 빠른 DisplayPort 모드는 거부되어 디스플레이가 더 느린 모드에 머문다. DSC를 쓰지 않을 때 부트 디스플레이에는 kext 자체 테이블에 있는 타이밍이 필요하기 때문이다. 모니터 이름과 로그의 `modes:` 줄을 적어 issue를 올리면 모드가 추가된다(예: issue #107, #127, #132).
-- Display Stream Compression(DSC, 120, 144, 240 Hz의 3840x2160 같은 모드용)은 카드의 첫 번째 DisplayPort 커넥터에 연결된 DisplayPort 부트 디스플레이에서, OpenCore 콘솔이 그 모드와 같은 크기일 때만 동작한다. 두 번째 디스플레이가 함께 있으면 240 Hz의 4K가 나타나지 않을 수 있다. DSC는 두 번째 디스플레이에서는 동작하지 않으며, 실행 중에 모니터를 뽑은 뒤에도 동작하지 않는다.
+- Display Stream Compression(DSC, 120, 144, 240 Hz의 3840x2160 같은 모드용)은 카드의 첫 번째 DisplayPort 커넥터에 연결된 DisplayPort 부트 디스플레이에서, OpenCore 콘솔이 그 모드와 같은 크기일 때만 동작한다. 두 번째 디스플레이가 함께 있으면 240 Hz의 4K가 나타나지 않을 수 있다. DSC는 두 번째 디스플레이에서는 동작하지 않는다.
+- DisplayPort 부트 디스플레이는 케이블만 뽑힌 것이 아니라 전원이 끊기면 0.5.10까지는 디스플레이 모드를 바꿀 때까지 검은 화면으로 남는다(다음 릴리스에서 수정됨). Samsung Odyssey G70D에서는 그 뒤 디스플레이가 잠들었다가 깨어날 때까지 144 Hz의 HDR이 뿌옇게 보인다.
 - OpenCore 콘솔보다 큰 모드는 DisplayPort 부트 디스플레이 하나만 연결되어 있을 때만 그 디스플레이에서 동작한다. HDMI 부트 디스플레이는 패시브 DP++ 어댑터 뒤의 4K 모니터를 제외하면 콘솔 크기로 유지된다. OpenCore의 `Resolution`을 `Max`로 설정하면 두 문제를 모두 피할 수 있다.
 - DisplayPort MST(데이지 체인 모니터, MST 허브와 독)를 지원하지 않는다.
 - HDMI 2.1(FRL)을 지원하지 않는다. HDMI는 600 MHz, 즉 60 Hz의 3840x2160까지다.
