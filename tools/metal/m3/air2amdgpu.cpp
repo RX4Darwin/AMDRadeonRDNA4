@@ -2005,8 +2005,9 @@ static void ldsRowShare(Function &k, FunctionAnalysisManager &fam) {
 			continue;
 		StoreInst *st = stores[0];
 		Type *t = st->getValueOperand()->getType();
+		// 32-bit values only: 16-bit ones, widened around each lane read, made the f16 GEMM 22 % slower on the card (2026-12-22)
 		const unsigned elem = t->getPrimitiveSizeInBits() / 8;
-		if ((elem != 2 && elem != 4) || !t->isSingleValueType() || t->isVectorTy() || t->isPointerTy())
+		if (elem != 4 || !t->isSingleValueType() || t->isVectorTy() || t->isPointerTy())
 			continue;
 		// in the store's block, after it and a barrier
 		bool barrier = false, ordered = true;
