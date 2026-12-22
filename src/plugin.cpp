@@ -1228,9 +1228,9 @@ void bootLinkCheck(RDNA4Device &dev) {
 }
 
 // Just powered up, the Samsung G70D took the HDR of a DSC stream for SDR, a washed-out picture, until its input went off and on
-// again (docs/dsc-plan.md); 4 s after its return that was too early. True while the input is off: nothing else is looked at then.
+// again (docs/dsc-plan.md): 7.5 s after its return; 4 s was too early, 6.5 s enough once. True while the input is off: nothing else is looked at then.
 bool bootInputRestart(RDNA4Device &dev) {
-	if (bootDp.restart && bootDp.same > 30 && dev.displayPowerOn) {
+	if (bootDp.restart && bootDp.same > 14 && dev.displayPowerOn) {
 		bootDp.restart = false;
 		bootDp.inputOff = 1500 / kHpdPollMs;
 		FBLOG("dptrain: the boot display's input off for 1.5 s, for its HDR");

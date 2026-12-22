@@ -146,7 +146,7 @@ Samsung at 3840x2160@144 with HDR, boot display, the Lenovo beside it.
   a black screen. The same at 3840x2160@60 without DSC. `bootLinkCheck` (src/plugin.cpp) compares the sink's link with the one
   the stream is made for, 3, 7, 15 and 30 s after the pin returns, and lights the pipe again through `Translator::relit`.
 - **Washed-out HDR on this Samsung (Odyssey G70D).** Lit again at 144 Hz after a power loss with HDR on, it shows HDR frames as SDR:
-  7 of 8 pulls, none of the 1 at 60 Hz. The frame is right (grabbed at 60 Hz: PQ, black at 0) and the packets' registers read as
+  nearly every pull (once it did not), but not the 1 at 60 Hz. The frame is right (grabbed at 60 Hz: PQ, black at 0) and the packets' registers read as
   after a normal switch, where the picture is right. HDR off and on, a mode switch and the monitor's power button do not cure it.
   Its input off and on again (sink to D3 and back) does, once the monitor has been on for a while:
 
@@ -154,10 +154,12 @@ Samsung at 3840x2160@144 with HDR, boot display, the Lenovo beside it.
   |---|---|
   | lit 7 s after the pin's return instead of 3 | right once, washed out once |
   | input off for 1.5 s, 4 s after the return | washed out |
-  | input off for 1.5 to 2 s, 14 to 17 s after the return | right, 2 of 2 |
+  | input off for 1.5 s, about 16 s after the return | right, 2 of 2 |
+  | the same about 10 s after the return | right once |
+  | the same about 7 s after the return | right once |
   | display sleep of 1.2 to 10 s, 32 s or more after the return | right, 3 of 3 |
 
-  So `bootInputRestart` does that about 16 s after the return, when a DSC stream was lit again with HDR on.
+  So `bootInputRestart` does that about 7.5 s after the return, when a DSC stream was lit again with HDR on.
 
 Not run: another monitor plugged in while DSC runs (the kext keeps the first one's capabilities), a power loss during a display
 sleep (checked after the wake).
