@@ -27,7 +27,19 @@
             "value": "%"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%"
+          }
+        },
         "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%"
+          }
+        },
+        "hi": {
           "stringUnit": {
             "state": "translated",
             "value": "%"
@@ -121,10 +133,22 @@
             "value": "%@ (versión de prueba)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (نسخهٔ آزمایشی)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "%@ (préversion)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ (टेस्ट बिल्ड)"
           }
         },
         "is": {
@@ -215,10 +239,22 @@
             "value": "%@ no tiene un zip RELEASE"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نسخهٔ %@ فایل zip از نوع RELEASE ندارد"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "%@ n'a pas de zip RELEASE"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ में RELEASE zip नहीं है"
           }
         },
         "is": {
@@ -309,10 +345,22 @@
             "value": "%@ no es un prefijo de Wine (no hay drive_c/windows/system32 ni user.reg)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ یک prefix برای Wine نیست (drive_c/windows/system32 یا user.reg ندارد)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "%@ n'est pas un préfixe Wine (ni drive_c/windows/system32 ni user.reg)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Wine प्रीफ़िक्स नहीं है (drive_c/windows/system32 या user.reg नहीं है)"
           }
         },
         "is": {
@@ -403,7 +451,19 @@
             "value": "%lld %%"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld %%"
+          }
+        },
         "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld %%"
+          }
+        },
+        "hi": {
           "stringUnit": {
             "state": "translated",
             "value": "%lld %%"
@@ -476,7 +536,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld °C"
+            "value": "⁦%lld °C⁩"
           }
         },
         "da": {
@@ -497,7 +557,19 @@
             "value": "%lld °C"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "⁦%lld °C⁩"
+          }
+        },
         "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld °C"
+          }
+        },
+        "hi": {
           "stringUnit": {
             "state": "translated",
             "value": "%lld °C"
@@ -591,10 +663,22 @@
             "value": "(simulación: no se escribió nada)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(اجرای آزمایشی: چیزی نوشته نشد)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "(simulation : rien n'a été écrit)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "(ड्राई रन: कुछ नहीं लिखा गया)"
           }
         },
         "is": {
@@ -685,10 +769,22 @@
             "value": "el servidor de AMD no entregó amdxcffx64.dll (HTTP %lld); puede que lo hayan retirado"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "سرور AMD فایل amdxcffx64.dll را نداد (HTTP %lld)؛ شاید حذف شده باشد"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "le serveur d'AMD n'a pas fourni amdxcffx64.dll (HTTP %lld) ; il a peut-être été retiré"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AMD के सर्वर ने amdxcffx64.dll नहीं दी (HTTP %lld); हो सकता है उसे हटा दिया गया हो"
           }
         },
         "is": {
@@ -779,10 +875,22 @@
             "value": "AMDRadeonRDNA4 %@ (no se está ejecutando)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AMDRadeonRDNA4 %@ (در حال اجرا نیست)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "AMDRadeonRDNA4 %@ (inactif)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AMDRadeonRDNA4 %@ (चल नहीं रहा)"
           }
         },
         "is": {
@@ -873,10 +981,22 @@
             "value": "Ya está disponible AMDRadeonRDNA4 %@"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AMDRadeonRDNA4 %@ منتشر شد"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "AMDRadeonRDNA4 %@ est disponible"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AMDRadeonRDNA4 %@ उपलब्ध है"
           }
         },
         "is": {
@@ -967,10 +1087,22 @@
             "value": "AMDRadeonRDNA4 no instalado"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AMDRadeonRDNA4 نصب نیست"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "AMDRadeonRDNA4 non installé"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AMDRadeonRDNA4 इंस्टॉल नहीं है"
           }
         },
         "is": {
@@ -1061,10 +1193,22 @@
             "value": "Todo esto se aplica a los juegos iniciados después de un cambio."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "همهٔ این‌ها برای بازی‌هایی اعمال می‌شود که پس از تغییر اجرا شوند."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Tous ces réglages s'appliquent aux jeux lancés après une modification."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ये सभी बदलाव के बाद शुरू किए गए गेम पर लागू होते हैं।"
           }
         },
         "is": {
@@ -1155,7 +1299,19 @@
             "value": "Anti-Lag"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anti-Lag"
+          }
+        },
         "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anti-Lag"
+          }
+        },
+        "hi": {
           "stringUnit": {
             "state": "translated",
             "value": "Anti-Lag"
@@ -1249,10 +1405,22 @@
             "value": "Anti-Lag 2 (juegos Vulkan compatibles)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anti-Lag 2 (بازی‌های Vulkan که از آن پشتیبانی می‌کنند)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Anti-Lag 2 (jeux Vulkan compatibles)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anti-Lag 2 (इसे सपोर्ट करने वाले Vulkan गेम)"
           }
         },
         "is": {
@@ -1343,10 +1511,22 @@
             "value": "Anti-Lag mantiene la CPU de un juego como mucho un fotograma por delante de la tarjeta: los fotogramas aparecen antes tras una entrada. Anti-Lag 2 es para los juegos Vulkan que lo integran (VK_AMD_anti_lag)."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "قابلیت Anti-Lag نمی‌گذارد CPU در بازی بیش از یک فریم از کارت جلو بیفتد: فریم‌ها پس از ورودی زودتر نمایش داده می‌شوند. Anti-Lag 2 برای بازی‌های Vulkan است که آن را در خود دارند (VK_AMD_anti_lag)."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Anti-Lag maintient le CPU d'un jeu au plus une image en avance sur la carte : les images s'affichent plus tôt après une saisie. Anti-Lag 2 est destiné aux jeux Vulkan qui l'intègrent (VK_AMD_anti_lag)."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anti-Lag गेम के CPU को कार्ड से अधिकतम एक फ़्रेम आगे रखता है: इनपुट के बाद फ़्रेम जल्दी दिखते हैं। Anti-Lag 2 उन Vulkan गेम के लिए है जिनमें यह बिल्ट-इन है (VK_AMD_anti_lag)।"
           }
         },
         "is": {
@@ -1437,10 +1617,22 @@
             "value": "Aplicar"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اعمال"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Appliquer"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "लागू करें"
           }
         },
         "is": {
@@ -1531,10 +1723,22 @@
             "value": "Auto (la de la tarjeta)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "خودکار (منحنی خود کارت)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Auto (celle de la carte)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ऑटो (कार्ड का अपना)"
           }
         },
         "is": {
@@ -1625,10 +1829,22 @@
             "value": "Equilibrado (59 %)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "متعادل (59 %)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Équilibré (59 %)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "संतुलित (59 %)"
           }
         },
         "is": {
@@ -1719,10 +1935,22 @@
             "value": "Comprobar ahora"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اکنون بررسی شود"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Vérifier maintenant"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "अभी जाँचें"
           }
         },
         "is": {
@@ -1813,10 +2041,22 @@
             "value": "Elige un prefijo de Wine (la carpeta con drive_c y user.reg)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "یک prefix از Wine انتخاب کنید (پوشهٔ دارای drive_c و user.reg)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Choisissez un préfixe Wine (le dossier contenant drive_c et user.reg)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wine प्रीफ़िक्स चुनें (वह फ़ोल्डर जिसमें drive_c और user.reg हैं)"
           }
         },
         "is": {
@@ -1907,10 +2147,22 @@
             "value": "Elegir…"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "انتخاب…"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Choisir…"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "चुनें…"
           }
         },
         "is": {
@@ -2001,10 +2253,22 @@
             "value": "No se pudo buscar versiones: %@"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بررسی نسخه‌های منتشرشده ممکن نشد: %@"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Impossible de rechercher des versions : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "रिलीज़ की जाँच नहीं हो सकी: %@"
           }
         },
         "is": {
@@ -2095,10 +2359,22 @@
             "value": "No se pudieron guardar los ajustes del ventilador: %@"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نوشتن تنظیمات فن ممکن نشد: %@"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Impossible d'enregistrer les réglages du ventilateur : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "पंखे की सेटिंग लिखी नहीं जा सकीं: %@"
           }
         },
         "is": {
@@ -2189,10 +2465,22 @@
             "value": "Curva personalizada"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "منحنی سفارشی"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Courbe personnalisée"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कस्टम कर्व"
           }
         },
         "is": {
@@ -2283,10 +2571,22 @@
             "value": "Los juegos D3D12 con FSR 3.1 obtienen en su lugar el FSR 4 de AMD, como lo ofrece Proton en Linux, en un Wine que se ejecuta sobre el Vulkan de este controlador con vkd3d-proton. Instalar coloca el amdxc64.dll de Proton y el amdxcffx64.dll de AMD (FSR 4.0.0, 17,8 MB, descargado de AMD) en el prefijo y define allí FSR4_UPGRADE=1. Cierra primero los programas del prefijo."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بازی‌های D3D12 دارای FSR 3.1 به‌جای آن FSR 4 از AMD را می‌گیرند، همان‌طور که Proton در Linux آن را فراهم می‌کند؛ این کار در نسخه‌ای از Wine انجام می‌شود که با vkd3d-proton روی Vulkan این درایور اجرا شود. نصب، فایل amdxc64.dll از Proton و فایل amdxcffx64.dll از AMD (FSR 4.0.0، 17.8 MB، بارگیری از AMD) را در prefix قرار می‌دهد و در آن FSR4_UPGRADE=1 را تنظیم می‌کند. ابتدا برنامه‌های این prefix را ببندید."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Les jeux D3D12 avec FSR 3.1 obtiennent à la place le FSR 4 d'AMD, comme Proton le fait sous Linux, dans un Wine qui tourne sur le Vulkan de ce pilote avec vkd3d-proton. L'installation place l'amdxc64.dll de Proton et l'amdxcffx64.dll d'AMD (FSR 4.0.0, 17,8 MB, téléchargé depuis AMD) dans le préfixe et y définit FSR4_UPGRADE=1. Quittez d'abord les programmes du préfixe."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 3.1 वाले D3D12 गेम को इसके बजाय AMD का FSR 4 मिलता है, जैसे Linux पर Proton देता है, ऐसे Wine में जो vkd3d-proton के साथ इस ड्राइवर के Vulkan पर चलता है। “इंस्टॉल करें” Proton की amdxc64.dll और AMD की amdxcffx64.dll (FSR 4.0.0, 17.8 MB, AMD से डाउनलोड) को प्रीफ़िक्स में रखता है और वहाँ FSR4_UPGRADE=1 सेट करता है। पहले प्रीफ़िक्स के प्रोग्राम बंद करें।"
           }
         },
         "is": {
@@ -2377,10 +2677,22 @@
             "value": "Descargando %@…"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "در حال بارگیری %@…"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Téléchargement de %@…"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ डाउनलोड किया जा रहा है…"
           }
         },
         "is": {
@@ -2471,10 +2783,22 @@
             "value": "Controlador"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "درایور"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Pilote"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ड्राइवर"
           }
         },
         "is": {
@@ -2565,10 +2889,22 @@
             "value": "FSR 4 en juegos de Windows con Wine"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FSR 4 در بازی‌های Windows زیر Wine"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "FSR 4 dans les jeux Windows sous Wine"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wine में Windows गेम के लिए FSR 4"
           }
         },
         "is": {
@@ -2659,10 +2995,22 @@
             "value": "Ventilador"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فن"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Ventilateur"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "पंखा"
           }
         },
         "is": {
@@ -2753,7 +3101,19 @@
             "value": "Fans"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fans"
+          }
+        },
         "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fans"
+          }
+        },
+        "hi": {
           "stringUnit": {
             "state": "translated",
             "value": "Fans"
@@ -2847,10 +3207,22 @@
             "value": "Frecuencia GPU"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فرکانس GPU"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Fréquence GPU"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GPU क्लॉक"
           }
         },
         "is": {
@@ -2941,7 +3313,19 @@
             "value": "Gadget"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gadget"
+          }
+        },
         "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gadget"
+          }
+        },
+        "hi": {
           "stringUnit": {
             "state": "translated",
             "value": "Gadget"
@@ -3035,10 +3419,22 @@
             "value": "Los juegos que dibujan por debajo de la resolución de la pantalla se escalan con FSR 1 en lugar de estirarse; una escala de renderizado les hace dibujar menos píxeles para obtener más fotogramas (desactívala para un juego que entonces se dibuje con un tamaño incorrecto)."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بازی‌هایی که با وضوحی کمتر از وضوح صفحه ترسیم می‌کنند، به‌جای کشیده شدن با FSR 1 افزایش مقیاس داده می‌شوند؛ مقیاس رندر باعث می‌شود پیکسل‌های کمتری ترسیم کنند تا فریم بیشتری بدهند (اگر بازی‌ای با آن در اندازهٔ نادرست ترسیم شد، برای آن خاموشش کنید)."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Les jeux rendus en dessous de la résolution de l'écran sont mis à l'échelle avec FSR 1 au lieu d'être étirés ; une échelle de rendu leur fait dessiner moins de pixels pour plus d'images (désactivez-la pour un jeu qui s'affiche alors à la mauvaise taille)."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "स्क्रीन के रिज़ॉल्यूशन से नीचे ड्रॉ होने वाले गेम स्ट्रेच किए जाने के बजाय FSR 1 से अपस्केल किए जाते हैं; रेंडर स्केल से वे ज़्यादा फ़्रेम के लिए कम पिक्सेल ड्रॉ करते हैं (अगर इससे कोई गेम ग़लत आकार में ड्रॉ हो, तो उसके लिए इसे बंद करें)।"
           }
         },
         "is": {
@@ -3129,10 +3525,22 @@
             "value": "Los juegos que usan el escalado MetalFX de Apple obtienen AMD FSR en la tarjeta: FSR 1 para su modo espacial y FSR 3.1 para su modo temporal. Si está desactivado, se usan los escaladores propios de MetalFX, que no funcionan en esta tarjeta."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بازی‌هایی که از افزایش مقیاس MetalFX اپل استفاده می‌کنند، روی کارت AMD FSR می‌گیرند: FSR 1 برای حالت مکانی و FSR 3.1 برای حالت زمانی. در حالت خاموش، مقیاس‌گرهای خود MetalFX به کار می‌روند که روی این کارت اجرا نمی‌شوند."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Les jeux qui utilisent la mise à l'échelle MetalFX d'Apple obtiennent AMD FSR sur la carte : FSR 1 pour son mode spatial, FSR 3.1 pour son mode temporel. Si c'est désactivé, ce sont les scalers propres à MetalFX qui sont utilisés, et ils ne fonctionnent pas sur cette carte."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple की MetalFX अपस्केलिंग इस्तेमाल करने वाले गेम को कार्ड पर AMD FSR मिलता है: spatial मोड के लिए FSR 1, temporal मोड के लिए FSR 3.1। बंद होने पर MetalFX के अपने स्केलर इस्तेमाल होते हैं, जो इस कार्ड पर नहीं चलते।"
           }
         },
         "is": {
@@ -3223,10 +3631,22 @@
             "value": "GitHub respondió %lld"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub پاسخ %lld داد"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "GitHub a répondu %lld"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "GitHub ने %lld जवाब दिया"
           }
         },
         "is": {
@@ -3317,10 +3737,22 @@
             "value": "Punto caliente"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "داغ‌ترین نقطه"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Point chaud"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "हॉटस्पॉट"
           }
         },
         "is": {
@@ -3411,10 +3843,22 @@
             "value": "Incluir versiones de prueba"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "شامل نسخه‌های آزمایشی"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Inclure les préversions"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "टेस्ट बिल्ड शामिल करें"
           }
         },
         "is": {
@@ -3505,10 +3949,22 @@
             "value": "Instalar"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نصب"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Installer"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इंस्टॉल करें"
           }
         },
         "is": {
@@ -3599,10 +4055,22 @@
             "value": "Instalar %@"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نصب %@"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Installer %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ इंस्टॉल करें"
           }
         },
         "is": {
@@ -3693,10 +4161,22 @@
             "value": "Instalada"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نصب‌شده"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Installée"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इंस्टॉल किया गया"
           }
         },
         "is": {
@@ -3787,10 +4267,22 @@
             "value": "Instalado en este prefijo."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "در این prefix نصب است."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Installé dans ce préfixe."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इस प्रीफ़िक्स में इंस्टॉल है।"
           }
         },
         "is": {
@@ -3881,10 +4373,22 @@
             "value": "Instalando %@…"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "در حال نصب %@…"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Installation de %@…"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ इंस्टॉल किया जा रहा है…"
           }
         },
         "is": {
@@ -3975,10 +4479,22 @@
             "value": "La instalación pide la contraseña de un administrador, coloca el kext en la EFI desde la que arrancó OpenCore (se conserva el config.plist anterior para volver atrás) y requiere reiniciar."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نصب، گذرواژهٔ مدیر سیستم را می‌خواهد، kext را در پارتیشن EFI که OpenCore از آن بوت شده قرار می‌دهد (config.plist قبلی برای بازگشت نگه داشته می‌شود) و به راه‌اندازی مجدد نیاز دارد."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "L'installation demande le mot de passe d'un administrateur, place le kext dans l'EFI depuis laquelle OpenCore a démarré (l'ancien config.plist est conservé pour revenir en arrière) et nécessite un redémarrage."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इंस्टॉल करने के लिए ऐडमिनिस्ट्रेटर का पासवर्ड माँगा जाता है, kext उस EFI में रखा जाता है जिससे OpenCore बूट हुआ (वापस लौटने के लिए पुराना config.plist रखा जाता है) और रीस्टार्ट ज़रूरी है।"
           }
         },
         "is": {
@@ -4069,10 +4585,22 @@
             "value": "Instalando…"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "در حال نصب…"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Installation…"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इंस्टॉल किया जा रहा है…"
           }
         },
         "is": {
@@ -4163,10 +4691,22 @@
             "value": "Última"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "آخرین نسخه"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Dernière"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "नवीनतम"
           }
         },
         "is": {
@@ -4257,10 +4797,22 @@
             "value": "Carga"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بار"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Charge"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "लोड"
           }
         },
         "is": {
@@ -4351,10 +4903,22 @@
             "value": "Memoria"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فرکانس حافظه"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Mémoire"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "मेमोरी"
           }
         },
         "is": {
@@ -4445,10 +5009,22 @@
             "value": "Escalado MetalFX: AMD FSR"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "افزایش مقیاس MetalFX: AMD FSR"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Mise à l'échelle MetalFX : AMD FSR"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MetalFX अपस्केलिंग: AMD FSR"
           }
         },
         "is": {
@@ -4539,10 +5115,22 @@
             "value": "Sin lecturas de la GPU"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "داده‌ای از GPU در دست نیست"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Aucune mesure du GPU"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कोई GPU रीडिंग नहीं"
           }
         },
         "is": {
@@ -4633,10 +5221,22 @@
             "value": "Sin lecturas de la GPU: ni AMDRadeonRDNA4 ni un plug-in de GPU de VirtualSMC informan ninguna."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "داده‌ای از GPU در دست نیست: نه AMDRadeonRDNA4 و نه افزونهٔ GPU برای VirtualSMC چیزی گزارش نمی‌کند."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Aucune mesure du GPU : ni AMDRadeonRDNA4 ni un plug-in GPU de VirtualSMC n'en fournit."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कोई GPU रीडिंग नहीं: न AMDRadeonRDNA4 कोई रीडिंग दे रहा है, न कोई VirtualSMC GPU प्लग-इन।"
           }
         },
         "is": {
@@ -4727,10 +5327,22 @@
             "value": "No instalado en este prefijo."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "در این prefix نصب نیست."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Non installé dans ce préfixe."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इस प्रीफ़िक्स में इंस्टॉल नहीं है।"
           }
         },
         "is": {
@@ -4821,10 +5433,22 @@
             "value": "No instalado: %@"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نصب نشد: %@"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Non installé : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इंस्टॉल नहीं हुआ: %@"
           }
         },
         "is": {
@@ -4915,10 +5539,22 @@
             "value": "No eliminado: %@"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حذف نشد: %@"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Non supprimé : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "हटाया नहीं गया: %@"
           }
         },
         "is": {
@@ -4988,7 +5624,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الآن: %@"
+            "value": "الآن: ⁦%@⁩"
           }
         },
         "da": {
@@ -5009,10 +5645,22 @@
             "value": "Ahora: %@"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اکنون: ⁦%@⁩"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Actuellement : %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "अभी: %@"
           }
         },
         "is": {
@@ -5088,7 +5736,7 @@
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fra: spillets egen størrelse"
+            "value": "Fra"
           }
         },
         "de": {
@@ -5100,19 +5748,31 @@
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Desactivado: tamaño propio del juego"
+            "value": "Desactivado"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "خاموش"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Désactivé : taille propre au jeu"
+            "value": "Désactivé"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "बंद: गेम का अपना आकार"
           }
         },
         "is": {
           "stringUnit": {
             "state": "translated",
-            "value": "Slökkt: eigin stærð leiksins"
+            "value": "Slökkt"
           }
         },
         "ja": {
@@ -5136,31 +5796,31 @@
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Wył.: własny rozmiar gry"
+            "value": "Wył."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Desativado: tamanho do próprio jogo"
+            "value": "Desativado"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Выкл.: собственный размер игры"
+            "value": "Выкл."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Av: spelets egen storlek"
+            "value": "Av"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kapalı: oyunun kendi boyutu"
+            "value": "Kapalı"
           }
         },
         "zh-Hans": {
@@ -5197,10 +5857,22 @@
             "value": "Abre RDNA4 Gadget para instalarlo."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "برای نصب آن، RDNA4 Gadget را باز کنید."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Ouvrez RDNA4 Gadget pour l'installer."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इसे इंस्टॉल करने के लिए RDNA4 Gadget खोलें।"
           }
         },
         "is": {
@@ -5291,10 +5963,22 @@
             "value": "Abrir al iniciar sesión"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "باز شدن هنگام ورود به سیستم"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Ouvrir à la connexion"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "लॉगइन पर खोलें"
           }
         },
         "is": {
@@ -5385,10 +6069,22 @@
             "value": "Rendimiento (50 %)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "کارایی (50 %)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Performances (50 %)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "प्रदर्शन (50 %)"
           }
         },
         "is": {
@@ -5479,10 +6175,22 @@
             "value": "Potencia"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "توان"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Puissance"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "पावर"
           }
         },
         "is": {
@@ -5573,10 +6281,22 @@
             "value": "Calidad (67 %)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "کیفیت (67 %)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Qualité (67 %)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "गुणवत्ता (67 %)"
           }
         },
         "is": {
@@ -5667,10 +6387,22 @@
             "value": "Salir de RDNA4 Gadget"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "خروج از RDNA4 Gadget"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Quitter RDNA4 Gadget"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RDNA4 Gadget बंद करें"
           }
         },
         "is": {
@@ -5761,10 +6493,22 @@
             "value": "Reinstalar %@"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نصب دوبارهٔ %@"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Réinstaller %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ फिर से इंस्टॉल करें"
           }
         },
         "is": {
@@ -5855,10 +6599,22 @@
             "value": "Eliminar"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حذف"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Supprimer"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "हटाएँ"
           }
         },
         "is": {
@@ -5949,10 +6705,22 @@
             "value": "¿Eliminar AMDRadeonRDNA4?"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AMDRadeonRDNA4 حذف شود؟"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Supprimer AMDRadeonRDNA4 ?"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AMDRadeonRDNA4 हटाएँ?"
           }
         },
         "is": {
@@ -6043,10 +6811,22 @@
             "value": "Eliminar y conservar la copia de seguridad de la EFI"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حذف و نگه داشتن پشتیبان EFI"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Supprimer et garder la sauvegarde de l'EFI"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "हटाएँ और EFI बैकअप रखें"
           }
         },
         "is": {
@@ -6137,10 +6917,22 @@
             "value": "Eliminado de este prefijo."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "از این prefix حذف شد."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Supprimé de ce préfixe."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इस प्रीफ़िक्स से हटाया गया।"
           }
         },
         "is": {
@@ -6231,10 +7023,22 @@
             "value": "Eliminando el controlador…"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "در حال حذف درایور…"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Suppression du pilote…"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ड्राइवर हटाया जा रहा है…"
           }
         },
         "is": {
@@ -6325,10 +7129,22 @@
             "value": "Eliminando…"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "در حال حذف…"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Suppression…"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "हटाया जा रहा है…"
           }
         },
         "is": {
@@ -6419,10 +7235,22 @@
             "value": "Escala de renderizado"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "مقیاس رندر"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Échelle de rendu"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "रेंडर स्केल"
           }
         },
         "is": {
@@ -6504,19 +7332,31 @@
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Auf die der Karte zurücksetzen"
+            "value": "Zurücksetzen"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Restablecer la de la tarjeta"
+            "value": "Restablecer"
+          }
+        },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "بازنشانی به تنظیمات کارت"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Rétablir celle de la carte"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कार्ड के कर्व पर रीसेट करें"
           }
         },
         "is": {
@@ -6546,7 +7386,7 @@
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Przywróć ustawienia karty"
+            "value": "Przywróć"
           }
         },
         "pt-BR": {
@@ -6558,7 +7398,7 @@
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сбросить к настройкам карты"
+            "value": "Сбросить"
           }
         },
         "sv": {
@@ -6607,10 +7447,22 @@
             "value": "Reinicia para terminar."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "برای تکمیل کار، سیستم را راه‌اندازی مجدد کنید."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Redémarrez pour terminer."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "पूरा करने के लिए रीस्टार्ट करें।"
           }
         },
         "is": {
@@ -6701,10 +7553,22 @@
             "value": "Reinicia para usar %@."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "برای استفاده از %@ سیستم را راه‌اندازی مجدد کنید."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Redémarrez pour utiliser %@."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ का उपयोग करने के लिए रीस्टार्ट करें।"
           }
         },
         "is": {
@@ -6795,10 +7659,22 @@
             "value": "Nitidez"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تیزی"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Netteté"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "शार्पनेस"
           }
         },
         "is": {
@@ -6889,10 +7765,22 @@
             "value": "Mostrar la potencia en la barra de menús"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نمایش توان در نوار منو"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Afficher la puissance dans la barre des menus"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "मेन्यू बार में पावर दिखाएँ"
           }
         },
         "is": {
@@ -6983,10 +7871,22 @@
             "value": "Detener el ventilador en frío (cero RPM)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "توقف فن هنگام خنک بودن (zero RPM)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Arrêter le ventilateur à froid (zéro RPM)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ठंडा होने पर पंखा रोकें (ज़ीरो RPM)"
           }
         },
         "is": {
@@ -7077,7 +7977,19 @@
             "value": "Super Resolution (AMD FSR 1)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Super Resolution (AMD FSR 1)"
+          }
+        },
         "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Super Resolution (AMD FSR 1)"
+          }
+        },
+        "hi": {
           "stringUnit": {
             "state": "translated",
             "value": "Super Resolution (AMD FSR 1)"
@@ -7171,10 +8083,22 @@
             "value": "Temperatura"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "دما"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Température"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "तापमान"
           }
         },
         "is": {
@@ -7265,10 +8189,22 @@
             "value": "Se eliminan el controlador Metal, sus asistentes y el kext, y config.plist vuelve a estar como antes de la última instalación. Las pantallas funcionan sin aceleración después de reiniciar."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "درایور Metal، ابزارهای کمکی آن و kext حذف می‌شوند و config.plist به وضعیت پیش از آخرین نصب برمی‌گردد. پس از راه‌اندازی مجدد، نمایشگرها بدون شتاب‌دهی کار می‌کنند."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Le pilote Metal, ses assistants et le kext sont supprimés, et config.plist redevient tel qu'il était avant la dernière installation. Les écrans fonctionnent sans accélération après le redémarrage."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Metal ड्राइवर, उसके हेल्पर और kext हटा दिए जाते हैं, और config.plist वैसा हो जाता है जैसा पिछले इंस्टॉल से पहले था। रीस्टार्ट के बाद डिस्प्ले ऐक्सेलरेशन के बिना चलते हैं।"
           }
         },
         "is": {
@@ -7359,10 +8295,22 @@
             "value": "El asistente de ventiladores del paquete del controlador no está instalado (falta fan.conf): vuelve a instalar el paquete."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ابزار کمکی فن از بستهٔ درایور نصب نیست (fan.conf وجود ندارد): بسته را دوباره نصب کنید."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "L'assistant de ventilation du paquet du pilote n'est pas installé (fan.conf est absent) : réinstallez le paquet."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ड्राइवर पैकेज का पंखा हेल्पर इंस्टॉल नहीं है (fan.conf मौजूद नहीं है): पैकेज फिर से इंस्टॉल करें।"
           }
         },
         "is": {
@@ -7453,10 +8401,22 @@
             "value": "El controlador no informa ajustes de ventilador (AMDRadeonRDNA4 no se está ejecutando, o el kext es anterior a 0.5)."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "درایور هیچ تنظیمات فنی گزارش نمی‌کند (AMDRadeonRDNA4 در حال اجرا نیست، یا kext قدیمی‌تر از 0.5 است)."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Le pilote ne fournit aucun réglage de ventilateur (AMDRadeonRDNA4 n'est pas en cours d'exécution, ou le kext est antérieur à 0.5)."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ड्राइवर पंखे की कोई सेटिंग नहीं बता रहा (AMDRadeonRDNA4 चल नहीं रहा, या kext 0.5 से पुराना है)।"
           }
         },
         "is": {
@@ -7547,7 +8507,19 @@
             "value": "Tweaks"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tweaks"
+          }
+        },
         "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tweaks"
+          }
+        },
+        "hi": {
           "stringUnit": {
             "state": "translated",
             "value": "Tweaks"
@@ -7641,10 +8613,22 @@
             "value": "Calidad ultra (77 %)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "کیفیت فوق‌العاده (77 %)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Ultra qualité (77 %)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "अल्ट्रा गुणवत्ता (77 %)"
           }
         },
         "is": {
@@ -7735,10 +8719,22 @@
             "value": "Desinstalar…"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "حذف نصب…"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Désinstaller…"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "अनइंस्टॉल करें…"
           }
         },
         "is": {
@@ -7829,10 +8825,22 @@
             "value": "Actualizado"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "به‌روز است"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "À jour"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "अप टू डेट है"
           }
         },
         "is": {
@@ -7923,10 +8931,22 @@
             "value": "Actualizar a %@"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "به‌روزرسانی به %@"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Mettre à jour vers %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ पर अपडेट करें"
           }
         },
         "is": {
@@ -8017,7 +9037,19 @@
             "value": "VRAM"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRAM"
+          }
+        },
         "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VRAM"
+          }
+        },
+        "hi": {
           "stringUnit": {
             "state": "translated",
             "value": "VRAM"
@@ -8111,10 +9143,22 @@
             "value": "W, 2 min"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "W، 2 دقیقه"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "W, 2 min"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "W, 2 मिनट"
           }
         },
         "is": {
@@ -8205,10 +9249,22 @@
             "value": "Con cero RPM activado, el ventilador permanece detenido por debajo de %lld °C diga lo que diga la curva; la curva se aplica por encima."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "با روشن بودن zero RPM، فن زیر %lld °C صرف‌نظر از منحنی خاموش می‌ماند؛ منحنی بالاتر از آن اعمال می‌شود."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Avec zéro RPM activé, le ventilateur reste arrêté sous %lld °C quelle que soit la courbe ; la courbe s'applique au-dessus."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ज़ीरो RPM चालू होने पर, कर्व कुछ भी कहे, %lld °C से नीचे पंखा रुका रहता है; कर्व उससे ऊपर लागू होता है।"
           }
         },
         "is": {
@@ -8299,10 +9355,22 @@
             "value": "Tienes la versión %@. Abre RDNA4 Gadget para actualizar."
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نسخهٔ شما %@ است. برای به‌روزرسانی، RDNA4 Gadget را باز کنید."
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "Vous avez la version %@. Ouvrez RDNA4 Gadget pour mettre à jour."
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "आपके पास %@ है। अपडेट करने के लिए RDNA4 Gadget खोलें।"
           }
         },
         "is": {
@@ -8393,10 +9461,22 @@
             "value": "el amdxcffx64.dll de AMD no es la compilación con la que se probó esto (%lld bytes); no instalado"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فایل amdxcffx64.dll دریافتی از AMD همان بیلدی نیست که این قابلیت با آن آزمایش شده است (%lld بایت)؛ نصب نشد"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "l'amdxcffx64.dll d'AMD n'est pas la version avec laquelle ceci a été testé (%lld octets) ; non installé"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "AMD से मिली amdxcffx64.dll वह बिल्ड नहीं है जिसके साथ इसे टेस्ट किया गया (%lld बाइट); इंस्टॉल नहीं की गई"
           }
         },
         "is": {
@@ -8466,7 +9546,7 @@
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "تحت %lld °C"
+            "value": "تحت ⁦%lld °C⁩"
           }
         },
         "da": {
@@ -8487,10 +9567,22 @@
             "value": "por debajo de %lld °C"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "زیر ⁦%lld °C⁩"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "sous %lld °C"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld °C से नीचे"
           }
         },
         "is": {
@@ -8581,10 +9673,22 @@
             "value": "no se pudo descomprimir %@"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "باز کردن بستهٔ فشردهٔ %@ ممکن نشد"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "impossible de décompresser %@"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ को अनपैक नहीं किया जा सका"
           }
         },
         "is": {
@@ -8675,10 +9779,22 @@
             "value": "ventilador detenido"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فن متوقف است"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "ventilateur arrêté"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "पंखा रुका हुआ"
           }
         },
         "is": {
@@ -8769,10 +9885,22 @@
             "value": "ventilador detenido (cero RPM)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فن متوقف است (zero RPM)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "ventilateur arrêté (zéro RPM)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "पंखा रुका हुआ (ज़ीरो RPM)"
           }
         },
         "is": {
@@ -8863,10 +9991,22 @@
             "value": "ninguna"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "هیچ"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "aucune"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कोई नहीं"
           }
         },
         "is": {
@@ -8957,10 +10097,22 @@
             "value": "ahora"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "اکنون"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "maintenant"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "अभी"
           }
         },
         "is": {
@@ -9051,10 +10203,22 @@
             "value": "cierra primero los programas de Wine (wineserver se está ejecutando)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ابتدا برنامه‌های Wine را ببندید (wineserver در حال اجراست)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "quittez d'abord les programmes Wine (wineserver est en cours d'exécution)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "पहले Wine प्रोग्राम बंद करें (wineserver चल रहा है)"
           }
         },
         "is": {
@@ -9145,10 +10309,22 @@
             "value": "detenido"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "متوقف"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "arrêté"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "रुका हुआ"
           }
         },
         "is": {
@@ -9239,10 +10415,22 @@
             "value": "no se encontró la EFI desde la que arrancó OpenCore (no hay boot-path en la NVRAM)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "پارتیشن EFI که OpenCore از آن بوت شده پیدا نشد (boot-path در NVRAM نیست)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "l'EFI depuis laquelle OpenCore a démarré est introuvable (pas de boot-path dans la NVRAM)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "वह EFI नहीं मिला जिससे OpenCore बूट हुआ (NVRAM में boot-path नहीं है)"
           }
         },
         "is": {
@@ -9333,10 +10521,22 @@
             "value": "el comando falló"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "فرمان ناموفق بود"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "la commande a échoué"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "कमांड विफल रहा"
           }
         },
         "is": {
@@ -9427,10 +10627,22 @@
             "value": "el bundle del controlador instalado no tiene efi.sh (instalado sin su paquete, o anterior a 0.4.0)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "باندل درایور نصب‌شده efi.sh ندارد (بدون بسته‌اش نصب شده یا قدیمی‌تر از 0.4.0 است)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "le bundle du pilote installé n'a pas d'efi.sh (installé sans son paquet, ou antérieur à 0.4.0)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "इंस्टॉल किए गए ड्राइवर बंडल में efi.sh नहीं है (पैकेज के बिना इंस्टॉल हुआ, या 0.4.0 से पुराना है)"
           }
         },
         "is": {
@@ -9521,10 +10733,22 @@
             "value": "a la versión le falta el kext, el paquete o efi.sh"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "این نسخه kext، بسته یا efi.sh خود را کم دارد"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "il manque à la version son kext, son paquet ou efi.sh"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "रिलीज़ में kext, पैकेज या efi.sh मौजूद नहीं है"
           }
         },
         "is": {
@@ -9615,10 +10839,22 @@
             "value": "este RDNA4 Gadget se compiló sin amdxc64.dll (tools/build/amdxc64.sh y luego make gadget)"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "این RDNA4 Gadget بدون amdxc64.dll ساخته شده است (ابتدا tools/build/amdxc64.sh، سپس make gadget)"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "ce RDNA4 Gadget a été compilé sans amdxc64.dll (tools/build/amdxc64.sh, puis make gadget)"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "यह RDNA4 Gadget amdxc64.dll के बिना बिल्ड हुआ है (tools/build/amdxc64.sh, फिर make gadget)"
           }
         },
         "is": {
@@ -9709,10 +10945,22 @@
             "value": "desconocido"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "نامشخص"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "inconnu"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "अज्ञात"
           }
         },
         "is": {
@@ -9803,7 +11051,19 @@
             "value": "°C"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "°C"
+          }
+        },
         "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "°C"
+          }
+        },
+        "hi": {
           "stringUnit": {
             "state": "translated",
             "value": "°C"
@@ -9897,10 +11157,22 @@
             "value": "°C, 2 min"
           }
         },
+        "fa": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "°C، 2 دقیقه"
+          }
+        },
         "fr": {
           "stringUnit": {
             "state": "translated",
             "value": "°C, 2 min"
+          }
+        },
+        "hi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "°C, 2 मिनट"
           }
         },
         "is": {

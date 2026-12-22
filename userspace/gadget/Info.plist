@@ -22,6 +22,8 @@
 		<string>pl</string>
 		<string>tr</string>
 		<string>ar</string>
+		<string>fa</string>
+		<string>hi</string>
 	</array>
 	<key>CFBundleExecutable</key>
 	<string>RDNA4Gadget</string>

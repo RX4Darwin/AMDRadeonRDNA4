@@ -127,11 +127,11 @@ struct FanView: View {
                     }
                 }
                 HStack {
-                    Button("Apply") { apply() }
-                    Button("Reset to the card's") { reset() }
+                    Button("Apply") { apply() }.fixedSize()   // (whole titles: in a longer language the status wraps instead)
+                    Button("Reset to the card's") { reset() }.fixedSize()
                     Spacer()
                     if let g = model.gpus.first {
-                        Text(fanStatus(g)).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                        Text(fanStatus(g)).font(.caption).monospacedDigit().foregroundStyle(.secondary).multilineTextAlignment(.trailing)
                     }
                 }
                 Text(message ?? String(localized: "Now: \(applied)")).font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
