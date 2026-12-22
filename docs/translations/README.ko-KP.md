@@ -1,6 +1,6 @@
 <div align="center">
 
-[English](../../README.md) | [Français](README.fr.md) | [Español](README.es.md) | [Português](README.pt-BR.md) | [Deutsch](README.de.md) | [Dansk](README.da.md) | [Svenska](README.sv.md) | [Íslenska](README.is.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [العربية](README.ar.md) | [Русский](README.ru.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [조선말](README.ko-KP.md)
+[English](../../README.md) | [Français](README.fr.md) | [Español](README.es.md) | [Português](README.pt-BR.md) | [Deutsch](README.de.md) | [Dansk](README.da.md) | [Svenska](README.sv.md) | [Íslenska](README.is.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [हिन्दी](README.hi.md) | [Русский](README.ru.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [조선말](README.ko-KP.md)
 
 # AMDRadeonRDNA4
 
@@ -35,7 +35,7 @@ MacKernelSDK를 리용하여 구축한다. Apple Silicon과 Linux/WSL에서 교�
 macOS에는 RDNA 3이나 RDNA 4를 위한 구동프로그람이 없다. Apple의 AMD 지원은 RDNA 2에서 끝나며 RDNA 2 구동프로그람을
 Navi 48로 위장하여 쓸수도 없다(그 명령흐름은 다른 구조의것이기때문이다). AMDRadeonRDNA4는 카드를 직접 구동한다:
 
-- **현시장치**: DisplayPort와 HDMI로 4대까지, 모니터가 제공하는 모든 방식, 방식절환, 가동중련결(hot-plug),
+- **현시장치**: DisplayPort와 HDMI로 4대까지, 모니터의 방식, 방식절환, 가동중련결(hot-plug),
   현시장치휴면과 체계휴면을 지원한다. 현시조종기(DCN 4.01)는 `amdgpu`의 display core를 본따서 kext가
   설정한다.
 - **Metal, OpenGL 및 Vulkan**(탁상화면과 응용프로그람용): 구동프로그람은 자체 가속기우에서 동작하는 카드전용
@@ -57,7 +57,7 @@ Navi 48로 위장하여 쓸수도 없다(그 명령흐름은 다른 구조의것
 | <sub>Radeon RX 9070</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC3`)</sub> | <sub>**지원, 리용자들이 실행.** 구동프로그람 자체 가속기우에서 Metal과 OpenGL로 동작하는 탁상화면: Sequoia 15.8.2에서 4K 현시장치 3대(기여자 한명, PR 45, 61, 119, 125), Tahoe 26.7.3에서 DisplayPort 현시장치 2대와 240 Hz의 5K 현시장치(issue #106, #124).</sub> |
 | <sub>Radeon RX 9070 GRE</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC2`)</sub> | <sub>**지원, 리용자들이 실행.** 개정번호 `0xC2` 카드의 Tahoe 26.7.2에서는 0.4.0부터 탁상화면이 Metal로 카드에서 합성된다(issue #10). Sequoia 15.8.3에서는 0.5.4로 가속탁상화면이 동작하지만 Weather.app이 Metal Performance Shaders 커널을 콤파일하다가 비정상종료한다(issue #108, 미해결). 48개의 계산단위가 보고된다.</sub> |
 | <sub>Radeon AI PRO R9700</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7551`</sub> | <sub>**지원, 기여자가 실행.** Proxmox 가상기계에서 Sequoia 15.8.1에 직통련결(pass-through)하여 3440x1440의 구동프로그람 자체 가속기우 탁상화면, Metal 유희, 방식절환, 자체 갱신률에서의 기동현시장치를 확인하였다(PR 46-49, 55, 56). 짧은 수직공백을 위한 기억기 클로크고정과 가상기계용 GFXOFF 보호는 PR 54(미해결)에 있다. 실기계(bare metal)에서는 아직 실행해보지 않았다.</sub> |
-| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**시험단계: 리용자들만 실행.** RX 9060 XT 8 GB(Tahoe 26.6.2, HDMI 현시장치 2대, issue #34)에서는 전체 초기화가 진행되고 WindowServer가 카드에서 합성한다: Liquid Glass, Metal, 144 및 240 Hz의 HDMI. Intel iGPU가 있는 기계의 RX 9060 XT 16 GB(Tahoe 26.7.2, issue #42)에서는 초기화는 끝나지만 WindowServer가 현시장치들을 설정하는 도중에 비정상종료한다(미해결). 다른 리용자의 RX 9060 XT는 DisplayPort로 MSI MP243X를 75 및 100 Hz로 구동한다(Tahoe 26.7.4, issue #127). kext는 이 카드 고유의 내장프로그람묶음(PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0)을 포함하고있으며 카드가 보고하는 GC 판에 따라 선택한다. Linux에서 RX 9060 XT 16 GB로 측정한 결과: 등록기 기준주소와 `GB_ADDR_CONFIG`는 RX 9070 XT와 같고 쉐이더엔진 2개와 계산단위 32개이며, 그 VBIOS의 현시경로(DisplayPort 2개, HDMI 1개)는 주콤퓨터시험에서 해석되였고 kext의 3각형 및 색3각형 명령흐름이 옳게 그려졌다. 또한 kext는 그 카드의 VBIOS와 내장프로그람을 리용하여 에뮬레이터에서 모든 초기화단계를 통과한다(PR 17). 그 현시장치, 전력관리, SMU 14.0.2 표배치는 아직 kext로 구동해보지 않았다.</sub> |
+| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**시험단계: 리용자들만 실행.** RX 9060 XT 8 GB(Tahoe 26.6.2, HDMI 현시장치 2대, issue #34)에서는 전체 초기화가 진행되고 WindowServer가 카드에서 합성한다: Liquid Glass, Metal, 144 및 240 Hz의 HDMI. Intel iGPU가 있는 기계의 RX 9060 XT 16 GB(Tahoe 26.7.2, issue #42)에서는 초기화는 끝나지만 WindowServer가 현시장치들을 설정하는 도중에 비정상종료한다(미해결). 다른 리용자의 RX 9060 XT는 DisplayPort로 MSI MP243X를 75 및 100 Hz로 구동한다(Tahoe 26.7.4, issue #127). kext는 이 카드 고유의 내장프로그람묶음(PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0)을 포함하고있으며 카드가 보고하는 GC 판에 따라 선택한다. Linux에서 RX 9060 XT 16 GB로 측정한 결과: 등록기 기준주소와 `GB_ADDR_CONFIG`는 RX 9070 XT와 같고 쉐이더엔진 2개와 계산단위 32개이며, 그 VBIOS의 현시경로(DisplayPort 2개, HDMI 1개)는 주콤퓨터시험에서 해석되였고 kext의 3각형 및 색3각형 명령흐름이 옳게 그려졌다. 또한 kext는 그 카드의 VBIOS와 내장프로그람을 리용하여 에뮬레이터에서 모든 초기화단계를 통과한다(PR 17). 여기서는 Navi 44 카드에서 실행해보지 않았다.</sub> |
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>RX 9060 XT와 같으나 시험하지 않았다. 당분간은 RX 9060 XT(계산단위 32개)로 이름붙이고 계산한다.</sub> |
 
 카드마다 다른것(VRAM 용량, 쉐이더엔진, 현시경로, 계산용 기억기구역의 위치)은 가정하지 않고 카드에서 읽어들인다
@@ -74,7 +74,7 @@ Linux에서 RX 9060 XT의 현시엔진 등록기들을 차례로 읽었더니(`t
 |---|---|
 | <sub>macOS 27(x86_64 핵심부, 실례로 Liberator)</sub> | <sub>**아직 실행해보지 않았다**(0.6.0의 목표). kext는 Darwin 26을 받아들인다. Lilu 자체는 그것을 지원하는 Lilu 발행판이 나올 때까지 거기서 `-lilubetaall`이 필요하다.</sub> |
 | <sub>**Tahoe 26.6.2**</sub> | <sub>**시험됨**: 주시험체계이다. *기능*에 있는 모든것이 Metal, OpenGL, Vulkan을 포함하여 여기서 동작한다.</sub> |
-| <sub>Tahoe 26.7.2 - 26.7.4</sub> | <sub>**리용자 보고**: RX 9070 XT들(26.7.3, issue #23과 #40, 기여자의 PR들), RX 9070(26.7.3, issue #106과 #124), RX 9070 GRE(26.7.2, issue #10)에서 구동프로그람 가속기우의 탁상화면; RX 9060 XT의 현시장치(26.7.4, issue #127)와 초기화(26.7.2, issue #42). 여기서는 실행해보지 않았다.</sub> |
+| <sub>Tahoe 26.7.2 - 26.7.4</sub> | <sub>**리용자 보고**: RX 9070 XT들(26.7.3, issue #23, #40, 기여자의 PR들), RX 9070(26.7.3, issue #106, #124), RX 9070 GRE(26.7.2, issue #10)에서 구동프로그람 가속기우의 탁상화면; RX 9060 XT의 현시장치(26.7.4, issue #127)와 초기화(26.7.2, issue #42). 여기서는 실행해보지 않았다.</sub> |
 | <sub>Tahoe 26.0 - 26.6.1, 26.8 이후</sub> | <sub>**시험 필요.** 현시장치와 계산은 26.6.2에서처럼 동작할것이다. 카드에서의 OpenGL에는 Tahoe 26.6.2의 묘화기가 필요하며(kext가 적재될 때 그것을 수정한다. 다른 판에서는 쏘프트웨어로 남는다) 구동프로그람의 IOSurface 검색은 26.6.2의 IOSurface 내부구조를 따른다.</sub> |
 | <sub>**Sequoia 15.8.2**</sub> | <sub>기여자(Jan Claußen)가 RX 9070에서 **시험함**: 4K 현시장치 3대(2대는 수동형 DP++ 변환기뒤)를 련결한 구동프로그람 자체 가속기우의 탁상화면, 가동중련결, 구동프로그람의 Metal 장치우의 OpenGL 창(kitty); GL 응용프로그람(Mixxx)의 프레임조절, 동영상배경화면과 하드웨어비데오(PR 45). 그 기계에서는 체계휴면을 쓸수 없다(`rdna4-syssleep=0`).</sub> |
 | <sub>Sequoia 15.8.1, 15.8.3</sub> | <sub>**리용자 보고**: Proxmox 가상기계에서 15.8.1에 직통련결한 AI PRO R9700(기여자, PR 46-49, 54-56)과 15.8.3의 RX 9070 GRE(issue #108), 둘다 구동프로그람 가속기우의 탁상화면. 여기서는 실행해보지 않았다.</sub> |
@@ -97,7 +97,7 @@ macOS 26에서는 Lilu **1.7.1 또는 그 이상**이 필요하다(오래된 Lil
   DCN 4.01 코드로부터 생성한 등록기순차로 추가관로(pipe)들을 직접 켠다: 어느 HDMI 련결구에서나 HDMI, kext 자체의
   련결훈련에 의한 DisplayPort(`rdna4-head2dp=1`), 수동형 DP++ 변환기뒤의 HDMI 모니터.
 - 두번째 현시장치의 **가동중련결**: 뽑으면 macOS에서 련결해제상태로 되고 꽂으면 다시 켜진다. 다른 HDMI 련결구로
-  옮겨도 마찬가지이다.
+  옮겨도 마찬가지이다. Tahoe에서는 기동할 때 현시장치가 련결되여있어야 한다([알려진 문제](#알려진-문제)).
 - 모니터보다 큰 **HiDPI 및 확대축소방식**(4K 모니터에서 "2560x1440처럼 보임"), 카드에서 확대축소한다.
 - 모든 현시장치에서 **하드웨어유표**, HiDPI 포함(그러면 WindowServer는 지시자가 움직일 때 아무것도 다시 그리지
   않는다).
@@ -174,8 +174,8 @@ Mixxx, Sublime Text. Tahoe 26.6.2의 묘화기에서만 된다(kext가 적재될
 
 - 카드에서의 **MetalFX**: 그 공간확대기는 AMD FSR 1로, 시간확대기는 AMD FSR 3.1로 동작한다(Quake II와
   MetalQuake의 MetalFX 설정).
-- RDNA4Gadget의 Tweaks 탭에서: **Super Resolution**(화면크기보다 작게 그려지는 유희를 위한 FSR 1, 묘화배률 지정가능),
-  **Anti-Lag**(그것을 내장한 Vulkan 유희를 위한 Anti-Lag 2).
+- [RDNA4 Gadget](#rdna4-gadget)의 Tweaks 탭에서: **Super Resolution**(화면크기보다 작게 그려지는 유희를 위한 FSR 1,
+  묘화배률 지정가능), **Anti-Lag**(그것을 내장한 Vulkan 유희를 위한 Anti-Lag 2).
 
 ### 작업배정
 
@@ -213,55 +213,28 @@ RoPE, 행렬곱하기와 scaled dot-product attention이 모두 CPU에서의 MLX
   있다: 그리기후 250 ms, 계산 dispatch후 2 s동안(`debug.rdna4_gfxoff_gfx_ms`, `debug.rdna4_gfxoff_ms`). 그리고
   계산작업은 전력관리 내장프로그람에 COMPUTE 프로필을 요청한다(`debug.rdna4_workload`). 기억기 클로크는 현시장치가
   켜져있는 동안에도 조절된다.
-- RDNA4Gadget의 Fans 탭에서 **송풍기조종**: 카드 자체의 곡선 또는 사용자정의 5점곡선, 0 RPM 포함.
-- **RDNA4Gadget**(설치프로그람으로 /Applications에 들어가는 `RDNA4Gadget.app`; `make gadget`, `userspace/gadget`):
-  카드의 온도와 전력을 보여주는 차림표띠 응용프로그람이다. 그 측정값들을 뜨는 창에 보여주고 설치된 구동프로그람을
-  최신 발행판과 비교하며(새 판이 나오면 통지한다) 설치, 갱신 및 제거를 한다(OpenCore가 기동한 EFI에 `efi.sh`와 그
-  예비복사를 통하여 kext를 넣는다). VirtualSMC GPU 플러그인이 있으면 그 SMC 열쇠(`TGDD`, `TG0P`, ...)를 보여준다.
+- **송풍기조종**: 카드 자체의 곡선 또는 사용자정의 5점곡선, 0 RPM 포함([RDNA4 Gadget](#rdna4-gadget)).
 - 유지되는 설정: `sudo sysctl debug.rdna4_settings="on rdna4-gfxcap=2000"`(NVRAM 변수 `rdna4-settings`)은 매번
   기동할 때 적용되며 같은 이름의 boot-arg보다 우선순위가 낮다. `rdna4-pvcursor`, `rdna4-accelgl`, `rdna4-head2dp`,
   `rdna4-pvfast`, `rdna4-hotplug`, `rdna4-gfxcap`에 쓰인다. 2분을 넘기지 못한 기동은 그것들을 끈다.
 
-### 아직 실현되지 않은것
+## RDNA4 Gadget
 
-- 구동프로그람의 가속기가 준비되기전에(기동후 몇초) 시작된 응용프로그람은 재시작할 때까지 CPU로 그린다.
-- Tahoe에서는 기동후에 꽂은 현시장치에 가속현시가 주어지지 않는다(현시장치는 기동시에 세여진다;
-  `rdna4-accelbare=0`은 Tahoe이전처럼 WindowServer에 사용되지 않는 포구들을 보여주며 거기서는 동작한다: Tahoe에서는
-  시험해보지 않았다).
-- 준가상방식(`rdna4-pvgpu=1`)에서: 광선추적, Metal 더미, 인수완충기, 간접명령완충기가 없으며 단계당 최대 16개
-  텍스쳐(따라서 Dawn을 통한 Chrome의 WebGL은 동작하지 않는다). 고유구동프로그람(기정)에는 이것들이 있다.
-- 한가지 방식을 넘어선 현시흐름압축(DSC): 144 Hz의 3840x2160이 3840x2160 OpenCore 조종탁뒤의 DisplayPort
-  기동현시장치에서 동작하며 두번째 현시장치가 옆에 있어도 된다. 두번째 현시장치자체에서는 안되며 다른 DSC 방식
-  (4K120)에서도 안되고 동작중에 모니터를 뽑은 후에도 안된다.
-- OpenCore 조종탁보다 큰 방식은 DisplayPort 기동현시장치에서(별도의 표면으로부터) 그것이 련결된 유일한
-  현시장치일 때만 된다. 두번째 현시장치가 있으면 탁상화면은 조종탁크기 또는 그보다 작게 머문다. HDMI
-  기동현시장치에서는 안된다.
-- DisplayPort MST.
-- 두번째 현시장치나 HDMI에서의 HDR(EDID가 HDR10을 받아들이는 DisplayPort 기동현시장치에서는 HDR 메타자료(PQ)와
-  BT.2020으로 성분당 10bit로 동작한다). 마스터링자료는 모니터에 맡긴다.
-- HDMI를 통한 음향(DisplayPort 음향은 각 DisplayPort 현시장치에서 동작하며 시험기의 Samsung에서 들었다).
-- HDCP: 보호된 내용(Apple TV 응용프로그람의 구입 및 대여물, Safari의 DRM 흐름)은 재생되지 않는다. `rdna4-hdcp=1`은
-  PSP의 HDCP 신뢰응용프로그람을 적재하고 시험으로서 HDCP 1.4와 2.2 초기교환(handshake)을 실행하지만
-  (`debug.rdna4_hdcp`) 그 응용프로그람은 련결이 암호화되였다고 보고하지 않는다([docs/hdcp-plan.md](../hdcp-plan.md)).
-  어쨌든 FairPlay가 구동프로그람 자체의 비데오복호화를 받아들일 가능성은 적다(issue #109).
-- Metal 가림질의: 가시성결과는 언제나 "보임"으로 대답하므로(아직 가림계수기가 없다) 가림추리기는 모든것을 그린다.
-  모자이크화(tessellation), 간접명령완충기, 배치더미도 없다.
-- 하드웨어비데오: 중간프레임(inter frame)에서의 크기변경은 아직 안된다(VP9와 AV1의 참조확대축소). 열쇠프레임에서의
-  크기변경은 H.264, VP9, AV1에서 따라간다(HEVC는 시험하지 않았다).
-- 응용프로그람 그라픽작업의 선점: MES는 응용프로그람들의 대기렬을 차례로 실행하지만 등록기그림자가 없으므로 이미
-  실행중인 프레임을 중단시킬수 없다. 응용프로그람 대기렬에서 멎은 그리기는 그라픽링에서와 마찬가지로 여전히
-  재기동이 필요하다.
-- 기동현시장치가 아닌 카드: 구동프로그람은 내장프로그람이 켠 현시장치로부터 자기 기억기를 찾으므로 다른 GPU가
-  내장프로그람의 기본현시장치이면 계산이 내장프로그람단계에서 멈춘다(issue #42).
-- 한 Zen 2(AM4) 기계에서는 온재기동후 계산실행환경이 올라오지 않았으며(SDMA의 쓰기가 도달하지 않는다) 기계의 전원을
-  끌 때까지 그러하였다(issue #40. 보고자는 그것이 아직 일어나는지 밝히지 않고 그것을 닫았다).
-- 4K 현시장치 2대를 켰을 때, 600 MHz를 넘는 기동현시방식(2560x1440@144, 4K144), 또는 수직공백이 600 us보다 짧은
-  방식(기억기 클로크절환을 감추기에는 너무 짧다: 대부분의 높은 갱신률, 그리고 축소공백을 쓰는 60 Hz의 2560x1440,
-  issue #104)에서의 기억기 클로크조절: 그때 기억기 클로크는 최고준위에 고정된다(클로크가 내려갔을 때 평면들에서
-  자료부족이 일어났다). 4K60이하의 현시장치 1대, 또는 4K 현시장치 1대와 더 작은 현시장치 1대에서는 기억기 클로크가
-  조절되며 깊은휴면이 동작한다(`rdna4-uclk=<MHz>`는 항상 최소값을 유지한다).
-- Navi 44 카드들(RX 9060 XT, RX 9060)은 리용자들의 기계에서만 실행되였으며 그중 하나는 WindowServer에서 멈춘다
-  (*지원하는 카드* 참고).
+![RDNA4 Gadget: 차림표띠의 측정값과 Driver, Tweaks, Fans, Gadget 탭](../images/gadget.gif)
+
+카드와 구동프로그람을 위한 차림표띠 응용프로그람이다. 설치프로그람이 `RDNA4Gadget.app`을 /Applications에 넣으며
+`make gadget`은 `userspace/gadget`에서 그것을 구축한다. macOS 13 또는 그 이상이 필요하다.
+
+- **측정값**: 차림표띠에 카드의 온도를 보여주며 원하면 전력도 보여준다. 찰칵하면 열점(hotspot)온도, GPU와 기억기의
+  클로크, 부하, 송풍기, 사용중인 비데오기억기가 최근 2분간의 온도 및 전력그라프와 함께 나타난다.
+- **Driver**: 설치된 판을 최신 발행판과 나란히 보여주며 새 판이 나오면 통지한다. 구동프로그람의 설치, 갱신 및 제거를
+  한다: kext는 OpenCore가 기동한 EFI에 들어가며 되돌릴수 있도록 이전 `config.plist`를 남겨둔다. 시험구축은 요구한
+  경우에만 제공한다.
+- **Tweaks**: 묘화배률과 선명도를 지정할수 있는 Super Resolution(AMD FSR 1), AMD FSR을 통한 MetalFX, Wine에서
+  실행하는 Windows 유희를 위한 FSR 4, Anti-Lag와 Anti-Lag 2.
+- **Fans**: 카드 자체의 송풍기곡선 또는 사용자정의 5점곡선, 그리고 카드의 온도가 낮을 때 송풍기를 멈추겠는지의 여부(0 RPM).
+- **다른 GPU 플러그인**: VirtualSMC GPU 플러그인이 있으면 그 SMC 열쇠(`TGDD`, `TG0P`, ...)를 보여준다.
+- **언어**(다음 발행판부터): 응용프로그람은 macOS의 언어를 따르며 이 README와 같은 18개 언어를 지원한다.
 
 ## 설치
 
@@ -431,7 +404,7 @@ WindowServer와 Metal이다. 그대신 카드에서 Apple의 준가상 GPU를 �
 | `rdna4-dpdual-khz=<kHz>` | 수동형 DP++ 변환기가 나른다고 간주하는 TMDS 클로크. |
 | `rdna4-accel=0` | WindowServer를 구동프로그람 자체 가속기우에서 실행하지 않는다(기정 4; 그것이 살아남지 못한 기동후에는 다음 기동에서 그것을 뺀다). |
 | `rdna4-earlypresent=0` | WindowServer의 확정(commit)은 이전처럼 그 그리기가 링에 오를 때까지 기다린다(기정: 대신 현시요청(present)이 기다리므로 그사이에 다음 현시장치의 프레임을 그릴수 있다). |
-| `rdna4-headvbl=0` | 구동프로그람 자체 가속기에서 각 현시관로의 수직공백으로부터 VBL 새치기를 받지 않는다(기정 켜짐: 현시련결(display link)들이 박자를 맞추는 IOFramebuffer의 VBL 시간이 현시장치를 따른다). |
+| `rdna4-headvbl=0` 또는 `=1` | 구동프로그람 자체 가속기에서 현시장치들의 수직공백으로부터 받는 VBL 새치기를 끄거나 켠다(켜면 현시련결(display link)들이 박자를 맞추는 IOFramebuffer의 VBL 시간이 현시장치를 따른다). Tahoe이전에는 기정으로 켜져있고 Tahoe에서는 꺼져있다. |
 | `rdna4-accelgl=0` | 구동프로그람 자체 가속기우에서 OpenGL을 쏘프트웨어로 처리한다(기정 1: 구동프로그람의 Metal 장치우의 Apple의 GL-on-Metal 묘화기; `sysctl debug.rdna4_accelgl`은 그후에 시작되는 응용프로그람들에 대하여 그것을 절환한다). |
 | `rdna4-webkitgpu=0` | Safari의 격리된 GPU 프로쎄스를 체계정책에 맡긴다(기정 켜짐: 구동프로그람번들 적재가 허용되여 WebGL이 카드에서 동작한다). |
 | `rdna4-mes=0` | 모든 응용프로그람의 그라픽작업을 자체 MES 대기렬이 아니라 하나의 그라픽링에서 처리한다(기정 6; `rdna4-mesdepth=<n>`: WindowServer의 대기렬이 담는 명령완충기수, 기정 1, 0 = 제한없음; `rdna4-n48ndepth=<n>`: 그라픽링이 한번에 담는 Vulkan(RADV) 응용프로그람의 제출수, 기정 1, 0 = 제한없음). |
@@ -571,4 +544,67 @@ BSD-2-Clause-Patent이며 저장소의 나머지는 BSD-3-Clause이다.
 
 각 등록부와 원천화일이 무엇인지: [docs/index.md](../index.md). 준가상 GPU의 설계메모와 측정결과는
 `docs/m0-pvgpu.md`와 `docs/m1-stream.md`에, 고유 Metal 구동프로그람의것은 `docs/native-metal-spike.md`에 있다.
-발행판에 포함되는것들의 사용허가: [docs/licenses.md](../licenses.md).
+
+## 알려진 문제
+
+### 모니터와 방식
+
+- Tahoe에서는 기동할 때 련결되여있지 않던 현시장치를 후에 꽂아도 켜지지 않는다: 련결한 상태에서 재기동하라.
+  (`rdna4-accelbare=0`은 Tahoe이전처럼 WindowServer에 사용되지 않는 포구들을 보여주며 거기서는 동작한다. Tahoe에서는
+  시험해보지 않았다.)
+- 일부 빠른 DisplayPort 방식은 거부되며 현시장치는 더 느린 방식에 머문다: DSC를 쓰지 않을 때 기동현시장치에는 kext
+  자체의 표에 있는 시간배치(timing)가 필요하다. 모니터이름과 기록의 `modes:` 행들을 적어 issue를 제기하면 그 방식이
+  추가된다(실례: issue #107, #127, #132).
+- 현시흐름압축(DSC, 120, 144 및 240 Hz의 3840x2160과 같은 방식용)은 카드의 첫번째 DisplayPort 련결구에 련결된
+  DisplayPort 기동현시장치에서, OpenCore 조종탁이 그 방식과 같은 크기일 때만 동작한다. 두번째 현시장치가 옆에 있으면
+  240 Hz의 4K가 나타나지 않을수 있다. DSC는 두번째 현시장치에서는 동작하지 않으며 동작중에 모니터를 뽑은 후에도
+  동작하지 않는다.
+- OpenCore 조종탁보다 큰 방식은 DisplayPort 기동현시장치에서 그것이 련결된 유일한 현시장치일 때만 동작한다. HDMI
+  기동현시장치는 수동형 DP++ 변환기뒤의 4K 모니터를 제외하고는 조종탁크기에 머문다. OpenCore의 `Resolution`을 `Max`로
+  설정하면 두가지를 다 피할수 있다.
+- DisplayPort MST(사슬식으로 련결한 모니터, MST 집선기와 도크)는 지원하지 않는다.
+- HDMI 2.1(FRL)은 지원하지 않는다: HDMI는 600 MHz, 60 Hz의 3840x2160까지이다.
+- HDR은 EDID가 HDR10을 받아들이는 DisplayPort 기동현시장치에서만 동작하며 마스터링자료는 모니터에 맡긴다.
+- HDMI를 통한 음향은 지원하지 않는다.
+- HDR 현시장치에서는 현시장치설정에서 선택한 고정갱신률이 재기동후 "가변"(Variable)으로 되돌아갈수 있다(issue #52).
+
+### 그라픽, 계산과 비데오
+
+- Metal에는 모자이크화(tessellation), 간접명령완충기, 배치더미가 없다. 가림질의는 언제나 "보임"으로 대답하므로
+  가림추리기는 모든것을 그린다.
+- 준가상방식(`rdna4-accel=0 rdna4-pvgpu=1`)에는 광선추적, Metal 더미, 인수완충기, 간접명령완충기가 없으며 단계당 최대
+  16개의 텍스쳐만 있으므로 Chrome의 WebGL은 동작하지 않는다. 고유구동프로그람(기정)에는 간접명령완충기를 제외하고
+  이것들이 다 있다.
+- 카드에서의 OpenGL에는 Tahoe 26.6.2의 묘화기가 필요하다. 다른 Tahoe 판들에서는 OpenGL이 쏘프트웨어로 동작한다.
+- 이미 실행중인 프레임은 중단시킬수 없다: 카드는 작업과 작업사이에서만 응용프로그람들의 그라픽작업을 절환하므로 무거운
+  유희는 탁상화면을 끊기게 할수 있다. 그리기가 멎으면 재기동이 필요하다.
+- Chromium과 Electron 창들에 이전 화면의 64화소블로크들이 때때로 나타난다(issue #114).
+- 열람기의 비데오에서 프레임이 빠질수 있으며 현시장치가 1대일 때 관찰되였다(issue #112). 보고자에게는
+  `rdna4-headvbl=1`이 도움이 되였다.
+- 열쇠프레임들사이에서 크기가 바뀌는 VP9 또는 AV1 흐름(참조확대축소)은 복호화되지 않으며 AV1 super-resolution도
+  마찬가지이다. 열쇠프레임에서의 크기변경은 따라간다.
+- MLX: 4096x4096 행렬곱하기를 반복하면 재기동할 때까지 카드가 멎을수 있으며 `mx.random`은 번역되지 않는다.
+- HDCP: 보호된 내용(Apple TV 응용프로그람의 구입 및 대여물, Safari의 DRM 흐름)은 재생되지 않는다. `rdna4-hdcp=1`은
+  시험으로서 DisplayPort에서 HDCP 1.4와 2.2 초기교환(handshake)을 실행한다(`debug.rdna4_hdcp`,
+  [docs/hdcp-plan.md](../hdcp-plan.md)). 0.5.10까지는 련결이 암호화를 보고하지 않았다. 어쨌든 FairPlay가 구동프로그람
+  자체의 비데오복호화를 받아들일 가능성은 적다(issue #109).
+
+### 기계와 카드
+
+- 카드는 내장프로그람의 기본현시장치여야 한다. 다른 GPU(실례로 Intel iGPU)가 기본현시장치이면 구동프로그람의 계산과
+  Metal이 시작되지 않는다.
+- 다음의 경우에 기억기 클로크는 최고준위에 머물며 그로 하여 무부하시 전력이 늘어난다: 기동현시장치가 아닌 현시장치가
+  4K로 동작할 때, 기동현시장치의 방식이 600 MHz를 넘을 때(144 Hz의 4K), 그리고 수직공백이 600 us보다 짧은 방식일 때
+  (대부분의 높은 갱신률, 그리고 축소공백을 쓰는 많은 60 Hz 방식).
+- Navi 44 카드들(RX 9060 XT, RX 9060)은 리용자들의 기계에서만 실행되였다. 그중 하나에서는 WindowServer가 현시장치들을
+  설정하는 도중에 멈춘다(issue #42).
+- Sequoia 15.8.3의 RX 9070 GRE에서는 Weather.app이 열리자마자 종료한다(issue #108).
+- 가상기계에 직통련결한 경우(Proxmox, VFIO) macOS가 종료되였거나 재기동된 다음 가상기계가 다시 시작되면 카드가 호스트를
+  멎게 할수 있다(issue #130).
+
+## 사용허가
+
+AMDRadeonRDNA4는 [BSD 3-Clause License](../../LICENSE)에 따라 발행된다. Copyright (c) 2026 Sunneva N. Mariu. 발행판에는
+AMD의 내장프로그람을 비롯하여 자체의 사용허가를 가진 구성요소들도 들어있다: [docs/licenses.md](../licenses.md)에 그
+목록이 있다. `emu/`의 QEMU 장치는 GPL-2.0-or-later이고 그 GOP 구동프로그람은 BSD-2-Clause-Patent이며 둘다 발행판에는
+들어있지 않다.

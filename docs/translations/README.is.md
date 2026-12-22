@@ -1,6 +1,6 @@
 <div align="center">
 
-[English](../../README.md) | [Français](README.fr.md) | [Español](README.es.md) | [Português](README.pt-BR.md) | [Deutsch](README.de.md) | [Dansk](README.da.md) | [Svenska](README.sv.md) | [Íslenska](README.is.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [العربية](README.ar.md) | [Русский](README.ru.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [조선말](README.ko-KP.md)
+[English](../../README.md) | [Français](README.fr.md) | [Español](README.es.md) | [Português](README.pt-BR.md) | [Deutsch](README.de.md) | [Dansk](README.da.md) | [Svenska](README.sv.md) | [Íslenska](README.is.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [हिन्दी](README.hi.md) | [Русский](README.ru.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [조선말](README.ko-KP.md)
 
 # AMDRadeonRDNA4
 
@@ -36,7 +36,7 @@ macOS hefur engan rekil fyrir RDNA 3 eða RDNA 4: AMD-stuðningur Apple nær að
 Navi 48 svo að RDNA 2-rekill taki við því (spoofing), því skipanastraumar Navi 48 tilheyra annarri högun. AMDRadeonRDNA4 stýrir
 kortinu sjálfur:
 
-- **Skjáir**: allt að fjórir, á DisplayPort og HDMI, með öllum skjáhömum sem skjárinn býður, skiptum milli skjáhama, heittengingu
+- **Skjáir**: allt að fjórir, á DisplayPort og HDMI, með skjáhömum skjásins, skiptum milli skjáhama, heittengingu
   (hot-plug), skjásvefni og kerfissvefni. Kextið forritar skjástýringuna (DCN 4.01) að fyrirmynd skjákjarna `amdgpu` (display
   core).
 - **Metal, OpenGL og Vulkan** fyrir skjáborðið og forrit: rekillinn hefur með sér eigin Metal-rekil fyrir kortið, á eigin hraðli
@@ -58,7 +58,7 @@ nafn.
 | <sub>Radeon RX 9070</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC3`)</sub> | <sub>**Stutt, keyrt af notendum.** Skjáborðið á eigin hraðli rekilsins með Metal og OpenGL: Sequoia 15.8.2 með þremur 4K-skjáum (þátttakandi, PR 45, 61, 119, 125), Tahoe 26.7.3 með tveimur DisplayPort-skjáum og 5K-skjá á 240 Hz (issues #106, #124).</sub> |
 | <sub>Radeon RX 9070 GRE</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC2`)</sub> | <sub>**Stutt, keyrt af notendum.** Á korti af útgáfu `0xC2` undir Tahoe 26.7.2 er skjáborðið sett saman á kortinu með Metal frá og með 0.4.0 (issue #10); undir Sequoia 15.8.3 keyrir hraðaða skjáborðið á 0.5.4, þar sem Weather.app stöðvast með villu (abort) þegar það þýðir reiknikjarna úr Metal Performance Shaders (issue #108, opið). Tilkynnt er um 48 reiknieiningar þess.</sub> |
 | <sub>Radeon AI PRO R9700</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7551`</sub> | <sub>**Stutt, keyrt af þátttakanda.** Framsent (passthrough) til Sequoia 15.8.1 í Proxmox-sýndarvél: skjáborðið á eigin hraðli rekilsins í 3440x1440, Metal-leikir, skipti milli skjáhama og ræsiskjárinn á eigin endurnýjunartíðni (PR 46-49, 55, 56). Að halda minnisklukkunni fastri við stutt lóðrétt auðbil (vertical blank) og GFXOFF-vörnin fyrir sýndarvélar eru í PR 54 (opið). Ekki enn keyrt beint á vélbúnaði (bare metal).</sub> |
-| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**Tilraunastig: aðeins keyrt af notendum.** Á RX 9060 XT 8 GB (Tahoe 26.6.2, tveir HDMI-skjáir, issue #34) keyrir öll gangsetningin (bring-up) og WindowServer setur skjámyndina saman á kortinu: Liquid Glass, Metal, HDMI á 144 og 240 Hz. Á RX 9060 XT 16 GB í vél með innbyggðum Intel-skjákjarna (iGPU) (Tahoe 26.7.2, issue #42) lýkur gangsetningunni en WindowServer stöðvast með villu meðan það setur upp skjáina (opið). RX 9060 XT annars notanda stýrir MSI MP243X á 75 og 100 Hz yfir DisplayPort (Tahoe 26.7.4, issue #127). Kextið hefur með sér eigið fastbúnaðarsett kortsins (PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0), valið eftir GC-útgáfunni sem kortið gefur upp. Mælt á RX 9060 XT 16 GB undir Linux: sömu grunnvistföng gista (registers) og sama `GB_ADDR_CONFIG` og á RX 9070 XT, 2 shader-vélar (shader engines) og 32 reiknieiningar, skjáleiðir VBIOS þess (tvær DisplayPort, ein HDMI) þáttaðar af hýsilprófunum, og þríhyrnings- og litaþríhyrningsstraumar kextsins teiknast rétt; kextið fer einnig í gegnum öll stig gangsetningar í herminum með VBIOS og fastbúnaði þess korts (PR 17). Kextið hefur ekki enn stýrt skjáum þess, orkustjórnun eða töfluskipan SMU 14.0.2.</sub> |
+| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**Tilraunastig: aðeins keyrt af notendum.** Á RX 9060 XT 8 GB (Tahoe 26.6.2, tveir HDMI-skjáir, issue #34) keyrir öll gangsetningin (bring-up) og WindowServer setur skjámyndina saman á kortinu: Liquid Glass, Metal, HDMI á 144 og 240 Hz. Á RX 9060 XT 16 GB í vél með innbyggðum Intel-skjákjarna (iGPU) (Tahoe 26.7.2, issue #42) lýkur gangsetningunni en WindowServer stöðvast með villu meðan það setur upp skjáina (opið). RX 9060 XT annars notanda stýrir MSI MP243X á 75 og 100 Hz yfir DisplayPort (Tahoe 26.7.4, issue #127). Kextið hefur með sér eigið fastbúnaðarsett kortsins (PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0), valið eftir GC-útgáfunni sem kortið gefur upp. Mælt á RX 9060 XT 16 GB undir Linux: sömu grunnvistföng gista (registers) og sama `GB_ADDR_CONFIG` og á RX 9070 XT, 2 shader-vélar (shader engines) og 32 reiknieiningar, skjáleiðir VBIOS þess (tvær DisplayPort, ein HDMI) þáttaðar af hýsilprófunum, og þríhyrnings- og litaþríhyrningsstraumar kextsins teiknast rétt; kextið fer einnig í gegnum öll stig gangsetningar í herminum með VBIOS og fastbúnaði þess korts (PR 17). Hér hefur kextið ekki verið keyrt á Navi 44-korti.</sub> |
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>Eins og RX 9060 XT, óprófað; það er í bili nefnt og talið sem RX 9060 XT (32 reiknieiningar).</sub> |
 
 Allt sem er ólíkt milli kortanna (stærð VRAM, shader-vélar, skjáleiðir, staðsetning reiknisafnsins (compute pool)) er lesið af
@@ -98,7 +98,8 @@ Lilu **1.7.1 eða nýrra** þarf á macOS 26 (eldra Lilu slekkur á sjálfu sér
   (pipes), með gistaröðum sem eru búnar til úr DCN 4.01-kóða Linux sjálfs: HDMI á hvoru HDMI-tenginu sem er, DisplayPort með eigin
   tengiþjálfun kextsins (link training) (`rdna4-head2dp=1`), HDMI-skjáir á bak við óvirk DP++-millistykki.
 - **Heittenging** seinni skjásins: þegar hann er tekinn úr sambandi aftengir macOS hann, og þegar honum er stungið aftur í
-  samband kviknar á honum aftur, líka þegar hann er færður í hitt HDMI-tengið.
+  samband kviknar á honum aftur, líka þegar hann er færður í hitt HDMI-tengið. Á Tahoe þarf skjárinn að vera tengdur við ræsingu
+  ([Þekkt vandamál](#þekkt-vandamál)).
 - **HiDPI og skalaðir skjáhamir**, stærri en skjárinn („lítur út eins og 2560x1440“ á 4K-skjá), skalaðir á kortinu.
 - **Vélbúnaðarbendill** á hverjum skjá, HiDPI meðtalið (WindowServer endurteiknar þá ekkert þegar bendillinn hreyfist).
 - **Breytileg endurnýjunartíðni (FreeSync)** á DisplayPort-skjáum sem styðja hana (48-144 Hz á báðum skjáum prófunarvélarinnar),
@@ -174,7 +175,7 @@ Sjálfgefið á; `rdna4-vcn=0` lætur myndskeiðavélina vera slökkta, `rdna4-g
 
 - **MetalFX** á kortinu: rúmlegi uppskalari þess (spatial) sem AMD FSR 1 og tímaháði uppskalari þess (temporal) sem AMD FSR 3.1
   (MetalFX-stillingar Quake II og MetalQuake).
-- Í Tweaks-flipa RDNA4Gadget: **Super Resolution** (FSR 1 fyrir leiki sem teiknaðir eru undir stærð skjásins, með teiknikvarða),
+- Í Tweaks-flipa [RDNA4 Gadget](#rdna4-gadget): **Super Resolution** (FSR 1 fyrir leiki sem teiknaðir eru undir stærð skjásins, með teiknikvarða),
   **Anti-Lag** (Anti-Lag 2 fyrir Vulkan-leiki sem hafa það innbyggt).
 
 ### Verkröðun
@@ -212,55 +213,30 @@ Slembitölur MLX (`mx.random`) þýðast ekki enn.
   þá í gangi). Meðan forrit (ekki WindowServer) vinnur helst hann í gangi: í 250 ms eftir teikningu og 2 s eftir reiknisendingu
   (`debug.rdna4_gfxoff_gfx_ms`, `debug.rdna4_gfxoff_ms`), og reiknivinna biður orkustjórnunarfastbúnaðinn um COMPUTE-snið hans
   (`debug.rdna4_workload`). Minnisklukkan lagar sig að álaginu líka meðan skjáir eru í gangi.
-- **Viftustýring** í Fans-flipa RDNA4Gadget: eigin kúrfa kortsins eða sérsniðin fimm punkta kúrfa, núll snúningar (zero RPM)
-  meðtaldir.
-- **RDNA4Gadget** (`RDNA4Gadget.app` í /Applications úr uppsetningarforritinu; `make gadget`, `userspace/gadget`): valmyndastikuforrit með hita og afli kortsins, mæligildum þess í
-  sprettglugga (popover), uppsettum rekli borið saman við nýjustu útgáfu (með tilkynningu þegar ný kemur út), uppsetningu,
-  uppfærslu og fjarlægingu (kextið inn á EFI-svæðið sem OpenCore ræsti af, í gegnum `efi.sh` og öryggisafrit þess). SMC-lyklar
-  (`TGDD`, `TG0P`, ...) GPU-viðbótar fyrir VirtualSMC eru sýndir þar sem slík viðbót er til staðar.
+- **Viftustýring**: eigin kúrfa kortsins eða sérsniðin fimm punkta kúrfa, núll snúningar (zero RPM) meðtaldir
+  ([RDNA4 Gadget](#rdna4-gadget)).
 - Varanlegar stillingar: `sudo sysctl debug.rdna4_settings="on rdna4-gfxcap=2000"` (NVRAM-breytan `rdna4-settings`), teknar upp
   við hverja ræsingu en víkja fyrir ræsibreytu með sama nafni, fyrir `rdna4-pvcursor`, `rdna4-accelgl`, `rdna4-head2dp`,
   `rdna4-pvfast`, `rdna4-hotplug` og `rdna4-gfxcap`. Ræsing sem endist ekki í tvær mínútur slekkur á þeim.
 
-### Ekki útfært enn
+## RDNA4 Gadget
 
-- Forrit sem ræst eru áður en hraðall rekilsins er tilbúinn (nokkrum sekúndum eftir ræsingu) teikna á örgjörvanum þar til þau eru
-  endurræst.
-- Á Tahoe fær skjár sem tengdur er eftir ræsingu engan hraðaðan skjá (skjáir eru taldir við ræsingu; `rdna4-accelbare=0` sýnir
-  WindowServer ónotuðu tengin eins og fyrir Tahoe, þar sem það virkar: ekki prófað á Tahoe).
-- Í hálfsýndarhamnum (`rdna4-pvgpu=1`): engin geislarakning, Metal heaps, argument buffers eða indirect command buffers, og mest
-  16 áferðir á hvert stig (svo WebGL Chrome í gegnum Dawn keyrir ekki). Innfæddi rekillinn (sjálfgefinn) hefur þetta.
-- Display Stream Compression (DSC) umfram einn skjáham: 3840x2160 á 144 Hz virkar á DisplayPort-ræsiskjánum þegar OpenCore-
-  stjórnborðið (console) er í 3840x2160, líka með annan skjá tengdan. Ekki á öðrum skjánum sjálfum, ekki í öðrum DSC-skjáhömum
-  (4K120), og ekki eftir að skjárinn er tekinn úr sambandi meðan hann er í gangi.
-- Skjáhamir stærri en OpenCore-stjórnborðið á DisplayPort-ræsiskjá (úr sérstökum fleti (surface)) aðeins þegar hann er eini
-  tengdi skjárinn; með annan skjá helst skjáborðið í stærð stjórnborðsins eða minna. Ekki fyrir HDMI-ræsiskjá.
-- DisplayPort MST.
-- HDR á öðrum skjá eða yfir HDMI (það keyrir á DisplayPort-ræsiskjá þar sem EDID styður HDR10, með HDR-lýsigögnunum (PQ) og
-  BT.2020, með 10 bitum á hvern litþátt); mastering-gögnin eru látin skjánum eftir.
-- Hljóð yfir HDMI (DisplayPort-hljóð keyrir á hverjum DisplayPort-skjá, heyrist á Samsung-skjá prófunarvélarinnar).
-- HDCP: varið efni (kaup og leiga í Apple TV-forritinu, DRM-straumar í Safari) spilast ekki. `rdna4-hdcp=1` hleður inn HDCP-forriti
-  PSP (trusted application) og keyrir HDCP 1.4- og 2.2-handaböndin til prófunar (`debug.rdna4_hdcp`), en forritið tilkynnir
-  tenginguna aldrei dulkóðaða ([docs/hdcp-plan.md](../hdcp-plan.md)); ólíklegt er hvort sem er að FairPlay samþykki eigin
-  myndskeiðaafkóðun rekilsins (issue #109).
-- Metal occlusion queries: sýnileikaniðurstaða svarar alltaf „sýnilegt“ (engir occlusion-teljarar enn), svo occlusion culling
-  teiknar allt. Engin tessellation, indirect command buffers eða placement heaps heldur.
-- Vélbúnaðarmyndskeið: ekki enn stærðarbreyting við milliramma (tilvísunarskölun í VP9 og AV1); stærðarbreytingu við lykilramma er
-  fylgt fyrir H.264, VP9 og AV1 (ekki prófað fyrir HEVC).
-- Að grípa fram í grafíkvinnu forrits (preemption): MES keyrir biðraðir forritanna til skiptis, en án gistaskugga (register shadow)
-  getur MES ekki truflað ramma sem þegar er í keyrslu. Teikning sem hangir í biðröð forrits þarfnast enn endurræsingar, eins og á
-  grafíkhringnum.
-- Kort sem er ekki ræsiskjárinn: rekillinn finnur minni þess út frá skjánum sem fastbúnaðurinn kveikti á, svo þegar annar GPU er
-  aðalskjár fastbúnaðarins stöðvast reiknivinnslan á fastbúnaðarstiginu (issue #42).
-- Á einni Zen 2-vél (AM4) kom keyrsluumhverfi reiknivinnslunnar ekki upp eftir heita endurræsingu (skrif SDMA skila sér aldrei)
-  fyrr en slökkt var á vélinni (issue #40; sá sem tilkynnti lokaði því án þess að segja hvort það gerist enn).
-- Skölun minnisklukkunnar með tvo 4K-skjái í gangi, ræsiskjáham yfir 600 MHz (2560x1440@144, 4K144), eða skjáham þar sem lóðrétta
-  auðbilið er styttra en 600 µs (of stutt til að fela skipti á minnisklukku: flestar háar endurnýjunartíðnir, og 2560x1440 á 60 Hz
-  með reduced blanking, issue #104): minnisklukkunni er þá haldið í efsta þrepi (planin tæmdust (underflow) þegar hún lækkaði); með
-  einn skjá í 4K60 eða minna, eða 4K-skjá við hlið minni skjás, skalast minnið og djúpsvefn þess virkar (`rdna4-uclk=<MHz>` heldur
-  alltaf lágmarki).
-- Navi 44-kortin (RX 9060 XT, RX 9060) hafa aðeins keyrt á vélum notenda, og ein þeirra stöðvast við WindowServer
-  (sjá *Studd skjákort*).
+![RDNA4 Gadget: mæligildin í valmyndastikunni og fliparnir Driver, Tweaks, Fans og Gadget](../images/gadget.gif)
+
+Valmyndastikuforrit fyrir kortið og rekilinn. Uppsetningarforritið setur `RDNA4Gadget.app` í /Applications; `make gadget` smíðar
+það úr `userspace/gadget`. Það þarf macOS 13 eða nýrra.
+
+- **Mæligildi**: hiti kortsins, og afl þess ef óskað er, í valmyndastikunni. Smellur sýnir heitasta punktinn (hotspot), GPU- og
+  minnisklukkuna, álagið, viftuna og skjáminnið sem er í notkun, með línuritum yfir hita og afl síðustu tveggja mínútna.
+- **Driver**: uppsetta útgáfan við hlið þeirrar nýjustu, með tilkynningu þegar ný kemur út. Flipinn setur rekilinn upp, uppfærir
+  hann og fjarlægir: kextið fer inn á EFI-svæðið sem OpenCore ræsti af, og gamla `config.plist` er geymd sem leiðin til baka.
+  Prófunarútgáfur eru aðeins boðnar ef beðið er um þær.
+- **Tweaks**: Super Resolution (AMD FSR 1) með teiknikvarða og skerpu, MetalFX í gegnum AMD FSR, FSR 4 fyrir Windows-leiki undir
+  Wine, Anti-Lag og Anti-Lag 2.
+- **Fans**: eigin viftukúrfa kortsins eða sérsniðin fimm punkta kúrfa, og hvort viftan stöðvast þegar kortið er svalt (zero RPM).
+- **Aðrar GPU-viðbætur**: SMC-lyklar (`TGDD`, `TG0P`, ...) GPU-viðbótar fyrir VirtualSMC eru sýndir þar sem slík viðbót er til
+  staðar.
+- **Tungumál** (frá og með næstu útgáfu): forritið fylgir tungumáli macOS, á sömu 18 tungumálum og þessi README-skrá.
 
 ## Uppsetning
 
@@ -428,7 +404,7 @@ Allar án bandstriks í byrjun (`name=1`). Eiginleikarnir hér að ofan eru sjá
 | `rdna4-dpdual-khz=<kHz>` | TMDS-klukkan sem óvirkt DP++-millistykki er talið bera. |
 | `rdna4-accel=0` | WindowServer ekki á eigin hraðli rekilsins (sjálfgefið 4; eftir ræsingu þar sem það lifði ekki af sleppir næsta ræsing því). |
 | `rdna4-earlypresent=0` | Staðfestingar (commits) WindowServer bíða þar til teikningar þess eru komnar á hringinn, eins og áður (sjálfgefið: birtingar (presents) þess bíða í staðinn, svo það getur teiknað ramma næsta skjás á meðan). |
-| `rdna4-headvbl=0` | Engar VBL-truflanir (interrupts) frá lóðréttum auðbilum skjáhausanna (heads) á eigin hraðli rekilsins (sjálfgefið á: VBL-tími IOFramebuffer, sem display links tifa eftir, fylgir skjánum). |
+| `rdna4-headvbl=0` eða `=1` | VBL-truflanir (interrupts) frá lóðréttum auðbilum skjánna á eigin hraðli rekilsins, af eða á (VBL-tími IOFramebuffer, sem display links tifa eftir, fylgir þá skjánum). Sjálfgefið á fyrir daga Tahoe, af á Tahoe. |
 | `rdna4-accelgl=0` | OpenGL í hugbúnaði á eigin hraðli rekilsins (sjálfgefið 1: GL-á-Metal-teiknari Apple á Metal-tæki rekilsins; `sysctl debug.rdna4_accelgl` skiptir um fyrir forrit sem ræst eru eftir það). |
 | `rdna4-webkitgpu=0` | GPU-ferli Safari í sandkassa látið lúta kerfisreglunum (sjálfgefið á: það fær að hlaða inn rekilsknippinu, svo WebGL keyrir á kortinu). |
 | `rdna4-mes=0` | Grafíkvinna hvers forrits á sama grafíkhringnum, ekki í eigin MES-biðröðum (sjálfgefið 6; `rdna4-mesdepth=<n>`: hve mörg skipanabiðminni WindowServer biðröð þess rúmar, sjálfgefið 1, 0 = engin takmörk; `rdna4-n48ndepth=<n>`: hve margar sendingar Vulkan-forrits (RADV) grafíkhringurinn rúmar í einu, sjálfgefið 1, 0 = engin takmörk). |
@@ -567,5 +543,65 @@ BSD-2-Clause-Patent; afgangurinn af hugbúnaðarsafninu (repository) er undir BS
 ## Skjölun
 
 Hvað hver mappa og hver frumkóðaskrá er: [docs/index.md](../index.md). Hönnunarnótur og mælingar fyrir hálfsýndar-GPU eru í
-`docs/m0-pvgpu.md` og `docs/m1-stream.md`, nótur innfædda Metal-rekilsins í `docs/native-metal-spike.md`. Leyfi þess sem útgáfa
-inniheldur: [docs/licenses.md](../licenses.md).
+`docs/m0-pvgpu.md` og `docs/m1-stream.md`, nótur innfædda Metal-rekilsins í `docs/native-metal-spike.md`.
+
+## Þekkt vandamál
+
+### Skjáir og skjáhamir
+
+- Á Tahoe kviknar ekki á skjá sem var ótengdur við ræsingu þegar honum er stungið í samband síðar: endurræsið með hann tengdan.
+  (`rdna4-accelbare=0` sýnir WindowServer ónotuðu tengin eins og fyrir daga Tahoe, þar sem þetta virkar; ekki prófað á Tahoe.)
+- Sumum hröðum DisplayPort-skjáhömum er hafnað og skjárinn helst á hægari ham: án DSC þarf ræsiskjárinn tímasetningu (timing) úr
+  eigin töflu kextsins. Ef skráð er issue með nafni skjásins og `modes:`-línunum úr annálnum er skjáhamnum bætt við (eins og í issue
+  #107, #127 og #132).
+- Display Stream Compression (DSC, fyrir skjáhami eins og 3840x2160 á 120, 144 og 240 Hz) virkar aðeins á DisplayPort-ræsiskjánum,
+  á fyrsta DisplayPort-tengi kortsins, með OpenCore-stjórnborðið (console) í sömu stærð og skjáhamurinn. 4K á 240 Hz getur vantað
+  þegar annar skjár er tengdur. DSC virkar ekki á öðrum skjánum, og ekki eftir að skjárinn er tekinn úr sambandi meðan það er í gangi.
+- Skjáhamir stærri en OpenCore-stjórnborðið virka á DisplayPort-ræsiskjá aðeins þegar hann er eini tengdi skjárinn. HDMI-ræsiskjár
+  helst í stærð stjórnborðsins, nema 4K-skjár á bak við óvirkt DP++-millistykki. Sé `Resolution` í OpenCore stillt á `Max` er
+  komist hjá hvoru tveggja.
+- Ekkert DisplayPort MST (raðtengdir skjáir, MST-fjöltengi og -tengikvíar).
+- Ekkert HDMI 2.1 (FRL): HDMI nær aðeins upp í 600 MHz, 3840x2160 á 60 Hz.
+- HDR keyrir aðeins á DisplayPort-ræsiskjá þar sem EDID styður HDR10, og mastering-gögnin eru látin skjánum eftir.
+- Ekkert hljóð yfir HDMI.
+- Á HDR-skjá getur föst endurnýjunartíðni sem valin er í stillingunum Skjáir komið til baka sem breytileg (Variable) eftir
+  endurræsingu (issue #52).
+
+### Grafík, reiknivinnsla og myndskeið
+
+- Metal hefur enga tessellation, indirect command buffers eða placement heaps. Occlusion queries svara alltaf „sýnilegt“, svo
+  occlusion culling teiknar allt.
+- Í hálfsýndarhamnum (`rdna4-accel=0 rdna4-pvgpu=1`) er engin geislarakning, og þar eru engin Metal heaps, argument buffers eða
+  indirect command buffers, og mest 16 áferðir á hvert stig, svo WebGL Chrome keyrir ekki. Innfæddi rekillinn (sjálfgefinn) hefur
+  allt þetta nema indirect command buffers.
+- OpenGL á kortinu þarf teiknara (renderer) Tahoe 26.6.2; á öðrum útgáfum Tahoe keyrir OpenGL í hugbúnaði.
+- Ekki er hægt að grípa fram í fyrir ramma sem þegar er í keyrslu: kortið skiptir aðeins milli grafíkvinnu forrita á milli verka
+  (jobs), svo þungur leikur getur látið skjáborðið hiksta. Teikning sem hangir þarfnast endurræsingar.
+- Gluggar Chromium og Electron sýna stundum 64 pixla kubba úr eldri mynd (issue #114).
+- Myndskeið í vöfrum geta misst ramma, sem sást með einn skjá (issue #112); `rdna4-headvbl=1` hjálpaði þeim sem tilkynnti það.
+- VP9- eða AV1-straumur sem breytir um stærð milli lykilramma (tilvísunarskölun) er ekki afkóðaður, og AV1 super-resolution ekki
+  heldur. Stærðarbreytingu við lykilramma er fylgt.
+- MLX: endurteknar 4096x4096-fylkjamargfaldanir geta fryst kortið þangað til endurræst er, og `mx.random` þýðist ekki.
+- HDCP: varið efni (kaup og leiga í Apple TV-forritinu, DRM-straumar í Safari) spilast ekki. `rdna4-hdcp=1` keyrir HDCP 1.4- og
+  2.2-handaböndin til prófunar yfir DisplayPort (`debug.rdna4_hdcp`, [docs/hdcp-plan.md](../hdcp-plan.md)); til og með 0.5.10
+  tilkynnti tengingin ekki um dulkóðun. Ólíklegt er hvort sem er að FairPlay samþykki eigin myndskeiðaafkóðun rekilsins
+  (issue #109).
+
+### Vélar og kort
+
+- Kortið þarf að stýra aðalskjá fastbúnaðarins. Þegar annar GPU er aðal-GPU (til dæmis innbyggður Intel-skjákjarni (iGPU)) fara
+  reiknivinnsla og Metal rekilsins ekki í gang.
+- Minnisklukkan helst í efsta þrepi, sem kostar afl í lausagangi, meðan annar skjár en ræsiskjárinn keyrir í 4K, meðan skjáhamur
+  ræsiskjásins er yfir 600 MHz (4K á 144 Hz), og í skjáhömum þar sem lóðrétta auðbilið er styttra en 600 µs (flestar háar
+  endurnýjunartíðnir, og margir 60 Hz-skjáhamir með reduced blanking).
+- Navi 44-kortin (RX 9060 XT, RX 9060) hafa aðeins keyrt á vélum notenda. Á einni þeirra stöðvast WindowServer meðan það setur upp
+  skjáina (issue #42).
+- Á RX 9070 GRE undir Sequoia 15.8.3 lokast Weather.app um leið og það er opnað (issue #108).
+- Þegar kortið er framsent (passthrough) til sýndarvélar (Proxmox, VFIO) getur það fryst hýsilinn þegar slökkt hefur verið á macOS
+  eða það endurræst og sýndarvélin fer aftur í gang (issue #130).
+
+## Leyfi
+
+AMDRadeonRDNA4 er gefið út undir [BSD 3-Clause License](../../LICENSE), copyright (c) 2026 Sunneva N. Mariu. Útgáfa inniheldur
+einnig íhluti undir eigin leyfum, þar á meðal fastbúnað AMD: [docs/licenses.md](../licenses.md) telur þá upp. QEMU-tækið í `emu/`
+er undir GPL-2.0-or-later og GOP-rekill þess undir BSD-2-Clause-Patent; hvorugt er í útgáfu.

@@ -1,6 +1,6 @@
 <div align="center">
 
-[English](../../README.md) | [Français](README.fr.md) | [Español](README.es.md) | [Português](README.pt-BR.md) | [Deutsch](README.de.md) | [Dansk](README.da.md) | [Svenska](README.sv.md) | [Íslenska](README.is.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [العربية](README.ar.md) | [Русский](README.ru.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [조선말](README.ko-KP.md)
+[English](../../README.md) | [Français](README.fr.md) | [Español](README.es.md) | [Português](README.pt-BR.md) | [Deutsch](README.de.md) | [Dansk](README.da.md) | [Svenska](README.sv.md) | [Íslenska](README.is.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [हिन्दी](README.hi.md) | [Русский](README.ru.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [조선말](README.ko-KP.md)
 
 # AMDRadeonRDNA4
 
@@ -35,7 +35,7 @@ MacKernelSDK; den kan krydskompileres på Apple Silicon og på Linux/WSL.
 macOS har ingen driver til RDNA 3 eller RDNA 4: Apples AMD-understøttelse slutter ved RDNA 2, og en RDNA 2-driver kan ikke
 spoofes over på Navi 48 (dens command streams hører til en anden arkitektur). AMDRadeonRDNA4 styrer selv kortet:
 
-- **Skærme**: op til fire, på DisplayPort og HDMI, med alle de tilstande, skærmen tilbyder, skift af skærmtilstand, hot-plug,
+- **Skærme**: op til fire, på DisplayPort og HDMI, med skærmens tilstande, skift af skærmtilstand, hot-plug,
   skærmdvale og systemdvale. Skærmcontrolleren (DCN 4.01) programmeres af kexten efter forbillede af display core i
   `amdgpu`.
 - **Metal, OpenGL og Vulkan** til skrivebordet og apps: driveren har sin egen Metal-driver til kortet, på sin egen
@@ -57,7 +57,7 @@ navn.
 | <sub>Radeon RX 9070</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC3`)</sub> | <sub>**Understøttet, kørt af brugere.** Skrivebordet på driverens egen accelerator med Metal og OpenGL: Sequoia 15.8.2 med tre 4K-skærme (en bidragyder, PRs 45, 61, 119, 125), Tahoe 26.7.3 med to DisplayPort-skærme og en 5K-skærm ved 240 Hz (issues #106, #124).</sub> |
 | <sub>Radeon RX 9070 GRE</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC2`)</sub> | <sub>**Understøttet, kørt af brugere.** På et kort med revision `0xC2` under Tahoe 26.7.2 laver skrivebordet compositing på kortet med Metal fra 0.4.0 (issue #10); under Sequoia 15.8.3 kører det accelererede skrivebord på 0.5.4, hvor Weather.app afbryder under kompileringen af en Metal Performance Shaders-kernel (issue #108, åben). Kortets 48 compute units rapporteres.</sub> |
 | <sub>Radeon AI PRO R9700</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7551`</sub> | <sub>**Understøttet, kørt af en bidragyder.** Videregivet via passthrough til Sequoia 15.8.1 i en Proxmox-VM: skrivebordet på driverens egen accelerator ved 3440x1440, Metal-spil, skift af skærmtilstand og boot-skærmen ved dens egen opdateringsfrekvens (PRs 46-49, 55, 56). Fastholdelsen af hukommelsesclocken ved korte vertikale blankingintervaller og GFXOFF-beskyttelsen til VM'er ligger i PR 54 (åben). Endnu ikke kørt direkte på hardwaren uden VM.</sub> |
-| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**Eksperimentel: kun kørt af brugere.** På et RX 9060 XT 8 GB (Tahoe 26.6.2, to HDMI-skærme, issue #34) kører hele initialiseringen, og WindowServer laver compositing på kortet: Liquid Glass, Metal, HDMI ved 144 og 240 Hz. På et RX 9060 XT 16 GB i en maskine med en Intel-iGPU (Tahoe 26.7.2, issue #42) gennemføres initialiseringen, men WindowServer afbryder, mens den sætter skærmene op (åben). En anden brugers RX 9060 XT driver en MSI MP243X ved 75 og 100 Hz over DisplayPort (Tahoe 26.7.4, issue #127). Kexten har kortets eget firmwaresæt med (PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0), valgt ud fra den GC-version, kortet rapporterer. Målt på et RX 9060 XT 16 GB under Linux: de samme registerbaser og samme `GB_ADDR_CONFIG` som på RX 9070 XT, 2 shader engines og 32 compute units, skærmstierne i kortets VBIOS (to DisplayPort, én HDMI) parset af host-testene, og kextens trekant- og farvetrekant-streams tegner korrekt; kexten kører også gennem alle initialiseringstrin i emulatoren med det korts VBIOS og firmware (PR 17). Kortets skærme, strømstyring og tabellayoutet for SMU 14.0.2 er ikke blevet styret af kexten.</sub> |
+| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**Eksperimentel: kun kørt af brugere.** På et RX 9060 XT 8 GB (Tahoe 26.6.2, to HDMI-skærme, issue #34) kører hele initialiseringen, og WindowServer laver compositing på kortet: Liquid Glass, Metal, HDMI ved 144 og 240 Hz. På et RX 9060 XT 16 GB i en maskine med en Intel-iGPU (Tahoe 26.7.2, issue #42) gennemføres initialiseringen, men WindowServer afbryder, mens den sætter skærmene op (åben). En anden brugers RX 9060 XT driver en MSI MP243X ved 75 og 100 Hz over DisplayPort (Tahoe 26.7.4, issue #127). Kexten har kortets eget firmwaresæt med (PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0), valgt ud fra den GC-version, kortet rapporterer. Målt på et RX 9060 XT 16 GB under Linux: de samme registerbaser og samme `GB_ADDR_CONFIG` som på RX 9070 XT, 2 shader engines og 32 compute units, skærmstierne i kortets VBIOS (to DisplayPort, én HDMI) parset af host-testene, og kextens trekant- og farvetrekant-streams tegner korrekt; kexten kører også gennem alle initialiseringstrin i emulatoren med det korts VBIOS og firmware (PR 17). Her er den ikke blevet kørt på et Navi 44-kort.</sub> |
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>Som RX 9060 XT, utestet; det navngives og tælles indtil videre som et RX 9060 XT (32 compute units).</sub> |
 
 Alt, hvad der adskiller kortene (VRAM-størrelse, shader engines, skærmstier, compute-puljens placering), læses fra
@@ -97,7 +97,7 @@ Lilu **1.7.1 eller nyere** kræves på macOS 26 (ældre Lilu slår sig selv fra 
   ekstra pipes med registersekvenser genereret fra Linux' egen DCN 4.01-kode: HDMI på begge HDMI-stik,
   DisplayPort med kextens egen link training (`rdna4-head2dp=1`), HDMI-skærme bag passive DP++-adaptere.
 - **Hot-plug** af den anden skærm: frakobling tager den offline i macOS, tilkobling tænder den igen, også når
-  den flyttes til det andet HDMI-stik.
+  den flyttes til det andet HDMI-stik. På Tahoe skal skærmen være tilsluttet ved opstart ([Kendte problemer](#kendte-problemer)).
 - **HiDPI og skalerede tilstande**, større end skærmen ("ligner 2560x1440" på en 4K-skærm), skaleret på kortet.
 - **Hardwarecursor** på alle skærme, også med HiDPI (WindowServer gentegner så intet, når markøren flyttes).
 - **Variabel opdateringsfrekvens (FreeSync)** på DisplayPort-skærme, der understøtter det (48-144 Hz på riggens to), ved
@@ -173,7 +173,7 @@ Slået til som standard; `rdna4-vcn=0` lader videoenginen være slukket, `rdna4-
 
 - **MetalFX** på kortet: dens spatiale opskalering som AMD FSR 1 og dens temporale opskalering som AMD FSR 3.1
   (MetalFX-indstillingerne i Quake II og MetalQuake).
-- I RDNA4Gadgets fane Tweaks: **Super Resolution** (FSR 1 til spil, der tegnes under skærmens størrelse, med en renderskala),
+- I fanen Tweaks i [RDNA4 Gadget](#rdna4-gadget): **Super Resolution** (FSR 1 til spil, der tegnes under skærmens størrelse, med en renderskala),
   **Anti-Lag** (Anti-Lag 2 til Vulkan-spil, der har det indbygget).
 
 ### Scheduling
@@ -211,53 +211,29 @@ langsomme (omkring 0,6 TFLOPS i FP32), og gentagne 4096x4096-multiplikationer ka
   tændt i det tilfælde). Mens en app (ikke WindowServer) arbejder, forbliver den tændt: i 250 ms efter et draw og 2 s efter en
   compute-dispatch (`debug.rdna4_gfxoff_gfx_ms`, `debug.rdna4_gfxoff_ms`), og compute-arbejde beder strømstyringsfirmwaren om
   dens COMPUTE-profil (`debug.rdna4_workload`). Hukommelsesclocken skalerer under skærmene.
-- **Blæserstyring** i RDNA4Gadgets fane Fans: kortets egen kurve eller en brugerdefineret med fem punkter, inklusive zero RPM.
-- **RDNA4Gadget** (`RDNA4Gadget.app` i /Applications fra installeren; `make gadget`, `userspace/gadget`): en menulinje-app med kortets temperatur og strømforbrug, dets målinger i en
-  popover, den installerede driver sammenlignet med den nyeste release (med en notifikation, når en ny er ude), installation, opdatering og fjernelse
-  (kexten ind i den EFI, OpenCore bootede fra, via `efi.sh` og dens backup). SMC-nøglerne fra et VirtualSMC-GPU-plug-in (`TGDD`,
-  `TG0P`, ...) vises, hvor der er et.
+- **Blæserstyring**: kortets egen kurve eller en brugerdefineret med fem punkter, inklusive zero RPM ([RDNA4 Gadget](#rdna4-gadget)).
 - Varige indstillinger: `sudo sysctl debug.rdna4_settings="on rdna4-gfxcap=2000"` (NVRAM-variablen `rdna4-settings`), som læses ved
   hver opstart med lavere prioritet end et boot-arg med samme navn, for `rdna4-pvcursor`, `rdna4-accelgl`, `rdna4-head2dp`, `rdna4-pvfast`,
   `rdna4-hotplug` og `rdna4-gfxcap`. En opstart, der ikke holder i to minutter, slår dem fra.
 
-### Endnu ikke implementeret
+## RDNA4 Gadget
 
-- Apps, der startes, før driverens accelerator er klar (et par sekunder efter opstart), tegner på CPU'en, indtil de genstartes.
-- På Tahoe får en skærm, der tilsluttes efter opstart, ingen accelereret skærm (de tælles ved opstart; `rdna4-accelbare=0`
-  viser WindowServer de ubrugte porte som før Tahoe, hvor det virker: ikke prøvet på Tahoe).
-- I den paravirtuelle tilstand (`rdna4-pvgpu=1`): ingen ray tracing, Metal-heaps, argument buffers eller indirect command buffers,
-  og højst 16 teksturer pr. trin (så Chromes WebGL via Dawn kører ikke). Den native driver (standarden) har disse.
-- Display Stream Compression (DSC) ud over én tilstand: 3840x2160 ved 144 Hz virker på DisplayPort-boot-skærmen bag en
-  OpenCore-konsol i 3840x2160, også ved siden af en anden skærm. Ikke på en anden skærm selv, ikke i andre DSC-tilstande
-  (4K120) og ikke efter at skærmen er blevet frakoblet, mens den kører.
-- Tilstande større end OpenCore-konsollen på en DisplayPort-boot-skærm (fra en separat surface) kun, når den er den
-  eneste tilsluttede skærm; med en anden skærm forbliver skrivebordet ved konsollens størrelse eller mindre. Ikke for en
-  HDMI-boot-skærm.
-- DisplayPort MST.
-- HDR på en anden skærm eller over HDMI (det kører på en DisplayPort-boot-skærm, hvis EDID understøtter HDR10, med
-  HDR-metadataene (PQ) og BT.2020, med 10 bit pr. komponent); mastering-dataene overlades til skærmen.
-- Lyd over HDMI (DisplayPort-lyd kører på hver DisplayPort-skærm, hørt på riggens Samsung).
-- HDCP: beskyttet indhold (køb og leje i Apple TV-appen, DRM-streams i Safari) afspilles ikke. `rdna4-hdcp=1` indlæser
-  PSP'ens HDCP trusted application og kører HDCP 1.4- og 2.2-handshakes som en test (`debug.rdna4_hdcp`), men
-  applikationen rapporterer aldrig linket som krypteret ([docs/hdcp-plan.md](../hdcp-plan.md)); FairPlay vil næppe acceptere
-  driverens egen videoafkodning alligevel (issue #109).
-- Metal occlusion queries: et synlighedsresultat svarer altid "synlig" (endnu ingen occlusion counters), så occlusion
-  culling tegner alt. Heller ingen tessellation, indirect command buffers eller placement heaps.
-- Hardwarevideo: endnu ikke et størrelsesskift ved et inter-frame (reference scaling i VP9 og AV1); et størrelsesskift ved et
-  keyframe følges for H.264, VP9 og AV1 (ikke prøvet for HEVC).
-- Preemption af en apps grafikarbejde: MES kører apps' køer på skift, men uden en register shadow kan den ikke afbryde en
-  frame, der allerede kører. Et draw, der hænger i en apps kø, kræver stadig en genstart, som det gjorde på grafikringen.
-- Et kort, der ikke driver boot-skærmen: driveren finder kortets hukommelse ud fra den skærm, firmwaren tændte, så med en
-  anden GPU som firmwarens primære skærm stopper compute på firmwaretrinnet (issue #42).
-- På én Zen 2-maskine (AM4) kom compute-runtimen ikke op efter en varm genstart (SDMA's skrivninger lander aldrig), før
-  maskinen blev slukket helt (issue #40; den, der rapporterede det, lukkede det uden at sige, om det stadig sker).
-- Skalering af hukommelsesclocken med to 4K-skærme tændt, en boot-skærmtilstand over 600 MHz (2560x1440@144, 4K144) eller en
-  tilstand, hvis vertikale blankinginterval er kortere end 600 µs (for kort til at skjule et skift af hukommelsesclocken: de
-  fleste høje opdateringsfrekvenser og 2560x1440 ved 60 Hz med reduced blanking, issue #104): hukommelsesclocken holdes da på sit
-  øverste niveau (planerne fik underflow, når den faldt); med én skærm ved 4K60 eller mindre, eller en 4K-skærm ved siden af en
-  mindre, skalerer hukommelsen, og dens deep sleep virker (`rdna4-uclk=<MHz>` holder altid et minimum).
-- Navi 44-kortene (RX 9060 XT, RX 9060) har kun kørt på brugeres maskiner, hvoraf én stopper ved WindowServer
-  (se *Understøttede kort*).
+![RDNA4 Gadget: målingerne i menulinjen og fanerne Driver, Tweaks, Fans og Gadget](../images/gadget.gif)
+
+En menulinje-app til kortet og driveren. Installeren lægger `RDNA4Gadget.app` i /Applications; `make gadget` bygger den
+fra `userspace/gadget`. Den kræver macOS 13 eller nyere.
+
+- **Målinger**: kortets temperatur, og dets strømforbrug, hvis du vil have det, i menulinjen. Et klik viser hotspot-temperaturen, GPU- og
+  hukommelsesclocken, belastningen, blæseren og den videohukommelse, der er i brug, med grafer over de seneste to minutters
+  temperatur og strømforbrug.
+- **Driver**: den installerede version ved siden af den nyeste release, med en notifikation, når en ny er ude. Fanen installerer, opdaterer
+  og fjerner driveren: kexten lægges i den EFI, OpenCore bootede fra, og den gamle `config.plist` gemmes som vejen
+  tilbage. Testbuilds tilbydes kun, hvis du beder om dem.
+- **Tweaks**: Super Resolution (AMD FSR 1) med en renderskala og skarphed, MetalFX via AMD FSR, FSR 4 til Windows-spil
+  under Wine, Anti-Lag og Anti-Lag 2.
+- **Fans**: kortets egen blæserkurve eller en brugerdefineret med fem punkter, og om blæseren stopper, når kortet er køligt (zero RPM).
+- **Andre GPU-plug-ins**: SMC-nøglerne fra et VirtualSMC-GPU-plug-in (`TGDD`, `TG0P`, ...) vises, hvor der er et.
+- **Sprog** (fra den næste release): appen følger sproget i macOS, på de samme 18 sprog som denne README.
 
 ## Installation
 
@@ -426,7 +402,7 @@ Alle uden indledende bindestreg (`name=1`). Funktionerne ovenfor er slået til s
 | `rdna4-dpdual-khz=<kHz>` | Den TMDS-clock, en passiv DP++-adapter antages at bære. |
 | `rdna4-accel=0` | WindowServer ikke på driverens egen accelerator (standard 4; efter en opstart, hvor den ikke overlevede, udelader den næste opstart den). |
 | `rdna4-earlypresent=0` | WindowServers commits venter, til dens draws er på ringen, som før (standard: dens presents venter i stedet, så den kan tegne den næste skærms frame imens). |
-| `rdna4-headvbl=0` | Ingen VBL-interrupts fra headsenes vertikale blanking på driverens egen accelerator (standard slået til: IOFramebuffers VBL-tid, som display links tikker efter, følger skærmen). |
+| `rdna4-headvbl=0` eller `=1` | VBL-interrupts fra skærmenes vertikale blanking på driverens egen accelerator, slået fra eller til (IOFramebuffers VBL-tid, som display links tikker efter, følger så skærmen). Slået til som standard før Tahoe, slået fra på Tahoe. |
 | `rdna4-accelgl=0` | OpenGL i software på driverens egen accelerator (standard 1: Apples GL-on-Metal-renderer på driverens Metal-device; `sysctl debug.rdna4_accelgl` skifter det for apps, der startes bagefter). |
 | `rdna4-webkitgpu=0` | Overlad Safaris sandboxede GPU-proces til systemets politik (standard slået til: den får lov at indlæse driver-bundlet, så WebGL kører på kortet). |
 | `rdna4-mes=0` | Hver apps grafikarbejde på den ene grafikring, ikke på egne MES-køer (standard 6; `rdna4-mesdepth=<n>`: hvor mange af WindowServers command buffers dens kø rummer, standard 1, 0 = ingen grænse; `rdna4-n48ndepth=<n>`: hvor mange af en Vulkan-apps (RADV) submissions grafikringen rummer ad gangen, standard 1, 0 = ingen grænse). |
@@ -566,5 +542,65 @@ BSD-2-Clause-Patent; resten af repositoriet er BSD-3-Clause.
 ## Dokumentation
 
 Hvad hver mappe og kildefil er: [docs/index.md](../index.md). Designnoterne og målingerne for den paravirtuelle GPU står i
-`docs/m0-pvgpu.md` og `docs/m1-stream.md`, dem for den native Metal-driver i `docs/native-metal-spike.md`. Licenserne for det,
-en release leverer: [docs/licenses.md](../licenses.md).
+`docs/m0-pvgpu.md` og `docs/m1-stream.md`, dem for den native Metal-driver i `docs/native-metal-spike.md`.
+
+## Kendte problemer
+
+### Skærme og tilstande
+
+- På Tahoe tænder en skærm, der ikke var tilsluttet ved opstart, ikke, når den tilsluttes senere: genstart med den
+  tilsluttet. (`rdna4-accelbare=0` viser WindowServer de ubrugte porte som før Tahoe, hvor det virker; ikke prøvet på
+  Tahoe.)
+- Nogle hurtige DisplayPort-tilstande afvises, og skærmen bliver på en langsommere: uden DSC skal boot-skærmen have en
+  timing fra kextens egen tabel. Et issue med skærmens navn og logfilens `modes:`-linjer fører til, at tilstanden tilføjes
+  (som i issues #107, #127 og #132).
+- Display Stream Compression (DSC, til tilstande som 3840x2160 ved 120, 144 og 240 Hz) virker kun på DisplayPort-boot-skærmen,
+  på kortets første DisplayPort-stik, med OpenCore-konsollen i tilstandens egen størrelse. 4K ved 240 Hz kan mangle
+  ved siden af en anden skærm. DSC virker ikke på en anden skærm, og heller ikke efter at skærmen er blevet frakoblet, mens den kører.
+- Tilstande større end OpenCore-konsollen virker på en DisplayPort-boot-skærm kun, når den er den eneste tilsluttede skærm.
+  En HDMI-boot-skærm forbliver ved konsollens størrelse, undtagen en 4K-skærm bag en passiv DP++-adapter. Med OpenCores
+  `Resolution` sat til `Max` undgås begge dele.
+- Ingen DisplayPort MST (skærme i kæde, MST-hubs og -docks).
+- Ingen HDMI 2.1 (FRL): HDMI stopper ved 600 MHz, 3840x2160 ved 60 Hz.
+- HDR kører kun på en DisplayPort-boot-skærm, hvis EDID understøtter HDR10, og mastering-dataene overlades til skærmen.
+- Ingen lyd over HDMI.
+- På en HDR-skærm kan en fast opdateringsfrekvens, der er valgt under Skærme, komme tilbage som Variabel efter en genstart (issue #52).
+
+### Grafik, compute og video
+
+- Metal har ingen tessellation, indirect command buffers eller placement heaps. Occlusion queries svarer altid "synlig", så
+  occlusion culling tegner alt.
+- I den paravirtuelle tilstand (`rdna4-accel=0 rdna4-pvgpu=1`) er der ingen ray tracing, Metal-heaps, argument
+  buffers eller indirect command buffers, og højst 16 teksturer pr. trin, så Chromes WebGL kører ikke. Den native
+  driver (standarden) har alle disse undtagen indirect command buffers.
+- OpenGL på kortet kræver rendereren fra Tahoe 26.6.2; på andre Tahoe-versioner kører OpenGL i software.
+- En frame, der allerede kører, kan ikke afbrydes: kortet skifter kun fra én apps grafikarbejde til en
+  andens mellem to jobs, så et tungt spil kan få skrivebordet til at hakke. Et draw, der hænger, kræver en genstart.
+- Chromium- og Electron-vinduer viser nogle gange blokke på 64 pixels af et ældre billede (issue #114).
+- Video i browsere kan tabe frames, set med en enkelt skærm (issue #112); `rdna4-headvbl=1` hjalp den, der rapporterede det.
+- En VP9- eller AV1-stream, der skifter størrelse mellem keyframes (reference scaling), afkodes ikke, og det gør AV1
+  super-resolution heller ikke. Et størrelsesskift ved et keyframe følges.
+- MLX: gentagne 4096x4096-matrixmultiplikationer kan få kortet til at hænge indtil en genstart, og `mx.random` oversættes ikke.
+- HDCP: beskyttet indhold (køb og leje i Apple TV-appen, DRM-streams i Safari) afspilles ikke. `rdna4-hdcp=1` kører
+  HDCP 1.4- og 2.2-handshakes som en test over DisplayPort (`debug.rdna4_hdcp`,
+  [docs/hdcp-plan.md](../hdcp-plan.md)); til og med 0.5.10 rapporterede linket ikke kryptering. FairPlay vil næppe
+  acceptere driverens egen videoafkodning alligevel (issue #109).
+
+### Maskiner og kort
+
+- Kortet skal drive firmwarens primære skærm. Med en anden GPU som den primære (for eksempel en Intel-iGPU) starter
+  driverens compute og Metal ikke.
+- Hukommelsesclocken bliver på sit øverste niveau, hvilket koster strøm i tomgang, mens en anden skærm end boot-skærmen kører i
+  4K, mens boot-skærmens tilstand er over 600 MHz (4K ved 144 Hz), og i tilstande, hvis vertikale blankinginterval er kortere end
+  600 µs (de fleste høje opdateringsfrekvenser og mange 60 Hz-tilstande med reduced blanking).
+- Navi 44-kortene (RX 9060 XT, RX 9060) har kun kørt på brugeres maskiner. På én af dem stopper WindowServer, mens den
+  sætter skærmene op (issue #42).
+- På et RX 9070 GRE under Sequoia 15.8.3 lukker Weather.app ned, når den åbnes (issue #108).
+- Når kortet er videregivet til en VM via passthrough (Proxmox, VFIO), kan det få værten til at fryse, når macOS har lukket ned eller
+  genstartet, og VM'en starter igen (issue #130).
+
+## Licens
+
+AMDRadeonRDNA4 udgives under [BSD 3-Clause License](../../LICENSE), copyright (c) 2026 Sunneva N. Mariu. En release indeholder
+også komponenter under deres egne licenser, blandt andet AMD's firmware: [docs/licenses.md](../licenses.md) opregner dem.
+QEMU-devicet i `emu/` er GPL-2.0-or-later og dets GOP-driver BSD-2-Clause-Patent; ingen af dem er med i en release.

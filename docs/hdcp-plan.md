@@ -10,7 +10,7 @@ applications from `psp_14_0_x_ta.bin`.
 
 It does not make protected video play on macOS: FairPlay stops at the
 decoder's key exchange, before the link matters (see the README's
-"Not implemented yet"). It is the link half only.
+"Known issues"). It is the link half only.
 
 Opt-in: `rdna4-hdcp=1`. Off by default.
 

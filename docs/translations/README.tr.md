@@ -1,6 +1,6 @@
 <div align="center">
 
-[English](../../README.md) | [Français](README.fr.md) | [Español](README.es.md) | [Português](README.pt-BR.md) | [Deutsch](README.de.md) | [Dansk](README.da.md) | [Svenska](README.sv.md) | [Íslenska](README.is.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [العربية](README.ar.md) | [Русский](README.ru.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [조선말](README.ko-KP.md)
+[English](../../README.md) | [Français](README.fr.md) | [Español](README.es.md) | [Português](README.pt-BR.md) | [Deutsch](README.de.md) | [Dansk](README.da.md) | [Svenska](README.sv.md) | [Íslenska](README.is.md) | [Polski](README.pl.md) | [Türkçe](README.tr.md) | [العربية](README.ar.md) | [فارسی](README.fa.md) | [हिन्दी](README.hi.md) | [Русский](README.ru.md) | [简体中文](README.zh-CN.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [조선말](README.ko-KP.md)
 
 # AMDRadeonRDNA4
 
@@ -35,9 +35,8 @@ Navi 44: RX 9060 XT, RX 9060) için bir macOS sürücüsü. OpenCore tarafından
 macOS'te RDNA 3 veya RDNA 4 için sürücü yoktur: Apple'ın AMD desteği RDNA 2'de biter ve bir RDNA 2 sürücüsü kimlik taklidiyle
 (spoofing) Navi 48'e uydurulamaz (Navi 48'in komut akışları başka bir mimariye aittir). AMDRadeonRDNA4 kartı doğrudan kendisi yönetir:
 
-- **Ekranlar**: DisplayPort ve HDMI üzerinden dörde kadar ekran; monitörün sunduğu her mod, mod değiştirme, çalışırken takma
-  (hot-plug), ekran uykusu ve sistem uykusu. Ekran denetleyicisini (DCN 4.01) kext, `amdgpu`'nun display core'unu örnek alarak
-  programlar.
+- **Ekranlar**: DisplayPort ve HDMI üzerinden dörde kadar ekran; monitörün modları, mod değiştirme, çalışırken takma (hot-plug),
+  ekran uykusu ve sistem uykusu. Ekran denetleyicisini (DCN 4.01) kext, `amdgpu`'nun display core'unu örnek alarak programlar.
 - Masaüstü ve uygulamalar için **Metal, OpenGL ve Vulkan**: sürücü, kendi hızlandırıcısı üzerinde çalışan, kart için kendi Metal
   sürücüsünü taşır; böylece WindowServer birleştirmeyi (compositing) kartta yapar ve Metal, OpenGL ve Vulkan uygulamaları (MoltenVK
   üzerinden) kartta çizer — varsayılan olarak, sanal GPU olmadan (`make PVGPU=1` ile derleyin). macOS'in paravirtual GPU sürücüsü
@@ -57,7 +56,7 @@ taşır.
 | <sub>Radeon RX 9070</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC3`)</sub> | <sub>**Destekleniyor, kullanıcılar çalıştırıyor.** Masaüstü sürücünün kendi hızlandırıcısında, Metal ve OpenGL ile: Sequoia 15.8.2'de üç 4K ekranla (bir katkıda bulunan, PR 45, 61, 119, 125), Tahoe 26.7.3'te iki DisplayPort ekranı ve 240 Hz'de bir 5K ekranla (issue #106, #124).</sub> |
 | <sub>Radeon RX 9070 GRE</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7550` (`0xC2`)</sub> | <sub>**Destekleniyor, kullanıcılar çalıştırıyor.** Tahoe 26.7.2 altında `0xC2` revizyonlu bir kartta masaüstü 0.4.0'dan itibaren Metal ile kartta birleştiriliyor (issue #10); Sequoia 15.8.3 altında hızlandırılmış masaüstü 0.5.4 ile çalışıyor, burada Weather.app bir Metal Performance Shaders kernel'ini derlerken sonlanıyor (abort) (issue #108, açık). 48 hesaplama birimi bildirilir.</sub> |
 | <sub>Radeon AI PRO R9700</sub> | <sub>Navi 48 (gfx1201)</sub> | <sub>`1002:7551`</sub> | <sub>**Destekleniyor, bir katkıda bulunan çalıştırıyor.** Bir Proxmox sanal makinesinde Sequoia 15.8.1'e passthrough ile aktarıldı: sürücünün kendi hızlandırıcısında 3440x1440'ta masaüstü, Metal oyunları, mod değişimleri ve kendi yenileme hızında önyükleme ekranı (PR 46-49, 55, 56). Kısa dikey boşluklar (vertical blank) için bellek saat hızının sabit tutulması ve sanal makineler için GFXOFF koruması PR 54'te (açık). Henüz doğrudan donanım üzerinde (bare metal) çalıştırılmadı.</sub> |
-| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**Deneysel: yalnızca kullanıcılar çalıştırdı.** Bir RX 9060 XT 8 GB üzerinde (Tahoe 26.6.2, iki HDMI ekran, issue #34) başlatma (bring-up) baştan sona çalışıyor ve WindowServer kartta birleştirme yapıyor: Liquid Glass, Metal, 144 ve 240 Hz'de HDMI. Intel iGPU'lu bir makinedeki bir RX 9060 XT 16 GB üzerinde (Tahoe 26.7.2, issue #42) başlatma tamamlanıyor, ancak WindowServer ekranları kurarken sonlanıyor (açık). Başka bir kullanıcının RX 9060 XT'si bir MSI MP243X'i DisplayPort üzerinden 75 ve 100 Hz'de sürüyor (Tahoe 26.7.4, issue #127). Kext kartın kendi bellenim setini taşır (PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0); set, kartın bildirdiği GC sürümüne göre seçilir. Linux altında bir RX 9060 XT 16 GB üzerinde ölçüldü: RX 9070 XT ile aynı register tabanları ve `GB_ADDR_CONFIG`, 2 shader motoru ve 32 hesaplama birimi; VBIOS'undaki ekran yolları (iki DisplayPort, bir HDMI) host testlerince ayrıştırıldı ve kext'in üçgen ve renkli üçgen akışları doğru çiziyor; kext ayrıca o kartın VBIOS'u ve bellenimiyle emülatörde her başlatma aşamasından geçiyor (PR 17). Ekranları, güç yönetimi ve SMU 14.0.2 tablo düzeni henüz kext tarafından sürülmedi.</sub> |
+| <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**Deneysel: yalnızca kullanıcılar çalıştırdı.** Bir RX 9060 XT 8 GB üzerinde (Tahoe 26.6.2, iki HDMI ekran, issue #34) başlatma (bring-up) baştan sona çalışıyor ve WindowServer kartta birleştirme yapıyor: Liquid Glass, Metal, 144 ve 240 Hz'de HDMI. Intel iGPU'lu bir makinedeki bir RX 9060 XT 16 GB üzerinde (Tahoe 26.7.2, issue #42) başlatma tamamlanıyor, ancak WindowServer ekranları kurarken sonlanıyor (açık). Başka bir kullanıcının RX 9060 XT'si bir MSI MP243X'i DisplayPort üzerinden 75 ve 100 Hz'de sürüyor (Tahoe 26.7.4, issue #127). Kext kartın kendi bellenim setini taşır (PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0); set, kartın bildirdiği GC sürümüne göre seçilir. Linux altında bir RX 9060 XT 16 GB üzerinde ölçüldü: RX 9070 XT ile aynı register tabanları ve `GB_ADDR_CONFIG`, 2 shader motoru ve 32 hesaplama birimi; VBIOS'undaki ekran yolları (iki DisplayPort, bir HDMI) host testlerince ayrıştırıldı ve kext'in üçgen ve renkli üçgen akışları doğru çiziyor; kext ayrıca o kartın VBIOS'u ve bellenimiyle emülatörde her başlatma aşamasından geçiyor (PR 17). Kext, projenin kendi içinde bir Navi 44 kartında çalıştırılmadı.</sub> |
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>RX 9060 XT gibi, test edilmedi; şimdilik RX 9060 XT olarak adlandırılır ve sayılır (32 hesaplama birimi).</sub> |
 
 Kartlar arasında farklı olan her şey (VRAM boyutu, shader motorları, ekran yolları, hesaplama havuzunun yeri) varsayılmaz, karttan
@@ -97,7 +96,7 @@ macOS 26'da Lilu **1.7.1 veya daha yenisi** gerekir (daha eski Lilu orada kendin
   kendisi açar; register dizileri Linux'un kendi DCN 4.01 kodundan üretilir: iki HDMI konnektöründen herhangi birinde HDMI, kext'in
   kendi bağlantı eğitimiyle (link training) DisplayPort (`rdna4-head2dp=1`), pasif DP++ adaptörlerinin arkasında HDMI monitörler.
 - İkinci ekranın **hot-plug**'ı: çıkarıldığında macOS'te çevrimdışı olur, takıldığında yeniden açılır; diğer HDMI konnektörüne
-  taşındığında da.
+  taşındığında da. Tahoe'da ekranın önyüklemede bağlı olması gerekir ([Bilinen sorunlar](#bilinen-sorunlar)).
 - Monitörden büyük **HiDPI ve ölçekli modlar** (4K bir monitörde “2560 x 1440 gibi görünür”), kartta ölçeklenir.
 - Her ekranda **donanım imleci**, HiDPI dahil (WindowServer bu durumda işaretçi hareket ederken hiçbir şeyi yeniden çizmez).
 - Bunu destekleyen DisplayPort monitörlerde **değişken yenileme hızı (FreeSync)** (test düzeneğindeki iki monitörde 48-144 Hz),
@@ -174,8 +173,8 @@ Ayrıntılar `docs/vcn-plan.md` ve `docs/jpeg-plan.md` dosyalarında.
 
 - Kartta **MetalFX**: uzamsal ölçekleyicisi AMD FSR 1 olarak, zamansal ölçekleyicisi AMD FSR 3.1 olarak (Quake II'nin ve
   MetalQuake'in MetalFX ayarları).
-- RDNA4Gadget'ın Tweaks sekmesinde: **Super Resolution** (ekran boyutunun altında çizilen oyunlar için FSR 1, bir render ölçeğiyle),
-  **Anti-Lag** (bunu yerleşik olarak içeren Vulkan oyunları için Anti-Lag 2).
+- [RDNA4 Gadget](#rdna4-gadget)'ın Tweaks sekmesinde: **Super Resolution** (ekran boyutunun altında çizilen oyunlar için FSR 1, bir
+  render ölçeğiyle), **Anti-Lag** (bunu yerleşik olarak içeren Vulkan oyunları için Anti-Lag 2).
 
 ### Zamanlama
 
@@ -213,54 +212,29 @@ yavaştır (FP32'de yaklaşık 0,6 TFLOPS) ve tekrarlanan 4096x4096 çarpımlar 
   uygulama (WindowServer değil) çalışırken blok açık kalır: bir çizimden sonra 250 ms, bir hesaplama dispatch'inden sonra 2 s
   (`debug.rdna4_gfxoff_gfx_ms`, `debug.rdna4_gfxoff_ms`), ve hesaplama işi güç yönetimi belleniminden COMPUTE profilini ister
   (`debug.rdna4_workload`). Bellek saat hızı ekranlar çalışırken de ölçeklenir.
-- RDNA4Gadget'ın Fans sekmesinde **fan denetimi**: kartın kendi eğrisi veya beş noktalı özel bir eğri, sıfır RPM dahil.
-- **RDNA4Gadget** (yükleyiciden /Applications içine `RDNA4Gadget.app`; `make gadget`, `userspace/gadget`): kartın sıcaklığını ve
-  gücünü gösteren bir menü çubuğu uygulaması; ölçümleri bir açılır pencerede (popover), kurulu sürücüyü en son sürümle karşılaştırır
-  (yeni sürüm çıktığında bildirimle), kurulum, güncelleme ve kaldırma yapar (kext'i OpenCore'un önyüklendiği EFI'ye, `efi.sh` ve
-  onun yedeği aracılığıyla). Bir VirtualSMC GPU eklentisi varsa onun SMC anahtarları (`TGDD`, `TG0P`, ...) gösterilir.
+- **Fan denetimi**: kartın kendi eğrisi veya beş noktalı özel bir eğri, sıfır RPM dahil ([RDNA4 Gadget](#rdna4-gadget)).
 - Kalıcı ayarlar: `sudo sysctl debug.rdna4_settings="on rdna4-gfxcap=2000"` (NVRAM değişkeni `rdna4-settings`), her önyüklemede
   uygulanır, aynı adlı bir boot-arg önceliklidir; `rdna4-pvcursor`, `rdna4-accelgl`, `rdna4-head2dp`, `rdna4-pvfast`,
   `rdna4-hotplug` ve `rdna4-gfxcap` için. İki dakika dayanamayan bir önyükleme bunları kapatır.
 
-### Henüz uygulanmamış olanlar
+## RDNA4 Gadget
 
-- Sürücünün hızlandırıcısı hazır olmadan önce (önyüklemeden birkaç saniye sonra) başlatılan uygulamalar, yeniden başlatılana kadar
-  CPU'da çizer.
-- Tahoe'da önyüklemeden sonra takılan bir ekran için hızlandırılmış ekran olmaz (ekranlar önyüklemede sayılır; `rdna4-accelbare=0`
-  WindowServer'a kullanılmayan bağlantı noktalarını Tahoe öncesindeki gibi gösterir, orada bu çalışır: Tahoe'da denenmedi).
-- Paravirtual modda (`rdna4-pvgpu=1`): ışın izleme, Metal heap'leri, argument buffer'lar ve dolaylı komut arabellekleri yok, ve aşama
-  başına en fazla 16 doku (bu yüzden Chrome'un Dawn üzerinden WebGL'i çalışmaz). Yerel sürücüde (varsayılan) bunlar var.
-- Tek bir modun ötesinde Display Stream Compression (DSC): 144 Hz'de 3840x2160, 3840x2160 OpenCore konsolunun arkasındaki
-  DisplayPort önyükleme ekranında, ikinci bir ekranın yanında da çalışır. İkinci ekranın kendisinde, başka DSC modlarında (4K120) ve
-  monitör çalışırken çıkarıldıktan sonra çalışmaz.
-- DisplayPort önyükleme ekranında OpenCore konsolundan büyük modlar (ayrı bir surface'ten) yalnızca bağlı tek ekran o olduğunda;
-  ikinci bir ekranla masaüstü konsolun boyutunda veya daha küçük kalır. HDMI önyükleme ekranı için yok.
-- DisplayPort MST.
-- İkinci bir ekranda veya HDMI üzerinden HDR (EDID'si HDR10 kabul eden bir DisplayPort önyükleme ekranında HDR meta verisi (PQ) ve
-  BT.2020 ile, bileşen başına 10 bit olarak çalışır); mastering verisi monitöre bırakılır.
-- HDMI üzerinden ses (DisplayPort sesi her DisplayPort ekranında çalışır, test düzeneğindeki Samsung'da duyuldu).
-- HDCP: korumalı içerik (Apple TV uygulamasındaki satın almalar ve kiralamalar, Safari'deki DRM yayınları) oynatılmaz.
-  `rdna4-hdcp=1` PSP'nin HDCP trusted application'ını yükler ve HDCP 1.4 ve 2.2 el sıkışmalarını deneme olarak çalıştırır
-  (`debug.rdna4_hdcp`), ancak uygulama bağlantıyı hiçbir zaman şifreli olarak bildirmez ([docs/hdcp-plan.md](../hdcp-plan.md));
-  FairPlay'in sürücünün kendi video kod çözmesini kabul etmesi zaten pek olası değil (issue #109).
-- Metal occlusion query'leri: bir görünürlük sonucu her zaman “görünür” yanıtını verir (henüz occlusion sayaçları yok), bu yüzden
-  occlusion culling her şeyi çizer. Tessellation, dolaylı komut arabellekleri ve placement heap'leri de yok.
-- Donanım video: bir inter karede boyut değişikliği henüz yok (VP9 ve AV1 referans ölçekleme); bir anahtar karede boyut değişikliği
-  H.264, VP9 ve AV1 için izlenir (HEVC için denenmedi).
-- Bir uygulamanın grafik işini kesme (preemption): MES uygulamaların kuyruklarını sırayla çalıştırır, ancak register gölgesi
-  (register shadow) olmadan zaten çalışmakta olan bir kareyi kesemez. Bir uygulamanın kuyruğunda takılan bir çizim, grafik
-  halkasında olduğu gibi hâlâ yeniden başlatma gerektirir.
-- Önyükleme ekranı olmayan bir kart: sürücü kartın belleğini bellenimin açtığı ekrandan bulur, bu yüzden bellenimin birincil ekranı
-  başka bir GPU olduğunda hesaplama bellenim aşamasında durur (issue #42).
-- Bir Zen 2 (AM4) makinesinde hesaplama çalışma zamanı, sıcak yeniden başlatmadan sonra makine kapatılana kadar ayağa kalkmadı
-  (SDMA'nın yazmaları hiç ulaşmıyor) (issue #40; bildiren kişi sorunun sürüp sürmediğini söylemeden kapattı).
-- İki 4K ekran açıkken, 600 MHz'in üzerinde bir önyükleme ekranı moduyla (2560x1440@144, 4K144) veya dikey boşluğu 600 µs'den kısa
-  bir modla (bir bellek saat hızı geçişini gizlemek için çok kısa: çoğu yüksek yenileme hızı ve reduced blanking ile 60 Hz'de
-  2560x1440, issue #104) bellek saat hızı ölçekleme: bellek saat hızı bu durumda en üst seviyesinde tutulur (düştüğünde plane'lerde
-  underflow oluştu); 4K60 veya daha düşük tek ekranla ya da daha küçük bir ekranın yanında bir 4K ekranla bellek ölçeklenir ve derin
-  uykusu çalışır (`rdna4-uclk=<MHz>` her zaman bir minimum tutar).
-- Navi 44 kartları (RX 9060 XT, RX 9060) yalnızca kullanıcıların makinelerinde çalıştı; bunlardan biri WindowServer'da duruyor
-  (bkz. *Desteklenen kartlar*).
+![RDNA4 Gadget: menü çubuğundaki ölçümler ve Driver, Tweaks, Fans ve Gadget sekmeleri](../images/gadget.gif)
+
+Kart ve sürücü için bir menü çubuğu uygulaması. Yükleyici `RDNA4Gadget.app` uygulamasını /Applications içine koyar; `make gadget`
+onu `userspace/gadget` içinden derler. macOS 13 veya daha yenisi gerekir.
+
+- **Ölçümler**: menü çubuğunda kartın sıcaklığı ve isterseniz gücü. Tıklandığında en sıcak noktanın sıcaklığını (hotspot), GPU ve
+  bellek saat hızlarını, yükü, fanı ve kullanılan video belleğini, son iki dakikanın sıcaklık ve güç grafikleriyle birlikte
+  gösterir.
+- **Driver**: kurulu sürüm, en son sürümün yanında; yeni bir sürüm çıktığında bildirim gelir. Sürücüyü kurar, günceller ve
+  kaldırır: kext, OpenCore'un önyüklendiği EFI'ye konur ve geri dönülebilmesi için eski `config.plist` saklanır. Test derlemeleri
+  yalnızca siz isterseniz sunulur.
+- **Tweaks**: render ölçeği ve keskinlik ayarıyla Super Resolution (AMD FSR 1), AMD FSR üzerinden MetalFX, Wine altındaki Windows
+  oyunları için FSR 4, Anti-Lag ve Anti-Lag 2.
+- **Fans**: kartın kendi fan eğrisi veya beş noktalı özel bir eğri ve kart serinken fanın durup durmayacağı (sıfır RPM).
+- **Diğer GPU eklentileri**: bir VirtualSMC GPU eklentisi varsa onun SMC anahtarları (`TGDD`, `TG0P`, ...) gösterilir.
+- **Diller** (bir sonraki sürümden itibaren): uygulama macOS'in dilini izler; bu README ile aynı 18 dilde.
 
 ## Kurulum
 
@@ -431,7 +405,7 @@ herhangi bir varsayılanı kapatır).
 | `rdna4-dpdual-khz=<kHz>` | Pasif bir DP++ adaptörünün taşıdığı varsayılan TMDS saat hızı. |
 | `rdna4-accel=0` | WindowServer sürücünün kendi hızlandırıcısında çalışmaz (varsayılan 4; hızlandırıcının ayakta kalmadığı bir önyüklemeden sonra, sonraki önyükleme onu dışarıda bırakır). |
 | `rdna4-earlypresent=0` | WindowServer'ın commit'leri, eskisi gibi çizimleri halkaya ulaşana kadar bekler (varsayılan: bunun yerine present'leri bekler, böylece WindowServer bu arada bir sonraki ekranın karesini çizebilir). |
-| `rdna4-headvbl=0` | Sürücünün kendi hızlandırıcısında head'lerin dikey boşluklarından VBL kesmeleri yok (varsayılan açık: display link'lerin tik attığı IOFramebuffer VBL zamanı ekranı izler). |
+| `rdna4-headvbl=0` veya `=1` | Sürücünün kendi hızlandırıcısında ekranların dikey boşluklarından VBL kesmeleri, kapalı veya açık (açıkken display link'lerin tik attığı IOFramebuffer VBL zamanı ekranı izler). Varsayılan olarak Tahoe öncesinde açık, Tahoe'da kapalı. |
 | `rdna4-accelgl=0` | Sürücünün kendi hızlandırıcısında OpenGL yazılımda çalışır (varsayılan 1: sürücünün Metal aygıtında Apple'ın GL-on-Metal renderer'ı; `sysctl debug.rdna4_accelgl` bunu sonradan başlatılan uygulamalar için değiştirir). |
 | `rdna4-webkitgpu=0` | Safari'nin sandbox'lı GPU işlemini sistem politikasına bırak (varsayılan açık: sürücü bundle'ını yüklemesine izin verilir, böylece WebGL kartta çalışır). |
 | `rdna4-mes=0` | Her uygulamanın grafik işi kendi MES kuyruklarında değil, tek grafik halkasında (varsayılan 6; `rdna4-mesdepth=<n>`: WindowServer'ın kuyruğunun tuttuğu komut arabelleği sayısı, varsayılan 1, 0 = sınırsız; `rdna4-n48ndepth=<n>`: grafik halkasının bir Vulkan (RADV) uygulamasının gönderimlerinden aynı anda kaçını tuttuğu, varsayılan 1, 0 = sınırsız). |
@@ -570,5 +544,67 @@ BSD-2-Clause-Patent lisanslıdır; deponun geri kalanı BSD-3-Clause'dur.
 ## Belgeler
 
 Her dizinin ve kaynak dosyanın ne olduğu: [docs/index.md](../index.md). Paravirtual GPU'nun tasarım notları ve ölçümleri
-`docs/m0-pvgpu.md` ve `docs/m1-stream.md` dosyalarında, yerel Metal sürücüsününkiler `docs/native-metal-spike.md` dosyasında. Bir
-sürümün dağıttığı bileşenlerin lisansları: [docs/licenses.md](../licenses.md).
+`docs/m0-pvgpu.md` ve `docs/m1-stream.md` dosyalarında, yerel Metal sürücüsününkiler `docs/native-metal-spike.md` dosyasında.
+
+## Bilinen sorunlar
+
+### Monitörler ve modlar
+
+- Tahoe'da önyüklemede bağlı olmayan bir ekran, sonradan takıldığında açılmaz: ekran bağlıyken yeniden başlatın.
+  (`rdna4-accelbare=0` WindowServer'a kullanılmayan bağlantı noktalarını Tahoe öncesindeki gibi gösterir, orada bu çalışır;
+  Tahoe'da denenmedi.)
+- Bazı hızlı DisplayPort modları reddedilir ve ekran daha yavaş bir modda kalır: DSC olmadan önyükleme ekranı, kext'in kendi
+  tablosundan bir zamanlamaya ihtiyaç duyar. Monitörün adını ve logdaki `modes:` satırlarını içeren bir issue açıldığında mod
+  eklenir (issue #107, #127 ve #132'de olduğu gibi).
+- Display Stream Compression (DSC; 120, 144 ve 240 Hz'de 3840x2160 gibi modlar için) yalnızca DisplayPort önyükleme ekranında,
+  kartın ilk DisplayPort konnektöründe ve OpenCore konsolu modun kendi boyutundayken çalışır. İkinci bir ekranın yanında 240 Hz'de
+  4K eksik olabilir. DSC ikinci bir ekranda ve monitör çalışırken çıkarıldıktan sonra çalışmaz.
+- OpenCore konsolundan büyük modlar DisplayPort önyükleme ekranında yalnızca bağlı tek ekran o olduğunda çalışır. HDMI önyükleme
+  ekranı, pasif bir DP++ adaptörünün arkasındaki 4K monitör dışında, konsolun boyutunda kalır. OpenCore'un `Resolution` ayarını
+  `Max` yapmak ikisini de önler.
+- DisplayPort MST yok (zincirleme bağlanan monitörler, MST hub'ları ve dock'lar).
+- HDMI 2.1 (FRL) yok: HDMI'nin üst sınırı 600 MHz, yani 60 Hz'de 3840x2160'tır.
+- HDR yalnızca EDID'si HDR10 kabul eden bir DisplayPort önyükleme ekranında çalışır ve mastering verisi monitöre bırakılır.
+- HDMI üzerinden ses yok.
+- HDR'li bir ekranda, Ekranlar'da seçilen sabit bir yenileme hızı yeniden başlatmadan sonra Değişken olarak geri gelebilir
+  (issue #52).
+
+### Grafik, hesaplama ve video
+
+- Metal'de tessellation, dolaylı komut arabellekleri ve placement heap'leri yok. Occlusion query'leri her zaman “görünür” yanıtını
+  verir, bu yüzden occlusion culling her şeyi çizer.
+- Paravirtual modda (`rdna4-accel=0 rdna4-pvgpu=1`) ışın izleme, Metal heap'leri, argument buffer'lar ve dolaylı komut
+  arabellekleri yoktur ve aşama başına en fazla 16 doku vardır; bu yüzden Chrome'un WebGL'i çalışmaz. Yerel sürücüde (varsayılan)
+  dolaylı komut arabellekleri dışında bunların hepsi var.
+- Kartta OpenGL, Tahoe 26.6.2'nin renderer'ını gerektirir; diğer Tahoe sürümlerinde OpenGL yazılımda çalışır.
+- Zaten çalışmakta olan bir kare kesilemez: kart bir uygulamanın grafik işinden diğerininkine yalnızca bir iş (job) bittiğinde
+  geçer, bu yüzden ağır bir oyun masaüstünün takılmasına yol açabilir. Takılıp kalan bir çizim yeniden başlatma gerektirir.
+- Chromium ve Electron pencereleri bazen daha eski bir görüntünün 64 piksellik bloklarını gösterir (issue #114).
+- Tarayıcılardaki video kare atlayabilir; bu, tek ekranla görüldü (issue #112); `rdna4-headvbl=1` bildiren kişide işe yaradı.
+- Anahtar kareler arasında boyut değiştiren bir VP9 veya AV1 akışının (referans ölçekleme) kodu çözülmez; AV1 super-resolution için
+  de aynısı geçerlidir. Bir anahtar karede boyut değişikliği izlenir.
+- MLX: tekrarlanan 4096x4096 matris çarpımları kartı yeniden başlatmaya kadar kilitleyebilir ve `mx.random` çevrilmiyor.
+- HDCP: korumalı içerik (Apple TV uygulamasındaki satın almalar ve kiralamalar, Safari'deki DRM yayınları) oynatılmaz.
+  `rdna4-hdcp=1`, HDCP 1.4 ve 2.2 el sıkışmalarını DisplayPort üzerinden deneme olarak çalıştırır (`debug.rdna4_hdcp`,
+  [docs/hdcp-plan.md](../hdcp-plan.md)); 0.5.10'a kadar (0.5.10 dahil) bağlantı şifreleme bildirmedi. FairPlay'in sürücünün kendi
+  video kod çözmesini kabul etmesi zaten pek olası değil (issue #109).
+
+### Makineler ve kartlar
+
+- Kartın, bellenimin birincil ekranı olması gerekir. Birincil olan başka bir GPU ise (örneğin bir Intel iGPU) sürücünün
+  hesaplaması ve Metal'i başlamaz.
+- Bellek saat hızı şu durumlarda en üst seviyesinde kalır ve bu, boşta güç tüketimini artırır: önyükleme ekranı dışındaki bir
+  ekran 4K'da çalışırken, önyükleme ekranının modu 600 MHz'in üzerindeyken (144 Hz'de 4K) ve dikey boşluğu 600 µs'den kısa
+  modlarda (çoğu yüksek yenileme hızı ve reduced blanking kullanan birçok 60 Hz modu).
+- Navi 44 kartları (RX 9060 XT, RX 9060) yalnızca kullanıcıların makinelerinde çalıştı. Bunlardan birinde WindowServer ekranları
+  kurarken duruyor (issue #42).
+- Sequoia 15.8.3 altında bir RX 9070 GRE üzerinde Weather.app açılırken kapanıyor (issue #108).
+- Bir sanal makineye (Proxmox, VFIO) passthrough ile aktarıldığında kart, macOS kapatıldıktan veya yeniden başlatıldıktan sonra
+  sanal makine tekrar başlarken host'u dondurabilir (issue #130).
+
+## Lisans
+
+AMDRadeonRDNA4, [BSD 3-Clause License](../../LICENSE) altında yayımlanır, copyright (c) 2026 Sunneva N. Mariu. Bir sürüm ayrıca,
+AMD'nin bellenimi de dahil olmak üzere, kendi lisansları altındaki bileşenleri içerir: bunlar [docs/licenses.md](../licenses.md)
+dosyasında listelenir. `emu/` içindeki QEMU aygıtı GPL-2.0-or-later, onun GOP sürücüsü BSD-2-Clause-Patent lisanslıdır; ikisi de
+sürümlerde yer almaz.
