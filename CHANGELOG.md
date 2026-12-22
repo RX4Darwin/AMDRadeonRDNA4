@@ -20,6 +20,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
   (`tools/metal/m3/llvm-dpp-combine.patch`). A 16x16-tiled 2048^3 GEMM on the RX 9070 XT, Private buffers: f32 4.2 -> 6.8
   TFLOP/s, f16 4.6 -> 6.8 (7.6 for the first second, while the card boosts). `RDNA4_AIR2AMDGPU_ROWSHARE=0` turns it off (with
   `RDNA4_SHADER_CACHE=0`, as the shader cache does not see translator switches).
+- **Metal no longer claims tessellation.** The device answered YES to `supportsTessellation` although patch draws put nothing on
+  screen; it now answers NO, so an app that asks can take its other path.
 - **HDCP encrypts the DisplayPort link (opt-in test, `rdna4-hdcp=1`).** HDCP 1.4 failed and HDCP 2.2 authenticated without
   encrypting while another display was lit, because the PSP's topology application was told only about the display being
   authenticated; it is now told about every lit one. On the rig's two DisplayPort monitors: 1.4 on each alone, 2.2 on the one

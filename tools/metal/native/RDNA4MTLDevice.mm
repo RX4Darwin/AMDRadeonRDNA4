@@ -14206,7 +14206,7 @@ enum { kCopyLayouts = 2 * kSlots };
 - (BOOL)supportsFragmentOnlyEncoders { return NO; }
 - (BOOL)supportsIABHashForTools { return NO; }
 - (BOOL)supportsIndirectDrawAndDispatch { return YES; }
-- (BOOL)supportsIndirectTessellation { return YES; }
+- (BOOL)supportsIndirectTessellation { return NO; }
 - (BOOL)supportsIndirectTextures { return YES; }
 - (BOOL)supportsIndirectWritableTextures { return YES; }
 - (BOOL)supportsInvariantVertexPosition { return NO; }
@@ -14242,7 +14242,7 @@ enum { kCopyLayouts = 2 * kSlots };
 - (BOOL)supportsSharedStorageHeapResources { return NO; }
 - (BOOL)supportsSharedStorageTextures { return NO; }
 - (BOOL)supportsSharedTextureHandles { return NO; }
-- (BOOL)supportsTessellation { return YES; }
+- (BOOL)supportsTessellation { return NO; }   // (drawPatches draws nothing: an app that asks takes its other path)
 - (BOOL)supportsTextureCubeArray { return YES; }
 - (BOOL)supportsTextureOutOfBoundsReads { return YES; }
 - (BOOL)supportsViewportAndScissorArray { return YES; }
