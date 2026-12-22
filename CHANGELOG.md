@@ -5,6 +5,12 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.5.10 (on `next`, no number yet)
 
+- **Block-compressed textures stay compressed, in the card's memory (#135).** BC1 to BC5 and BC7 textures were decoded on the CPU and
+  kept as RGBA8 in the Mac's memory, 4 to 8 times their size. A Unity 6 game (Banquet for Fools) ran into the 6 GiB one app may use
+  there and never finished loading. The card now samples the blocks itself, uploads copy them as they are, and `getBytes` and blits to
+  buffers give them back. Signed BC4 and BC5 and BC6H work too, as do arrays, cubes and 3D textures of BC, and
+  `supportsBCTextureCompression` answers YES. `test/bc-texture-probe.mm` checks every format against a decoder; it passes on an Apple
+  GPU and has not run on an RX 9070 yet. Reported and traced by @LuisFellp.
 - **100 and 120 Hz for an LG UltraGear+ at 3440x1440 (#132).** Request timings for its two fast DisplayPort modes in the boot
   display's table; 0.5.10 refused both. The reporter ran 120 Hz with the same timings on a build of their own. Host-tested only.
 - **Metal kernels that reread large Shared buffers run about ten times faster.** Shared memory is the Mac's, so a kernel that goes
