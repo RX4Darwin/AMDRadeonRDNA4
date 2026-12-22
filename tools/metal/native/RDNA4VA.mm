@@ -270,6 +270,7 @@ struct ContextInit { ContextInfo *info; void *capabilities; };
 // Vulkan sessions the members below hold.
 struct Context { vkv::Lease vkLease; uint32_t width = 0, height = 0, at18 = 0, at10 = 0; void *decoder = nullptr; uint64_t sub = 0;
                  std::unique_ptr<vp9::Decoder> vp9; void *h264 = nullptr;
+                 id shown = nil;        // H.264: the surface of the last picture decoded (conceal)
                  bool encode = false; std::unique_ptr<enc::Encoder> encoder;
                  std::unique_ptr<rdna4jpeg::Decoder> jpeg;   // AppleVPA's JPEG decoder function (sub-kind 0x400)
                  uint32_t ringAt = 0;   // encode (AppleGVAHEVCEncoder): where the next picture goes in the bitstream buffer
@@ -557,6 +558,28 @@ bool isSurfaceObject(uint64_t p) {
 	return p > 0x1000 && isa && (readWord(p) & kIsaMask) == (isa & kIsaMask);
 }
 
+// The picture shown for one that could not be decoded: the last one that was, or black before the first. AppleGVA only logs a command that
+// is refused or reported as failed and shows the surface all the same, with whatever its memory held (issue 133: frames of another video).
+void conceal(IOSurfaceRef last, IOSurfaceRef out) {
+	if (!out || out == last || IOSurfaceGetPlaneCount(out) != 2 || IOSurfaceGetBytesPerElementOfPlane(out, 0) != 1 || IOSurfaceLock(out, 0, nullptr) != kIOReturnSuccess)
+		return;
+	const bool same = last && IOSurfaceGetPixelFormat(last) == IOSurfaceGetPixelFormat(out) && IOSurfaceGetWidth(last) == IOSurfaceGetWidth(out) &&
+	                  IOSurfaceGetHeight(last) == IOSurfaceGetHeight(out) && IOSurfaceLock(last, kIOSurfaceLockReadOnly, nullptr) == kIOReturnSuccess;
+	for (size_t p = 0; p < 2; p++) {
+		const size_t to = IOSurfaceGetBytesPerRowOfPlane(out, p), from = same ? IOSurfaceGetBytesPerRowOfPlane(last, p) : 0;
+		auto *dst = static_cast<uint8_t *>(IOSurfaceGetBaseAddressOfPlane(out, p));
+		for (size_t y = 0; y < IOSurfaceGetHeightOfPlane(out, p); y++) {
+			if (same)
+				memcpy(dst + y * to, static_cast<const uint8_t *>(IOSurfaceGetBaseAddressOfPlane(last, p)) + y * from, std::min(to, from));
+			else
+				memset(dst + y * to, p ? 0x80 : 0x10, to);
+		}
+	}
+	if (same)
+		IOSurfaceUnlock(last, kIOSurfaceLockReadOnly, nullptr);
+	IOSurfaceUnlock(out, 0, nullptr);
+}
+
 uint64_t scheduleCommands(Driver *driver, uint64_t listAddress, uint64_t refconsAddress) {
 	auto *list = reinterpret_cast<CmdList *>(listAddress);
 	auto *refcons = reinterpret_cast<RefConList *>(refconsAddress);
@@ -589,6 +612,10 @@ uint64_t scheduleCommands(Driver *driver, uint64_t listAddress, uint64_t refcons
 			if (!ok || refconSerial < 2)
 				os_log_error(va_log(), "rdna4va: h264 command %u (kind %u): surface %u: %{public}s", refconSerial,
 				             *reinterpret_cast<const uint32_t *>(cmd), out ? IOSurfaceGetID(out) : 0, ok ? "decoded" : "not decoded");
+			if (ok && out)
+				context->shown = (__bridge id)out;
+			else if (!ok)
+				conceal((__bridge IOSurfaceRef)context->shown, out);
 			refcons->refcons[i] = reinterpret_cast<void *>(static_cast<uintptr_t>(++refconSerial));
 			continue;
 		}

@@ -131,6 +131,8 @@ delivers 8 frames for an 8-frame clip (their contents not decoded).
 - **QueryAVDCommandStatus**: the list `{uint32 count; entries}`, 0x18 bytes each: the refcon at 0, a wait flag at 0xc, and out the
   status at 0x10 (1 done, 2 not yet, 3 with error 4 at 0x14: timed out) and an error at 0x14 (AMD:
   `AvdVAContext::QueryCommandStatus`). Anything but 1 makes AppleGVA log "query retun (0), query status (..)".
+  Its H.264 decoder only logs the error field, and a nonzero answer of `ScheduleAVDCommands` too, and shows the surface either way
+  (stripped code at 0x7ffa0c595f68 and 0x7ffa0c595b0a, read 2026-12-22, not tried).
 - **AVD_CmdInfo**: kind at 0 and sub-kind at 8 as in the function entries (decode: kind 1, HEVC 0x800; AMD also takes kind 0x80),
   the context (from `CreateContexts`) at 0x18, the decode data at 0x20, a dependency at 0x28. (0x30 is zero for HEVC: AMD reads
   an output there for other kinds only.)
@@ -263,13 +265,14 @@ its data at +0x60):
 | Where | What |
 |---|---|
 | command +0x30 -> +0x20 -> +0x10 | the output IOSurface (the +0x20 structure starts with the width and height); the buddy's data +0x10 is the same surface |
-| our bitstream buffer (pool 0, the 2 MiB one) from offset 0 | the picture's slice NAL units in Annex B form (`00 00 00 01 65 ...`); SPS, PPS and SEI are not there |
+| our bitstream buffer (pool 0, the 2 MiB one), at each slice's offset | a ring AppleGVA writes: it starts again at 0 when it is empty, so a picture that comes while another is in flight lies further on. The picture's slice NAL units in Annex B form (`00 00 00 01 65 ...`); SPS, PPS and SEI are not there |
 | decode data +0x04, +0x14, +0x18 | frame_num, then picture order counts (0/0, 2/2 on the second frame) |
 | decode data +0x260 -> | AppleGVA's parsed SPS (`avc_seq_parameter_set_t`, 32-bit fields), in the order AMD's AvdUveAvcHeaderEncode::encodeSPS writes it: profile_idc +0x4, constraint_set0..3 +0x8..+0x14, 4 bits +0x20, level_idc +0x24, seq_parameter_set_id +0x28, chroma_format_idc +0x2c, separate_colour_plane +0x30, bit depths +0x34/+0x38, qpprime_y_zero_transform_bypass +0x3c, seq_scaling_matrix_present +0x40 (then 8 present flags +0x44 and the lists, our reading), log2_max_frame_num_minus4 +0x404, pic_order_cnt_type +0x408, log2_max_pic_order_cnt_lsb_minus4 +0x40c, delta_pic_order_always_zero +0x410, offset_for_non_ref_pic +0x414, offset_for_top_to_bottom_field +0x418, num_ref_frames_in_pic_order_cnt_cycle +0x41c (offsets from +0x420), max_num_ref_frames +0x820, gaps +0x824, width/height in MBs minus 1 +0x828/+0x82c, frame_mbs_only +0x830, mb_adaptive +0x834, direct_8x8 +0x838, frame_cropping +0x83c (offsets +0x840..+0x84c), vui_present +0x850 |
 | decode data +0x268 -> | the parsed PPS (encodePPS's order): pic_parameter_set_id +0x4, seq_parameter_set_id +0x8, entropy_coding_mode +0xc, bottom_field_pic_order_in_frame_present +0x10, num_slice_groups_minus1 +0x14 (slice groups to +0x88), num_ref_idx_l0/l1_default_active_minus1 +0x90/+0x94, weighted_pred +0x98, weighted_bipred_idc +0x9c, pic_init_qp/qs_minus26 +0xa0/+0xa4, chroma_qp_index_offset +0xa8, deblocking_filter_control_present +0xac, constrained_intra_pred +0xb0, redundant_pic_cnt_present +0xb4; then (read from a dump) transform_8x8_mode +0xb8, the scaling matrix +0xbc.., second_chroma_qp_index_offset +0x480 |
 | decode data +0x278 | the picture's slice count |
 | decode data +0x280 -> | the first slice's NAL header: {1, 0, nal_ref_idc, nal_unit_type} |
-| decode data +0x288 -> | two arrays of pointers, one element per slice: the parsed slice headers from +0, from +0x800 each slice's {size with its 4-byte start code (22848 for a 22844-byte IDR slice), its header's length in bits}. The slices' data lie one after another from the bitstream buffer's start |
+| decode data +0x288 -> | an array of 256 pointers, one a slice: the parsed slice headers |
+| decode data +0x290 -> | another such array, one a slice: {size with its start code (22848 for a 22844-byte IDR slice), its **offset in the bitstream buffer**, its header's length in bits}, 32 bits each. An allocation of its own, mostly but not always right behind the first one (until 2026-12-22 we read it as +0x288's array + 0x800: one picture of the pool's 8 failed where it was not, issue #133) |
 
 ## Encode (read 2026-11-29 on the rig; encoded by RDNA4Encoder.mm through RDNA4VA.mm)
 

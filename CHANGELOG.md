@@ -5,6 +5,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.5.10 (on `next`, no number yet)
 
+- **A fix for H.264 video that starts black or flashes in some apps (Discord, #133).** The VideoToolbox decoder looked for a picture's slice
+  sizes where Apple's library mostly, but not always, puts them, and read every picture from the start of the bitstream buffer, also
+  one that lay further on. A decoder hit by the first lost its first picture and then every eighth. Both are now read from where the
+  library says. A picture that still cannot be decoded repeats the one before it, and the log says which check failed. Read from
+  Apple's code and tested on the host only, not yet on a card. Reported by @LuisFellp.
 - **100 and 120 Hz for an LG UltraGear+ at 3440x1440 (#132).** Request timings for its two fast DisplayPort modes in the boot
   display's table; 0.5.10 refused both. The reporter ran 120 Hz with the same timings on a build of their own. Host-tested only.
 - **Metal kernels that reread large Shared buffers run about ten times faster.** Shared memory is the Mac's, so a kernel that goes
