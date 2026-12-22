@@ -733,6 +733,53 @@ static void rowshare(id<MTLDevice> d, id<MTLCommandQueue> q) {
 				OUT("rowshare: %s, grid %ux%u, thread (%u, %u): got %g, want %g", i < 6 ? "float" : "half", w, h, j % w, j / w, o[j], want);
 		}
 	}
+	// ... and beside an array read down its columns, as a tiled matrix product does (halves: two rows of the column a word, two products an
+	// instruction)
+	lib = [d newLibraryWithSource:
+	    @"#include <metal_stdlib>\nusing namespace metal;\n"
+	     "template <typename T> void body(device const float *a, device const float *b, device float *c, uint n, uint2 g, uint2 l, threadgroup T *ta, threadgroup T *tb) {"
+	     " float s = 0; for (uint k0 = 0; k0 < n; k0 += 16) { ta[l.y * 16 + l.x] = T(a[g.y * n + k0 + l.x]); tb[l.y * 16 + l.x] = T(b[(k0 + l.y) * n + g.x]);"
+	     " threadgroup_barrier(mem_flags::mem_threadgroup); for (uint k = 0; k < 16; k++) s += float(ta[l.y * 16 + k]) * float(tb[k * 16 + l.x]);"
+	     " threadgroup_barrier(mem_flags::mem_threadgroup); } c[g.y * n + g.x] = s; }\n"
+	     "#define K(name, T) kernel void name(device const float *a [[buffer(0)]], device const float *b [[buffer(1)]], device float *c [[buffer(2)]],"
+	     " constant uint &n [[buffer(3)]], uint2 g [[thread_position_in_grid]], uint2 l [[thread_position_in_threadgroup]])"
+	     " { threadgroup T ta[256], tb[256]; body(a, b, c, n, g, l, ta, tb); }\n"
+	     "K(tilef, float) K(tileh, half)"
+	    options:nil error:&err];
+	for (NSString *name in @[@"tilef", @"tileh"]) {
+		p = lib ? [d newComputePipelineStateWithFunction:[lib newFunctionWithName:name] error:&err] : nil;
+		if (!p) {
+			OUT("rowshare: NOT RUN (%s: %s)", name.UTF8String, err.localizedDescription.UTF8String);
+			return;
+		}
+		const uint32_t n = W;
+		id<MTLBuffer> m[3];
+		for (int i = 0; i < 3; i++) {
+			m[i] = [d newBufferWithLength:n * n * 4 options:MTLResourceStorageModeShared];
+			for (uint32_t k = 0; k < n * n; k++)
+				((float *)m[i].contents)[k] = i == 2 ? -1 : (float)((k * (i ? 37 : 53) + k / 7) % 15) - 7;   // small whole numbers: exact sums
+		}
+		id<MTLCommandBuffer> cb = [q commandBuffer];
+		id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+		[e setComputePipelineState:p];
+		for (int i = 0; i < 3; i++)
+			[e setBuffer:m[i] offset:0 atIndex:i];
+		[e setBytes:&n length:4 atIndex:3];
+		[e dispatchThreads:MTLSizeMake(n, n, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+		[e endEncoding];
+		[cb commit];
+		[cb waitUntilCompleted];
+		const float *a = m[0].contents, *b = m[1].contents, *c = m[2].contents;
+		for (uint32_t y = 0; y < n; y++)
+			for (uint32_t x = 0; x < n; x++) {
+				float want = 0;
+				for (uint32_t k = 0; k < n; k++)
+					want += a[y * n + k] * b[k * n + x];
+				total++;
+				if (c[y * n + x] != want && bad++ == 0)
+					OUT("rowshare: %s (%u, %u): got %g, want %g", name.UTF8String, x, y, c[y * n + x], want);
+			}
+	}
 	OUT("rowshare: ran, %d of %d results wrong (0 = executed)", bad, total);
 }
 

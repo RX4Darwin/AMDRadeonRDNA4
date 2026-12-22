@@ -28,6 +28,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
   calls its own accessors directly instead of through Objective-C's dispatch, fetches the next draw's memory ahead, and releases
   finished draws after the command buffer has completed, not before. On a scaled 5120x2880 desktop vkQuake2's demo went from 155 to
   206 fps, 10,000 draws in a pass from 1.57 to 0.87 µs each, and 1000 from 1.03 to 0.87.
+- **Plain float16 matrix kernels run 45 % faster.** A kernel that tiles two half matrices through threadgroup memory and multiplies them
+  element by element now keeps two rows of the second one side by side, reads both with one load and adds both products with one
+  instruction. A 2048x2048 product went from 6.8 to 9.8 TFLOP/s, with the same results bit for bit. Float32 stays at 6.8 to 7.1, where
+  the card is at its power limit.
 - **Small compute jobs finish sooner.** The kext looks for a finished job every microsecond for the first 20, instead of every 10, and
   a command buffer of many small dispatches gives an idle card its first 16 while the rest are still being built. One 4 MiB copy in a
   kernel takes 19 µs instead of 28, a hundred of them run at 2480 GB/s instead of 2390.
