@@ -579,6 +579,65 @@ static void rowshare(id<MTLDevice> d, id<MTLCommandQueue> q) {
 	OUT("rowshare: ran, %d of %d results wrong (0 = executed)", bad, total);
 }
 
+// A kernel that rereads a large Shared input (the driver may copy it into VRAM first: runRereading), the input changed before every run:
+// by the CPU, or by a kernel earlier in the same command buffer or encoder. Each result must come from the values just written.
+static void reread(id<MTLDevice> d, id<MTLCommandQueue> q) {
+	enum { N = 1 << 21, THREADS = 1 << 18, READS = 128 };
+	NSError *err = nil;
+	id<MTLLibrary> lib = [d newLibraryWithSource:
+	    @"#include <metal_stdlib>\nusing namespace metal;\n"
+	     "kernel void rrfill(device uint *o [[buffer(0)]], constant uint &seed [[buffer(1)]], uint i [[thread_position_in_grid]]) { o[i] = i * seed + 1; }\n"
+	     "kernel void rrsum(device const uint *in [[buffer(0)]], device uint *out [[buffer(1)]], uint i [[thread_position_in_grid]]) {"
+	     " uint s = 0; for (uint k = 0; k < 128; k++) s += in[(i * 97 + k * 16411) & 0x1fffff]; out[i] = s; }"
+	    options:nil error:&err];
+	id<MTLComputePipelineState> fill = lib ? [d newComputePipelineStateWithFunction:[lib newFunctionWithName:@"rrfill"] error:&err] : nil;
+	id<MTLComputePipelineState> sum = lib ? [d newComputePipelineStateWithFunction:[lib newFunctionWithName:@"rrsum"] error:&err] : nil;
+	if (!fill || !sum) {
+		OUT("reread: NOT RUN (%s)", err.localizedDescription.UTF8String);
+		return;
+	}
+	id<MTLBuffer> in = [d newBufferWithLength:N * 4 options:MTLResourceStorageModeShared];
+	id<MTLBuffer> out = [d newBufferWithLength:THREADS * 4 options:MTLResourceStorageModeShared];
+	int bad = 0, total = 0;
+	for (uint32_t run = 0; run < 12; run++) {
+		const uint32_t seed = 2 * run + 3;
+		const int how = run % 3;   // 0: the CPU writes the input, 1: a kernel of the same encoder, 2: a kernel in an encoder before
+		id<MTLCommandBuffer> cb = [q commandBuffer];
+		id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+		if (how == 0) {
+			uint32_t *w = in.contents;
+			for (uint32_t i = 0; i < N; i++)
+				w[i] = i * seed + 1;
+		} else {
+			[e setComputePipelineState:fill];
+			[e setBuffer:in offset:0 atIndex:0];
+			[e setBytes:&seed length:4 atIndex:1];
+			[e dispatchThreads:MTLSizeMake(N, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+			if (how == 2) {
+				[e endEncoding];
+				e = [cb computeCommandEncoder];
+			}
+		}
+		[e setComputePipelineState:sum];
+		[e setBuffer:in offset:0 atIndex:0];
+		[e setBuffer:out offset:0 atIndex:1];
+		[e dispatchThreads:MTLSizeMake(THREADS, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+		[e endEncoding];
+		[cb commit];
+		[cb waitUntilCompleted];
+		const uint32_t *o = out.contents;
+		for (uint32_t i = 0; i < THREADS; i += 61) {
+			uint32_t want = 0;
+			for (uint32_t k = 0; k < READS; k++)
+				want += ((i * 97 + k * 16411) & 0x1fffff) * seed + 1;
+			total++;
+			if (o[i] != want && bad++ == 0)
+				OUT("reread: run %u (input %s), thread %u: got %u, want %u", run, how == 0 ? "from the CPU" : how == 1 ? "from the same encoder" : "from an encoder before", i, o[i], want);
+		}
+	}
+	OUT("reread: ran, %d of %d results wrong (0 = executed)", bad, total);
+}
+
 // Stencil and multisampling on our own device (Maps' passes: Depth32Float_Stencil8, 4x BGRA8 sRGB resolved into the drawable): a 64x64
 // target, the left half marked in the stencil (ref 1, replace), then a full quad drawn where the stencil equals 1 (green). With `samples` 4
 // the target and the stencil are 4x and resolved into a 1x texture. Then a 4x white triangle on black: its edges' resolved pixels between.
@@ -2967,7 +3026,7 @@ int main(int argc, char **argv) {
 	@autoreleasepool {
 		const char *mode = argc > 1 ? argv[1] : "info";
 		if (!strcmp(mode, "all")) {
-			const char *modes[] = {"info", "blit", "compute", "grid", "mix", "two", "twolib", "feat", "bytes", "simd", "render", "tri", "tricol", "vbuf", "drawmodes", "texdraw", "blend", "blendx", "varyings", "texsize", "surfdraw", "manyinst", "viewport", "texlinear", "fragpos", "glyphs", "coverage2", "ctex", "fbfetch", "cube", "dualsrc", "rowshare"};
+			const char *modes[] = {"info", "blit", "compute", "grid", "mix", "two", "twolib", "feat", "bytes", "simd", "render", "tri", "tricol", "vbuf", "drawmodes", "texdraw", "blend", "blendx", "varyings", "texsize", "surfdraw", "manyinst", "viewport", "texlinear", "fragpos", "glyphs", "coverage2", "ctex", "fbfetch", "cube", "dualsrc", "rowshare", "reread"};
 			for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
 				pid_t pid = fork();
 				if (pid == 0) {
@@ -3505,6 +3564,8 @@ int main(int argc, char **argv) {
 			simd(d, q);
 		else if (!strcmp(mode, "rowshare"))
 			rowshare(d, q);
+		else if (!strcmp(mode, "reread"))
+			reread(d, q);
 		else if (!strcmp(mode, "render"))
 			render(d, q);
 		else if (!strcmp(mode, "tri"))

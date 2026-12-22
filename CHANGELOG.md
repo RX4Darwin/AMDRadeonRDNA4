@@ -7,6 +7,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 - **100 and 120 Hz for an LG UltraGear+ at 3440x1440 (#132).** Request timings for its two fast DisplayPort modes in the boot
   display's table; 0.5.10 refused both. The reporter ran 120 Hz with the same timings on a build of their own. Host-tested only.
+- **Metal kernels that reread large Shared buffers run about ten times faster.** Shared memory is the Mac's, so a kernel that goes
+  over its inputs many times waited on PCIe for each pass. The driver now times such a kernel once as it is and once with its
+  read-only inputs copied into VRAM right before it, and keeps the faster way for that kernel (at least 4 MiB of inputs and 256K
+  threads; not in WindowServer). The 2048^3 tiled GEMM from Shared buffers: f32 0.5 -> 4.5 TFLOP/s, f16 2.4 -> 4.5.
+  `RDNA4_REREAD=0` turns it off.
 - **Faster matrix multiply in Metal kernels.** The translator turns a kernel's reads of values that a row of 16 threads shared
   through threadgroup memory into lane reads folded into the multiply-add, in waves of 64, when one thread wrote each value and
   a barrier sits between. The LLVM the translator is built with gets a small patch for the folding

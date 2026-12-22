@@ -3848,6 +3848,8 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 		return "ld.lld failed: " + linkErrors;
 	gLldSpent |= !linked.canRunAgain;
 	out.hsaco = (*elf)->getBuffer().str();
+	const uint32_t trailer[2] = {RDNA4_MTLC_WRITTEN, written};
+	out.hsaco.append(reinterpret_cast<const char *>(trailer), sizeof(trailer));
 	out.buffers = nBuffers;
 	out.written = written;
 	out.texturesWritten = texturesWritten;
