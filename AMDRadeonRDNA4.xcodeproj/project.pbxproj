@@ -21,6 +21,7 @@
 		BAAB5830238B492ED9EF1162 /* CHANGELOG.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CHANGELOG.md; sourceTree = "<group>"; };
 		E0876C998CF20D26A1FFD24C /* CONTRIBUTING.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CONTRIBUTING.md; sourceTree = "<group>"; };
 		53535121747E76194BCB35DD /* LICENSE */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE; sourceTree = "<group>"; };
+		B1C2D3E4F5A6B7C8D9E0F1A2 /* .github */ = {isa = PBXFileReference; lastKnownFileType = folder; path = .github; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
@@ -41,6 +42,7 @@
 				BAAB5830238B492ED9EF1162 /* CHANGELOG.md */,
 				E0876C998CF20D26A1FFD24C /* CONTRIBUTING.md */,
 				53535121747E76194BCB35DD /* LICENSE */,
+				B1C2D3E4F5A6B7C8D9E0F1A2 /* .github */,
 			);
 			sourceTree = "<group>";
 		};
@@ -89,6 +91,20 @@
 			passBuildSettingsInEnvironment = 1;
 			productName = "Host tests";
 		};
+		A1B2C3D4E5F60718293A4B5C /* Release package */ = {
+			isa = PBXLegacyTarget;
+			buildArgumentsString = "CONFIG=$(RDNA4_CONFIG) $(RDNA4_PACKAGE_$(ACTION))";
+			buildConfigurationList = A1B2C3D4E5F60718293A4B5D /* Build configuration list for PBXLegacyTarget "Release package" */;
+			buildPhases = (
+			);
+			buildToolPath = /usr/bin/make;
+			buildWorkingDirectory = "$(SRCROOT)";
+			dependencies = (
+			);
+			name = "Release package";
+			passBuildSettingsInEnvironment = 1;
+			productName = "Release package";
+		};
 /* End PBXLegacyTarget section */
 
 /* Begin PBXProject section */
@@ -113,6 +129,7 @@
 				9C8C32BE0AB0457F39A2CAE6 /* AMDRadeonRDNA4 */,
 				98417DAD59EC16CE24D9E1EC /* AMDRadeonRDNA4 (VM test) */,
 				99E4CC5C0DA7D2E7A2D82F89 /* Host tests */,
+				A1B2C3D4E5F60718293A4B5C /* Release package */,
 			);
 		};
 /* End PBXProject section */
@@ -131,6 +148,9 @@
 				RDNA4_TEST_ = test;
 				RDNA4_TEST_build = test;
 				RDNA4_TEST_clean = clean;
+				RDNA4_PACKAGE_ = "all userspace metal-helper mesa package";
+				RDNA4_PACKAGE_build = "all userspace metal-helper mesa package";
+				RDNA4_PACKAGE_clean = clean;
 			};
 			name = Debug;
 		};
@@ -168,6 +188,9 @@
 				RDNA4_TEST_ = test;
 				RDNA4_TEST_build = test;
 				RDNA4_TEST_clean = clean;
+				RDNA4_PACKAGE_ = "all userspace metal-helper mesa package";
+				RDNA4_PACKAGE_build = "all userspace metal-helper mesa package";
+				RDNA4_PACKAGE_clean = clean;
 			};
 			name = Release;
 		};
@@ -186,6 +209,20 @@
 			name = Release;
 		};
 		5837AFAAACE84A39D1EB68C3 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		A1B2C3D4E5F60718293A4B5E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		A1B2C3D4E5F60718293A4B5F /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -227,6 +264,15 @@
 			buildConfigurations = (
 				E5743290CE4A6BC4B62160DA /* Debug */,
 				5837AFAAACE84A39D1EB68C3 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1B2C3D4E5F60718293A4B5D /* Build configuration list for PBXLegacyTarget "Release package" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1B2C3D4E5F60718293A4B5E /* Debug */,
+				A1B2C3D4E5F60718293A4B5F /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
