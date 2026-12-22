@@ -3885,6 +3885,25 @@ void RDNA4Device::logBootLink(const char *when) {
 	      regReadDmu(2, 0x2124 + digOff()), regReadDmu(2, 0x2126 + digOff()), regReadDmu(2, 0x2123 + digOff()));
 }
 
+bool RDNA4Device::bootLinkFits() {
+	if (bootReleased || !pipe.valid() || !bootDpLinkKnown)
+		return true;
+	const DpTrain::Link want = uhbrLit ? DpTrain::Link { 4, uhbrLinkRate, false }
+	                         : dscLit  ? DpTrain::Link { 4, DpTrain::kHbr3, true } : bootDpLink;
+	uint8_t set[2] {}, status[3] {}, dsc = 0;
+	if (!dpcdRead(sinkAuxInst, 0x100, set, sizeof(set)) || !dpcdRead(sinkAuxInst, 0x202, status, sizeof(status)) ||
+	    !dpcdRead(sinkAuxInst, 0x160, &dsc, 1)) {
+		FBLOG("dptrain: the boot display does not answer on AUX%u yet", sinkAuxInst);
+		return true;   // (nothing to light: looked at again)
+	}
+	const bool fits = set[0] == want.rate && (set[1] & 0x1f) == want.lanes && DpTrain::linkUp(status, want.lanes) &&
+	                  (!dscLit || (dsc & 1));
+	FBLOG("dptrain: the boot display's link %s: %u lane(s) at rate 0x%02x, status %02x %02x %02x, DSC_ENABLE 0x%02x; the "
+	      "stream is for %u at 0x%02x%s", fits ? "is as it was" : "does NOT fit the stream", set[1] & 0x1f, set[0], status[0],
+	      status[1], status[2], dsc, want.lanes, want.rate, dscLit ? " with DSC" : "");
+	return fits;
+}
+
 DpTrain::Result RDNA4Device::retrainBootLink(const char *why) {
 	AtomBios::DisplayPath path {};
 	if (!bootDpLinkKnown || !pathForHpd(pipe.hpd, path)) {
@@ -4991,7 +5010,7 @@ IOReturn RDNA4Device::applyModeRaw(const Modes::Mode &m) {
 		return kIOReturnUnsupported;
 	}
 	if (toDsc || dscLit || uhbrLit) {
-		if (toDsc && (dscLit || uhbrLit) && Edid::sameTiming(m.t, liveTiming))
+		if (toDsc && (dscLit || uhbrLit) && !bootLinkLost && Edid::sameTiming(m.t, liveTiming))
 			return kIOReturnSuccess;
 		const char *refused = toDsc && !dscModeFits(m.t) && !uhbrUncompressedFits(m.t) ? ": the boot display cannot run it now" :
 		                      bootReleased ? ": the boot pipe is released" : nullptr;

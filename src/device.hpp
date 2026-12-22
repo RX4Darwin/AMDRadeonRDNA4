@@ -60,7 +60,7 @@ public:
 		return liveTimingValid;
 	}
 	// The boot pipe's running mode, or nullptr before it is known.
-	const Edid::DetailedTiming *liveMode() const { return liveTimingValid ? &liveTiming : nullptr; }
+	const Edid::DetailedTiming *liveMode() const { return liveTimingValid && !bootLinkLost ? &liveTiming : nullptr; }
 	uint32_t            fbRowBytes { 0 };
 	uint32_t            fbDepth    { 32 };
 
@@ -319,6 +319,11 @@ public:
 	void releaseOdm2Dcfclk();
 	bool dcfclkOdm2Held { false };
 	DpTrain::Result retrainBootLink(const char *why);
+	// Whether the sink has the link the boot pipe's stream is made for (and its DSC decoder on, for a compressed one). A monitor that
+	// lost its power comes back without either: the firmware's own training left the Samsung with one lane (card, 2026-12-22).
+	bool bootLinkFits();
+	bool dscOrUhbrLit() const { return dscLit || uhbrLit; }
+	bool bootLinkLost { false };   // it does not: the running mode counts as not set, so that setting it lights the pipe again
 	// rdna4-dcninit=1, a test of lighting the displays when nothing set them up, on a warm card, in a cold start's
 	// order: once the kext's DMUB firmware runs and the display clocks are raised (smuStarted). The lit extra pipes
 	// are put to sleep, the firmware's boot pipe (DisplayPort, pipe 0, DIG0, link 0, at its 3840x2160 timing) taken

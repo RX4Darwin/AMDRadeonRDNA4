@@ -136,6 +136,33 @@ before the switch and never lowered until reboot, up to 1400 MHz. No `rdna4-disp
 
 Card tests: `rdna4-dscboot=1` (8 bpc) or `=4` (10 bpc) with `rdna4-dispclk=1400` boots into the DSC stream.
 
+## The monitor unplugged while DSC runs (card, 2026-12-22)
+
+Samsung at 3840x2160@144 with HDR, boot display, the Lenovo beside it.
+
+- **Cable pulled and put back:** the firmware trains four lanes at HBR3 again and the sink kept its DSC settings. The picture is
+  back without the kext.
+- **Power cord pulled and put back:** the sink is back with one lane at rate 0x0a and DSC_ENABLE 0, and stays so (still at 3 s):
+  a black screen. The same at 3840x2160@60 without DSC. `bootLinkCheck` (src/plugin.cpp) compares the sink's link with the one
+  the stream is made for, 3, 7, 15 and 30 s after the pin returns, and lights the pipe again through `Translator::relit`.
+- **Left: washed-out HDR on this Samsung (Odyssey G70D).** After a power loss at 144 Hz with HDR on it shows HDR frames as SDR:
+  5 of the 6 pulls that were lit again at 144 Hz, none of the 1 at 60 Hz. The frame is right (grabbed at 60 Hz: PQ, black at 0) and
+  the packets' registers read as after a normal switch, where the picture is right. HDR off and on, a mode switch and the monitor's
+  power button do not cure it. What was tried:
+
+  | | |
+  |---|---|
+  | lit 7 s after the pin's return instead of 3 | right once, washed out once |
+  | sink to D3 for 1.5 s, 4 s after the return | washed out |
+  | sink to D3 for 2 s, 15 s after the return | washed out |
+  | display sleep of 1.2 to 10 s, 32 s or more after the return | right, 4 of 4 |
+
+  So the monitor seems to need about half a minute before its input can be restarted to any use. Not built in: a blink that
+  late, for one monitor. Workaround: let the display sleep and wake it.
+
+Not run: another monitor plugged in while DSC runs (the kext keeps the first one's capabilities), a power loss during a display
+sleep (checked after the wake).
+
 ## Notes
 
 - Regenerating today's tables from lib/linux (6addb4f38557) reproduces them exactly, except the six YCbCr 4:2:0 ones (one

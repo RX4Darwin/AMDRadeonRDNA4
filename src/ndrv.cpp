@@ -725,16 +725,17 @@ uint32_t Translator::refreshExt(int32_t id, const Modes::Mode &m) const {
 	return run ? extFor(run->t, minVHz()) : 0;
 }
 
-void Translator::relit() {
+bool Translator::relit() {
 	const Modes::Mode *m = runFor(current);
 	if (!m || !be.switchTo || be.switchTo(be.ctx, *m, m->id == bootModeId) != kSuccess)
-		return;
+		return false;
 	const uint32_t ext = refreshExt(current, *m);
 	const Modes::Mode *run = timingOf(*m);
 	if (run && be.setRefresh && (ext || variable) && be.setRefresh(be.ctx, *run, ext) == kSuccess)
 		variable = ext != 0;
 	if (hdr && be.setHdr)
 		(void)be.setHdr(be.ctx, isHdrId(current));
+	return true;
 }
 
 // IONDRVFramebuffer::setDetailedTiming: free a slot, or give it a timing and the mode ID (alias) macOS knows it by.

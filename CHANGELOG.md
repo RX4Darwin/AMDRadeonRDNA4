@@ -17,6 +17,12 @@ otherwise). The newest version is on top. How versions and branches work is in `
   authenticated; it is now told about every lit one. On the rig's two DisplayPort monitors: 1.4 on each alone, 2.2 on the one
   that has it, both at once, and again after a display sleep. Not run: HDMI, system sleep, a mode switch. Protected video
   still does not play: FairPlay stops before the link matters.
+- **A DisplayPort boot display that loses its power comes back by itself.** The firmware's own link training left it with one
+  slow lane, too little for any 4K mode, and the screen stayed black until the mode was changed. The kext now looks at the
+  link when the monitor returns; if it does not fit the picture being sent, it trains the link and sets the mode, refresh
+  rate, HDR and sound again. On the rig's Samsung: 3840x2160 at 60 Hz back in under 4 seconds, 144 Hz (DSC) in about 4.
+  Pulling only the cable was fine already. Not cured: on that Samsung, HDR at 144 Hz is washed out after a power loss until
+  the display has slept and woken once.
 - **RDNA4 Gadget in 18 languages.** The app follows the macOS language: English, French, Spanish, Portuguese (Brazil), German,
   Danish, Swedish, Icelandic, Russian, Chinese (Simplified), Japanese, Korean, Korean (DPRK), Polish, Turkish, Arabic,
   Persian and Hindi (Arabic and Persian right to left), from a string catalog (`userspace/gadget/Localizable.xcstrings`) that

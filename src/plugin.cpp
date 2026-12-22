@@ -1203,10 +1203,27 @@ struct BootDp {
 	IOTimerEventSource *timer { nullptr };
 	bool                seen { false };   // the pin at the last poll
 	bool                gone { false };   // it was low for a second since the link was last good
-	bool                returned { false };   // it came back less than 7 s ago (variable refresh's DPCD check)
+	bool                returned { false };   // it came back less than 30 s ago (the checks below)
+	bool                lost { false };   // the link did not fit the stream then, and setting the mode again has not cured it yet
 	uint32_t            same { 0 };       // polls it has read that way
 	uint32_t            polls { 0 };
 } bootDp;
+
+// The display's pin is back: does it have the link the stream is made for? A pulled cable leaves the firmware's own training to put it
+// back; a monitor that lost its power came back with one lane and no DSC, a black screen (card, 2026-12-22). Then the link is trained
+// by the kext and macOS's mode set again, with its refresh, HDR and sound.
+// Not cured: the Samsung G70D then shows HDR washed out at 4K144 until a display sleep and wake (docs/dsc-plan.md).
+void bootLinkCheck(RDNA4Device &dev) {
+	if (!bootState || pvHeads || (dev.bootLinkFits() && !bootDp.lost))   // (paravirtual displays: their mode is not this framebuffer's)
+		return;
+	dev.bootLinkLost = true;
+	if (!dev.dscOrUhbrLit())   // (a compressed stream's lighting trains its link itself)
+		(void)dev.retrainBootLink("the display came back without its link");
+	const bool set = bootState->ndrv.relit();
+	dev.bootLinkLost = false;
+	bootDp.lost = !set || !dev.bootLinkFits();
+	FBLOG("dptrain: the boot display's mode set again: %s", bootDp.lost ? "NOT cured" : "done");
+}
 
 void bootDpPoll(OSObject *, IOTimerEventSource *timer) {
 	RDNA4Device &dev = *bootDp.dev;
@@ -1229,8 +1246,13 @@ void bootDpPoll(OSObject *, IOTimerEventSource *timer) {
 	// on the card); its ignore-MSA bit is looked at 1, 3 and 7 s after any return, however short the drop.
 	if (present && (bootDp.same == 2 || bootDp.same == 6 || bootDp.same == 14) && bootDp.returned)
 		dev.bootKeepMsaIgnore();
-	if (bootDp.same == 14)
-		bootDp.returned = false;
+	// The link itself 3, 7, 15 and 30 s after, once the firmware is done and as the monitor starts up; asleep, after the wake.
+	if (present && bootDp.returned && !dev.displayPowerOn && bootDp.same > 5)
+		bootDp.same = 5;
+	if (present && bootDp.returned && (bootDp.same == 6 || bootDp.same == 14 || bootDp.same == 30 || bootDp.same == 60))
+		bootLinkCheck(dev);
+	if (bootDp.same == 60)
+		bootDp.returned = bootDp.lost = false;
 	// rdna4-dptrain=2: once, 15 s after the framebuffer opened, with the
 	// cable left alone, to try the training by itself.
 	if (dev.dpTrainLevel >= 2 && ++bootDp.polls == 15000 / kHpdPollMs)
