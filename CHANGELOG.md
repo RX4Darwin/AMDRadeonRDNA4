@@ -24,8 +24,9 @@ otherwise). The newest version is on top. How versions and branches work is in `
   them, now run as V_WMMA (16x16x16) when A and B are half or bfloat; float inputs stay in shuffles, which the units do not take.
   MLX on the RX 9070 XT: 3072^3 float16 10.9 -> 21 TFLOP/s and bfloat16 11 -> 22, 4000^3 12 -> 19.5 for both, 4096^3 13.5 -> 15
   (memory-bound at that stride). `RDNA4_AIR2AMDGPU_WMMA=0` (with `RDNA4_SHADER_CACHE=0`) turns it off.
-- **Cheaper draws.** The driver keeps the memory of recorded draws for the next ones instead of giving it back to the system each time.
-  On a scaled 5120x2880 desktop vkQuake2's demo went from 155 to 192 fps, and 10,000 draws in a pass from 1.57 to 1.37 µs each.
+- **Cheaper draws.** The driver keeps the memory of recorded draws for the next ones instead of giving it back to the system each time,
+  and calls its own accessors directly instead of through Objective-C's dispatch. On a scaled 5120x2880 desktop vkQuake2's demo went
+  from 155 to 203 fps, and 10,000 draws in a pass from 1.57 to 0.99 µs each.
 - **Metal no longer claims tessellation.** The device answered YES to `supportsTessellation` although patch draws put nothing on
   screen; it now answers NO, so an app that asks can take its other path.
 - **HDCP encrypts the DisplayPort link (opt-in test, `rdna4-hdcp=1`).** HDCP 1.4 failed and HDCP 2.2 authenticated without
