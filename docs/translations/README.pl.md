@@ -579,8 +579,10 @@ w `docs/m0-pvgpu.md` i `docs/m1-stream.md`, a natywnego sterownika Metal w `docs
   tryb zostaje dodany (jak w zgłoszeniach #107, #127 i #132).
 - Display Stream Compression (DSC, dla trybów takich jak 3840x2160 przy 120, 144 i 240 Hz) działa tylko na rozruchowym
   wyświetlaczu DisplayPort, na pierwszym złączu DisplayPort karty, z konsolą OpenCore w rozmiarze samego trybu. Obok
-  drugiego wyświetlacza może brakować trybu 4K przy 240 Hz. DSC nie działa na drugim wyświetlaczu ani po odłączeniu
-  monitora w trakcie działania.
+  drugiego wyświetlacza może brakować trybu 4K przy 240 Hz. DSC nie działa na drugim wyświetlaczu.
+- Rozruchowy wyświetlacz DisplayPort, który straci zasilanie, a nie tylko kabel, do wersji 0.5.10 włącznie pozostaje
+  czarny, dopóki nie zmieni się jego trybu wyświetlania (naprawione w następnym wydaniu). Na monitorze Samsung Odyssey
+  G70D HDR przy 144 Hz wygląda potem na wyblakły, dopóki wyświetlacz nie zostanie uśpiony i wybudzony.
 - Tryby większe niż konsola OpenCore działają na rozruchowym wyświetlaczu DisplayPort tylko wtedy, gdy jest to jedyny
   podłączony wyświetlacz. Rozruchowy wyświetlacz HDMI pozostaje w rozmiarze konsoli, z wyjątkiem monitora 4K za pasywnym
   adapterem DP++. Ustawienie `Resolution` w OpenCore na `Max` pozwala uniknąć obu ograniczeń.

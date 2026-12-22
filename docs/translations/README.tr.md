@@ -562,7 +562,10 @@ Her dizinin ve kaynak dosyanın ne olduğu: [docs/index.md](../index.md). Paravi
   eklenir (issue #107, #127 ve #132'de olduğu gibi).
 - Display Stream Compression (DSC; 120, 144 ve 240 Hz'de 3840x2160 gibi modlar için) yalnızca DisplayPort önyükleme ekranında,
   kartın ilk DisplayPort konnektöründe ve OpenCore konsolu modun kendi boyutundayken çalışır. İkinci bir ekranın yanında 240 Hz'de
-  4K eksik olabilir. DSC ikinci bir ekranda ve monitör çalışırken çıkarıldıktan sonra çalışmaz.
+  4K eksik olabilir. DSC ikinci bir ekranda çalışmaz.
+- Yalnızca kablosu değil elektriği kesilen bir DisplayPort önyükleme ekranı, 0.5.10 dahil bu sürüme kadar, görüntü modu
+  değiştirilene kadar siyah kalır (sonraki sürüm için düzeltildi). Samsung Odyssey G70D'de 144 Hz HDR bundan sonra,
+  ekran uyuyup uyanana kadar soluk görünür.
 - OpenCore konsolundan büyük modlar DisplayPort önyükleme ekranında yalnızca bağlı tek ekran o olduğunda çalışır. HDMI önyükleme
   ekranı, pasif bir DP++ adaptörünün arkasındaki 4K monitör dışında, konsolun boyutunda kalır. OpenCore'un `Resolution` ayarını
   `Max` yapmak ikisini de önler.
