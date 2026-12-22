@@ -157,9 +157,10 @@ Samsung at 3840x2160@144 with HDR, boot display, the Lenovo beside it.
   | input off for 1.5 s, about 16 s after the return | right, 2 of 2 |
   | the same about 10 s after the return | right once |
   | the same about 7 s after the return | right once |
+  | input off for 0.5 s, 6 to 7 s after the return | right, 2 of 2 |
   | display sleep of 1.2 to 10 s, 32 s or more after the return | right, 3 of 3 |
 
-  So `bootInputRestart` does that about 7.5 s after the return, when a DSC stream was lit again with HDR on.
+  So `bootInputRestart` does that 6 s after the return, for half a second, when a DSC stream was lit again with HDR on.
 
 Not run: another monitor plugged in while DSC runs (the kext keeps the first one's capabilities), a power loss during a display
 sleep (checked after the wake).

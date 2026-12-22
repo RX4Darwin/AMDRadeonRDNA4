@@ -21,8 +21,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
   slow lane, too little for any 4K mode, and the screen stayed black until the mode was changed. The kext now looks at the
   link when the monitor returns; if it does not fit the picture being sent, it trains the link and sets the mode, refresh
   rate, HDR and sound again. On the rig's Samsung: 3840x2160 at 60 Hz back in under 4 seconds, 144 Hz (DSC) in about 4.
-  Pulling only the cable was fine already. With HDR on in a DSC mode, the monitor's input also goes off for 1.5 seconds about
-  8 seconds after it is back: just powered up, that Samsung showed HDR washed out until then.
+  Pulling only the cable was fine already. With HDR on in a DSC mode, the monitor's input also goes off for half a second about
+  6 seconds after it is back: just powered up, that Samsung showed HDR washed out until then.
 - **RDNA4 Gadget in 18 languages.** The app follows the macOS language: English, French, Spanish, Portuguese (Brazil), German,
   Danish, Swedish, Icelandic, Russian, Chinese (Simplified), Japanese, Korean, Korean (DPRK), Polish, Turkish, Arabic,
   Persian and Hindi (Arabic and Persian right to left), from a string catalog (`userspace/gadget/Localizable.xcstrings`) that
