@@ -220,7 +220,11 @@ hängen lassen (wird untersucht). Die Zufallszahlen von MLX (`mx.random`) werden
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget: die Messwerte in der Menüleiste und die Tabs „Driver“, „Tweaks“, „Fans“ und „Gadget“](../images/gadget.gif)
+
+</div>
 
 Eine Menüleisten-App für die Karte und den Treiber. Der Installer legt `RDNA4Gadget.app` in /Applications ab; `make gadget` baut sie
 aus `userspace/gadget`. Sie benötigt macOS 13 oder neuer.

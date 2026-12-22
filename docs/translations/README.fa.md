@@ -144,7 +144,11 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget: داده‌های حسگرها در نوار منو و زبانه‌های Driver، Tweaks، Fans و Gadget](../images/gadget.gif)
+
+</div>
 
 برنامه‌ای در نوار منو برای کارت و درایور. نصب‌کننده `RDNA4Gadget.app` را در /Applications قرار می‌دهد؛ `make gadget` آن را از `userspace/gadget` می‌سازد. به macOS 13 یا جدیدتر نیاز دارد.
 

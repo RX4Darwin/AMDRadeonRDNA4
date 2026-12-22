@@ -232,7 +232,11 @@ tłumaczone.
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget: odczyty na pasku menu oraz karty okna Driver, Tweaks, Fans i Gadget](../images/gadget.gif)
+
+</div>
 
 Aplikacja na pasku menu do obsługi karty i sterownika. Instalator umieszcza `RDNA4Gadget.app` w /Applications;
 `make gadget` buduje ją z `userspace/gadget`. Wymaga macOS 13 lub nowszego.

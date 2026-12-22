@@ -219,7 +219,11 @@ MLX के रैंडम नंबर (`mx.random`) अभी ट्रां�
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget: मेन्यू बार में रीडिंग और Driver, Tweaks, Fans और Gadget टैब](../images/gadget.gif)
+
+</div>
 
 कार्ड और ड्राइवर के लिए एक मेन्यू बार ऐप। इंस्टॉलर `RDNA4Gadget.app` को /Applications में रखता है; `make gadget` इसे
 `userspace/gadget` से बिल्ड करता है। इसके लिए macOS 13 या नया चाहिए।

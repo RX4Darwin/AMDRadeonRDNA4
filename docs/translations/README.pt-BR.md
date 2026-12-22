@@ -220,7 +220,11 @@ placa até um reboot (em investigação). Os números aleatórios do MLX (`mx.ra
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget: as leituras na barra de menus e as abas Driver, Tweaks, Fans e Gadget](../images/gadget.gif)
+
+</div>
 
 Um app de barra de menus para a placa e o driver. O instalador coloca o `RDNA4Gadget.app` em /Applications; `make gadget` o compila
 a partir de `userspace/gadget`. Ele precisa do macOS 13 ou posterior.

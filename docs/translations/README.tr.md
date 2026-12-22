@@ -219,7 +219,11 @@ yavaştır (FP32'de yaklaşık 0,6 TFLOPS) ve tekrarlanan 4096x4096 çarpımlar 
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget: menü çubuğundaki ölçümler ve Driver, Tweaks, Fans ve Gadget sekmeleri](../images/gadget.gif)
+
+</div>
 
 Kart ve sürücü için bir menü çubuğu uygulaması. Yükleyici `RDNA4Gadget.app` uygulamasını /Applications içine koyar; `make gadget`
 onu `userspace/gadget` içinden derler. macOS 13 veya daha yenisi gerekir.

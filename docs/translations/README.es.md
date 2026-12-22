@@ -220,7 +220,11 @@ SIMD-group, no las unidades matriciales de la tarjeta, así que son lentas (unos
 
 ## RDNA4 Gadget
 
+<div align="center">
+
 ![RDNA4 Gadget: las lecturas en la barra de menús y las pestañas Driver, Tweaks, Fans y Gadget](../images/gadget.gif)
+
+</div>
 
 Una aplicación de la barra de menús para la tarjeta y el controlador. El instalador coloca `RDNA4Gadget.app` en /Applications; `make gadget` la
 compila a partir de `userspace/gadget`. Necesita macOS 13 o posterior.
