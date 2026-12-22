@@ -24,6 +24,10 @@
 
 enum { kMtlcNext = 0, kMtlcDeliver = 1 };
 
+/* After a kernel's code object (loaders read an ELF by its headers and stop before it): {this, the written mask}, for the native driver,
+ * whose translations come back without the mask. */
+#define RDNA4_MTLC_WRITTEN 0x4b534d57u   /* 'WMSK' */
+
 /* A vertex or fragment shader's table (the host fills it; the shader finds its address in two user SGPRs): the buffers' 64-bit addresses at
  * +0 (indices 0-7), texture n's T# (8 dwords) at RDNA4_MTLC_TABLE_TEXTURES + 32 n, sampler n's S# (4 dwords) at RDNA4_MTLC_TABLE_SAMPLERS
  * + 16 n (n 0-15). */

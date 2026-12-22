@@ -1,6 +1,6 @@
 // mlx-ops: MLX operations one at a time on the GPU (our Metal device), each checked against the same operation on the CPU.
 // One op per run (`mlx-ops <op>`; `mlx-ops list`), so a kernel the translator refuses or crashes on ends only its own run.
-// `mlx-ops bench`: matrix multiply throughput (4096^3, float32 / float16 / bfloat16, median of 5 after a warm-up).
+// `mlx-ops bench [n]`: matrix multiply throughput (n^3, 4096 if not given; float32 / float16 / bfloat16, median of 5 after a warm-up).
 //
 //   clang++ -std=c++17 -arch x86_64 -mmacosx-version-min=26.0 -I<mlx> -L<mlx>/build-x64 -lmlx test/mlx-ops.cpp -o mlx-ops
 //   for op in $(mlx-ops list); do DYLD_LIBRARY_PATH=<dir of libmlx.dylib> mlx-ops $op; done
@@ -68,7 +68,7 @@ int main(int argc, char **argv) {
 	}
 	if (!strcmp(argv[1], "bench")) {
 		for (auto t : { mx::float32, mx::float16, mx::bfloat16 }) {
-			const int n = 4096;
+			const int n = argc > 2 ? atoi(argv[2]) : 4096;
 			// (not mx::random: its kernel walks a constant table by pointer, which the translator refuses so far)
 			auto m = mx::divide(mx::remainder(mx::arange(n * n, mx::float32), mx::array(7.0f)), mx::array(7.0f));
 			auto a = mx::astype(mx::reshape(m, { n, n }), t), b = mx::astype(mx::transpose(mx::reshape(m, { n, n })), t);

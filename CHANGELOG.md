@@ -7,11 +7,27 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 - **100 and 120 Hz for an LG UltraGear+ at 3440x1440 (#132).** Request timings for its two fast DisplayPort modes in the boot
   display's table; 0.5.10 refused both. The reporter ran 120 Hz with the same timings on a build of their own. Host-tested only.
-- **Faster f32 matrix multiply in Metal kernels.** The translator turns a kernel's reads of 32-bit values that a row of 16
-  threads shared through threadgroup memory into DPP lane reads, when one thread wrote each value and a barrier sits between.
-  MLX-style tiled f32 GEMM: 4.18 -> 4.48 TFLOP/s on the RX 9070 XT (2048^3, three runs each); f16 unchanged (16-bit values are
-  left alone: widening them made f16 22 % slower). `RDNA4_AIR2AMDGPU_ROWSHARE=0` turns it off (with `RDNA4_SHADER_CACHE=0`, as
-  the shader cache does not see translator switches). mtlprobe's new rowshare check and the suite pass on the card.
+- **Metal kernels that reread large Shared buffers run about ten times faster.** Shared memory is the Mac's, so a kernel that goes
+  over its inputs many times waited on PCIe for each pass. The driver now times such a kernel once as it is and once with its
+  read-only inputs copied into VRAM right before it, and keeps the faster way for that kernel (at least 4 MiB of inputs and 16K
+  threads; not in WindowServer). The 2048^3 tiled GEMM from Shared buffers: f32 0.5 -> 4.5 TFLOP/s, f16 2.4 -> 4.5.
+  MLX's matrix multiply gains the same way: 4096^3 float32 0.6 -> 8.3 TFLOP/s and float16 13.4, 2048^3 float32 1.2 -> 7.9.
+  The 4096x4096 multiplies that used to hang the card did not in 114 runs.
+  `RDNA4_REREAD=0` turns it off.
+- **Faster matrix multiply in Metal kernels.** The translator turns a kernel's reads of values that a row of 16 threads shared
+  through threadgroup memory into lane reads folded into the multiply-add, in waves of 64, when one thread wrote each value and
+  a barrier sits between. The LLVM the translator is built with gets a small patch for the folding
+  (`tools/metal/m3/llvm-dpp-combine.patch`). A 16x16-tiled 2048^3 GEMM on the RX 9070 XT, Private buffers: f32 4.2 -> 6.8
+  TFLOP/s, f16 4.6 -> 6.8 (7.6 for the first second, while the card boosts). `RDNA4_AIR2AMDGPU_ROWSHARE=0` turns it off (with
+  `RDNA4_SHADER_CACHE=0`, as the shader cache does not see translator switches).
+- **Half-precision matrix multiplies on the card's matrix units.** Metal's `simdgroup_matrix` multiplies, as MLX's GEMM kernels write
+  them, now run as V_WMMA (16x16x16) when A and B are half or bfloat; float inputs stay in shuffles, which the units do not take.
+  MLX on the RX 9070 XT: 3072^3 float16 10.9 -> 21 TFLOP/s and bfloat16 11 -> 22, 4000^3 12 -> 19.5 for both, 4096^3 13.5 -> 15
+  (memory-bound at that stride). `RDNA4_AIR2AMDGPU_WMMA=0` (with `RDNA4_SHADER_CACHE=0`) turns it off.
+- **Cheaper draws.** The driver keeps the memory of recorded draws for the next ones instead of giving it back to the system each time.
+  On a scaled 5120x2880 desktop vkQuake2's demo went from 155 to 192 fps, and 10,000 draws in a pass from 1.57 to 1.37 µs each.
+- **Metal no longer claims tessellation.** The device answered YES to `supportsTessellation` although patch draws put nothing on
+  screen; it now answers NO, so an app that asks can take its other path.
 - **HDCP encrypts the DisplayPort link (opt-in test, `rdna4-hdcp=1`).** HDCP 1.4 failed and HDCP 2.2 authenticated without
   encrypting while another display was lit, because the PSP's topology application was told only about the display being
   authenticated; it is now told about every lit one. On the rig's two DisplayPort monitors: 1.4 on each alone, 2.2 on the one

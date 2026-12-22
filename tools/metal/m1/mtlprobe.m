@@ -481,6 +481,83 @@ static void simd(id<MTLDevice> d, id<MTLCommandQueue> q) {
 	OUT("simd: %s, %d of %d results wrong (0 = executed)", ran ? "ran" : "NOT RUN", bad, N * 11 - 8);
 }
 
+// simdgroup_matrix multiplies as MLX's GEMM kernels write them: one SIMD group makes a 16x16 tile of C from four 8x8 ones, `S` steps of
+// depth 8 a turn of the loop, A and B widened from T. half and bfloat go to the matrix units (matrixUnits), float to shuffles.
+static void matrix(id<MTLDevice> d, id<MTLCommandQueue> q) {
+	enum { N = 64, K = 48 };
+	NSError *err = nil;
+	id<MTLLibrary> lib = [d newLibraryWithSource:
+	    @"#include <metal_stdlib>\nusing namespace metal;\n"
+	     "typedef simdgroup_matrix<float, 8, 8> M;\n"
+	     "void mma(thread float2 &c, float2 a, float2 b) { M A, B, C; reinterpret_cast<thread float2 &>(A) = a; reinterpret_cast<thread float2 &>(B) = b;"
+	     " reinterpret_cast<thread float2 &>(C) = c; simdgroup_multiply_accumulate(C, A, B, C); c = reinterpret_cast<thread float2 &>(C); }\n"
+	     "template <typename T, int S> void gemm(device const T *a, device const T *b, device float *c, int K, uint2 g, ushort l) {"
+	     " const ushort2 at(((l >> 3) & 1) * 4 + (l & 1) * 2, (l >> 4) * 4 + ((l >> 1) & 3)); float2 A0, A1, B0, B1, C0 = 0, C1 = 0, C2 = 0, C3 = 0;"
+	     " a += (g.y * 16 + at.y) * 48 + at.x; b += at.y * 64 + g.x * 16 + at.x;"
+	     " for (int k = 0; k < K; k += 8 * S) { threadgroup_barrier(mem_flags::mem_threadgroup);"   // (as MLX's: it keeps the loop from being unrolled)
+	     " for (int s = 0; s < S; s++) { A0 = float2(a[0], a[1]); A1 = float2(a[384], a[385]); B0 = float2(b[0], b[1]); B1 = float2(b[8], b[9]);"
+	     " mma(C0, A0, B0); mma(C1, A0, B1); mma(C2, A1, B0); mma(C3, A1, B1); a += 8; b += 512; } }"
+	     " c += (g.y * 16 + at.y) * 64 + g.x * 16 + at.x;"
+	     " c[0] = C0.x; c[1] = C0.y; c[8] = C1.x; c[9] = C1.y; c[512] = C2.x; c[513] = C2.y; c[520] = C3.x; c[521] = C3.y; }\n"
+	     "#define K(name, T, S) kernel void name(device const T *a [[buffer(0)]], device const T *b [[buffer(1)]], device float *c [[buffer(2)]],"
+	     " constant int &depth [[buffer(3)]], uint2 g [[threadgroup_position_in_grid]], ushort l [[thread_index_in_simdgroup]])"
+	     " { gemm<T, S>(a, b, c, depth, g, l); }\n"
+	     "K(h1, half, 1) K(h2, half, 2) K(h3, half, 3) K(b2, bfloat, 2) K(f2, float, 2)"
+	    options:nil error:&err];
+	int bad = 0, total = 0;
+	for (NSString *name in @[@"h1", @"h2", @"h3", @"b2", @"f2"]) {
+		id<MTLComputePipelineState> p = lib ? [d newComputePipelineStateWithFunction:[lib newFunctionWithName:name] error:&err] : nil;
+		if (!p) {
+			OUT("matrix: NOT RUN (%s: %s)", name.UTF8String, err.localizedDescription.UTF8String);
+			return;
+		}
+		const char kind = name.UTF8String[0];
+		id<MTLBuffer> in[2] = {[d newBufferWithLength:N * K * 4 options:MTLResourceStorageModeShared],
+		                       [d newBufferWithLength:N * K * 4 options:MTLResourceStorageModeShared]};
+		id<MTLBuffer> out = [d newBufferWithLength:N * N * 4 options:MTLResourceStorageModeShared];
+		static float v[2][N * K];
+		for (int m = 0; m < 2; m++)
+			for (int i = 0; i < N * K; i++) {
+				v[m][i] = (i * (m ? 37 : 53) + i / 7) % 15 - 7;   // small whole numbers: every sum is exact
+				uint32_t bits;
+				memcpy(&bits, &v[m][i], 4);
+				const _Float16 h = (_Float16)v[m][i];
+				if (kind == 'h')
+					memcpy((char *)in[m].contents + i * 2, &h, 2);
+				else if (kind == 'b')
+					memcpy((char *)in[m].contents + i * 2, (char *)&bits + 2, 2);
+				else
+					memcpy((char *)in[m].contents + i * 4, &bits, 4);
+			}
+		memset(out.contents, 0xff, N * N * 4);
+		id<MTLCommandBuffer> cb = [q commandBuffer];
+		id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+		[e setComputePipelineState:p];
+		[e setBuffer:in[0] offset:0 atIndex:0];
+		[e setBuffer:in[1] offset:0 atIndex:1];
+		[e setBuffer:out offset:0 atIndex:2];
+		[e setBytes:&(int){K} length:4 atIndex:3];   // (at run time only: a loop of constant length unrolls, and the units need one)
+		[e dispatchThreadgroups:MTLSizeMake(N / 16, N / 16, 1) threadsPerThreadgroup:MTLSizeMake(32, 1, 1)];
+		[e endEncoding];
+		[cb commit];
+		[cb waitUntilCompleted];
+		const float *got = out.contents;
+		int wrong = 0;
+		for (int y = 0; y < N; y++)
+			for (int x = 0; x < N; x++, total++) {
+				float want = 0;
+				for (int k = 0; k < K; k++)
+					want += v[0][y * K + k] * v[1][k * N + x];
+				if (got[y * N + x] != want && wrong++ == 0)
+					OUT("matrix: %s (%d, %d): got %g, want %g", name.UTF8String, x, y, got[y * N + x], want);
+			}
+		bad += wrong;
+	}
+	OUT("matrix: %d of %d wrong (0 = the products are exact)", bad, total);
+	if (bad)
+		exit(1);
+}
+
 // Threadgroup-array reads of a value another lane of the same row stored (the translator's ldsRowShare: DPP row shares when the group
 // is 16 wide, LDS otherwise): each thread sums t[l.y * 16 + k] * (k + 1) for k 0-3, what threads 0-3 of its group row stored. Groups 16,
 // 8 and 4 wide: the 8 and 4 wide ones must take the LDS path (a row share there would read another group row's lanes).
@@ -530,7 +607,112 @@ static void rowshare(id<MTLDevice> d, id<MTLCommandQueue> q) {
 					OUT("rowshare: group %ux%u, thread (%d, %d): got %u, want %u", tw, 64 / tw, x, y, o[y * W + x], want);
 			}
 	}
+	// ... and in multiply-adds, of float and of half (the shares fold into them), on grids that are no multiple of the group: the narrower
+	// groups at the edge have fewer threads a row
+	lib = [d newLibraryWithSource:
+	    @"#include <metal_stdlib>\nusing namespace metal;\n"
+	     "template <typename T> void body(device const float *in, device float *out, uint w, uint2 g, uint2 l, threadgroup T *t) {"
+	     " t[l.y * 16 + l.x] = T(in[g.y * w + g.x]); threadgroup_barrier(mem_flags::mem_threadgroup);"
+	     " float s = 0; for (uint k = 0; k < 4; k++) s += float(t[l.y * 16 + k]) * float(k + 1); out[g.y * w + g.x] = s; }\n"
+	     "kernel void rowf(device const float *in [[buffer(0)]], device float *out [[buffer(1)]], constant uint &w [[buffer(2)]],"
+	     " uint2 g [[thread_position_in_grid]], uint2 l [[thread_position_in_threadgroup]]) { threadgroup float t[256]; body(in, out, w, g, l, t); }\n"
+	     "kernel void rowh(device const float *in [[buffer(0)]], device float *out [[buffer(1)]], constant uint &w [[buffer(2)]],"
+	     " uint2 g [[thread_position_in_grid]], uint2 l [[thread_position_in_threadgroup]]) { threadgroup half t[256]; body(in, out, w, g, l, t); }"
+	    options:nil error:&err];
+	static const uint32_t grids[][2] = {{64, 64}, {60, 64}, {64, 60}, {52, 38}, {20, 20}, {5, 40}};
+	for (int i = 0; i < 12; i++) {
+		const uint32_t w = grids[i % 6][0], h = grids[i % 6][1];
+		p = lib ? [d newComputePipelineStateWithFunction:[lib newFunctionWithName:i < 6 ? @"rowf" : @"rowh"] error:&err] : nil;
+		if (!p) {
+			OUT("rowshare: NOT RUN (%s)", err.localizedDescription.UTF8String);
+			return;
+		}
+		in = [d newBufferWithLength:w * h * 4 options:MTLResourceStorageModeShared];
+		out = [d newBufferWithLength:w * h * 4 options:MTLResourceStorageModeShared];
+		float *values = in.contents;
+		for (uint32_t j = 0; j < w * h; j++)
+			values[j] = j % 509;
+		memset(out.contents, 0xff, w * h * 4);
+		id<MTLCommandBuffer> cb = [q commandBuffer];
+		id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+		[e setComputePipelineState:p];
+		[e setBuffer:in offset:0 atIndex:0];
+		[e setBuffer:out offset:0 atIndex:1];
+		[e setBytes:&w length:4 atIndex:2];
+		[e dispatchThreads:MTLSizeMake(w, h, 1) threadsPerThreadgroup:MTLSizeMake(16, 16, 1)];
+		[e endEncoding];
+		[cb commit];
+		[cb waitUntilCompleted];
+		const float *o = out.contents;
+		for (uint32_t j = 0; j < w * h; j++) {
+			float want = 0;
+			for (int k = 0; k < 4; k++)
+				want += values[j / w * w + j % w / 16 * 16 + k] * (k + 1);
+			total++;
+			if (!(o[j] == want) && bad++ == 0)
+				OUT("rowshare: %s, grid %ux%u, thread (%u, %u): got %g, want %g", i < 6 ? "float" : "half", w, h, j % w, j / w, o[j], want);
+		}
+	}
 	OUT("rowshare: ran, %d of %d results wrong (0 = executed)", bad, total);
+}
+
+// A kernel that rereads a large Shared input (the driver may copy it into VRAM first: runRereading), the input changed before every run:
+// by the CPU, or by a kernel earlier in the same command buffer or encoder. Each result must come from the values just written.
+static void reread(id<MTLDevice> d, id<MTLCommandQueue> q) {
+	enum { N = 1 << 21, THREADS = 1 << 18, READS = 128 };
+	NSError *err = nil;
+	id<MTLLibrary> lib = [d newLibraryWithSource:
+	    @"#include <metal_stdlib>\nusing namespace metal;\n"
+	     "kernel void rrfill(device uint *o [[buffer(0)]], constant uint &seed [[buffer(1)]], uint i [[thread_position_in_grid]]) { o[i] = i * seed + 1; }\n"
+	     "kernel void rrsum(device const uint *in [[buffer(0)]], device uint *out [[buffer(1)]], uint i [[thread_position_in_grid]]) {"
+	     " uint s = 0; for (uint k = 0; k < 128; k++) s += in[(i * 97 + k * 16411) & 0x1fffff]; out[i] = s; }"
+	    options:nil error:&err];
+	id<MTLComputePipelineState> fill = lib ? [d newComputePipelineStateWithFunction:[lib newFunctionWithName:@"rrfill"] error:&err] : nil;
+	id<MTLComputePipelineState> sum = lib ? [d newComputePipelineStateWithFunction:[lib newFunctionWithName:@"rrsum"] error:&err] : nil;
+	if (!fill || !sum) {
+		OUT("reread: NOT RUN (%s)", err.localizedDescription.UTF8String);
+		return;
+	}
+	id<MTLBuffer> in = [d newBufferWithLength:N * 4 options:MTLResourceStorageModeShared];
+	id<MTLBuffer> out = [d newBufferWithLength:THREADS * 4 options:MTLResourceStorageModeShared];
+	int bad = 0, total = 0;
+	for (uint32_t run = 0; run < 12; run++) {
+		const uint32_t seed = 2 * run + 3;
+		const int how = run % 3;   // 0: the CPU writes the input, 1: a kernel of the same encoder, 2: a kernel in an encoder before
+		id<MTLCommandBuffer> cb = [q commandBuffer];
+		id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+		if (how == 0) {
+			uint32_t *w = in.contents;
+			for (uint32_t i = 0; i < N; i++)
+				w[i] = i * seed + 1;
+		} else {
+			[e setComputePipelineState:fill];
+			[e setBuffer:in offset:0 atIndex:0];
+			[e setBytes:&seed length:4 atIndex:1];
+			[e dispatchThreads:MTLSizeMake(N, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+			if (how == 2) {
+				[e endEncoding];
+				e = [cb computeCommandEncoder];
+			}
+		}
+		[e setComputePipelineState:sum];
+		[e setBuffer:in offset:0 atIndex:0];
+		[e setBuffer:out offset:0 atIndex:1];
+		[e dispatchThreads:MTLSizeMake(THREADS, 1, 1) threadsPerThreadgroup:MTLSizeMake(256, 1, 1)];
+		[e endEncoding];
+		[cb commit];
+		[cb waitUntilCompleted];
+		const uint32_t *o = out.contents;
+		for (uint32_t i = 0; i < THREADS; i += 61) {
+			uint32_t want = 0;
+			for (uint32_t k = 0; k < READS; k++)
+				want += ((i * 97 + k * 16411) & 0x1fffff) * seed + 1;
+			total++;
+			if (o[i] != want && bad++ == 0)
+				OUT("reread: run %u (input %s), thread %u: got %u, want %u", run, how == 0 ? "from the CPU" : how == 1 ? "from the same encoder" : "from an encoder before", i, o[i], want);
+		}
+	}
+	OUT("reread: ran, %d of %d results wrong (0 = executed)", bad, total);
 }
 
 // Stencil and multisampling on our own device (Maps' passes: Depth32Float_Stencil8, 4x BGRA8 sRGB resolved into the drawable): a 64x64
@@ -2921,7 +3103,7 @@ int main(int argc, char **argv) {
 	@autoreleasepool {
 		const char *mode = argc > 1 ? argv[1] : "info";
 		if (!strcmp(mode, "all")) {
-			const char *modes[] = {"info", "blit", "compute", "grid", "mix", "two", "twolib", "feat", "bytes", "simd", "render", "tri", "tricol", "vbuf", "drawmodes", "texdraw", "blend", "blendx", "varyings", "texsize", "surfdraw", "manyinst", "viewport", "texlinear", "fragpos", "glyphs", "coverage2", "ctex", "fbfetch", "cube", "dualsrc", "rowshare"};
+			const char *modes[] = {"info", "blit", "compute", "grid", "mix", "two", "twolib", "feat", "bytes", "simd", "render", "tri", "tricol", "vbuf", "drawmodes", "texdraw", "blend", "blendx", "varyings", "texsize", "surfdraw", "manyinst", "viewport", "texlinear", "fragpos", "glyphs", "coverage2", "ctex", "fbfetch", "cube", "dualsrc", "rowshare", "reread", "matrix"};
 			for (unsigned i = 0; i < sizeof(modes) / sizeof(modes[0]); i++) {
 				pid_t pid = fork();
 				if (pid == 0) {
@@ -3459,6 +3641,10 @@ int main(int argc, char **argv) {
 			simd(d, q);
 		else if (!strcmp(mode, "rowshare"))
 			rowshare(d, q);
+		else if (!strcmp(mode, "reread"))
+			reread(d, q);
+		else if (!strcmp(mode, "matrix"))
+			matrix(d, q);
 		else if (!strcmp(mode, "render"))
 			render(d, q);
 		else if (!strcmp(mode, "tri"))

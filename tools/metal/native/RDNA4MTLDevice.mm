@@ -5455,6 +5455,7 @@ enum RDNA4IndexKind { kIndexTriSeq = 1, kIndexQuadSeq = 2, kIndexTri16 = 4, kInd
 @property (readonly) NSString *functionName;   // for the log when a dispatch fails
 @property (readonly) uint32_t privateBytes;
 @property uint32_t indexKinds, indexChecks;   // which RDNA4IndexKind its results still match, after how many jobs (learnIndices)
+@property (readonly) uint32_t written;   // bit i: it may write buffer i (all, if the translator did not say)
 - (NSError *)ensureLoaded;
 @end
 
@@ -5715,6 +5716,10 @@ static std::vector<__unsafe_unretained RDNA4MTLComputePipeline *> &gLoadedComput
 		return why;
 	if (const char *dir = diagEnv("RDNA4_DUMP_KERNELS"))   // (a debugging aid: each translated compute kernel's code object, by name)
 		[elf writeToFile:[NSString stringWithFormat:@"%s/%@.hsaco", dir, function.name] atomically:NO];
+	uint32_t trailer[2] = {};
+	if (elf.length >= sizeof trailer)
+		memcpy(trailer, (const uint8_t *)elf.bytes + elf.length - sizeof trailer, sizeof trailer);
+	_written = trailer[0] == RDNA4_MTLC_WRITTEN ? trailer[1] : ~0u;
 	// the kernel's symbol: its name cut at 63 bytes (air2amdgpu.cpp; RDNA4_MAX_NAME)
 	_elf = elf;
 	_symbol = function.name.length > 63 ? [function.name substringToIndex:63] : function.name;
@@ -6030,6 +6035,7 @@ static uint32_t readCopyMargin(void)
 - (NSError *)dispatchOnRing:(const rdna4_program_t *)k groups:(const uint32_t[3])groups size:(const uint32_t[3])size args:(const uint8_t *)args length:(uint32_t)argsLength
                      indices:(RDNA4IndexJob)job privateBytes:(uint32_t)privateBytes concurrent:(BOOL)concurrent vramOnly:(BOOL)vramOnly;
 - (NSError *)flushConcurrentCompute;
+- (uint64_t)rereadCopy:(uint32_t)slot bytes:(uint64_t)bytes;   // (work queue) VRAM for runRereading's copy of an input, 0: none to be had
 - (BOOL)indicesOnCpu:(RDNA4MTLComputePipeline *)k job:(const RDNA4IndexJob &)j;
 - (NSError *)learnIndices:(RDNA4MTLComputePipeline *)k job:(const RDNA4IndexJob &)j;
 @end
@@ -7248,6 +7254,7 @@ typedef NSError * (^RDNA4Op)(void);   // a recorded step: the work queue runs th
 // A recorded dispatch's kernargs (a buffer address per index, then the sizes and the texture table's address) and grid, as DrawStep.
 struct DispatchStep {
 	uint8_t args[8 * kMaxBufferIndex + 32]; uint32_t argsLength; uint32_t groups[3], size[3]; uint32_t dynamicLdsBytes; RDNA4IndexJob job;
+	struct { uint32_t index; uint64_t from, bytes; } host[4]; uint32_t hosts;   // large inputs in host memory it only reads (runRereading)
 };
 @interface RDNA4MTLCommandBuffer : NSObject <MTLCommandBuffer>
 - (instancetype)initWithQueue:(RDNA4MTLCommandQueue *)queue;
@@ -7479,6 +7486,80 @@ static NSError *indirectGroups(RDNA4MTLDevice *device, id<MTLBuffer> b, NSUInteg
 	[self setBuffer:structureMemory(as) offset:0 atIndex:index];
 }
 
+// A kernel that reads its Shared inputs many times over does so across PCIe: a tiled GEMM's f32 tiles 128 times each, 33 ms where the same
+// kernel takes 2.5 ms from VRAM (metal-bench, 2026-12-22); MLX's 4096^3 multiply 309 ms, 17 with the copies. Its inputs are then copied into VRAM right before it, in order with the
+// work around it, and the kernel reads the copies. Which kernels gain is measured: the first dispatch of a kernel over a given amount is
+// timed as it is; if it took several times what reading its inputs once does, the next is timed with the copies, and the faster way kept.
+// RDNA4_REREAD=0: never copied.
+// ponytail: copied again for every dispatch, also of an input that did not change (nothing tells the driver that the CPU wrote it).
+enum { kRereadUnknown, kRereadTry, kRereadCopy, kRereadDirect };
+struct Reread { int state; uint64_t us; };
+constexpr uint64_t kRereadMin = 1 << 20, kRereadMax = 256 << 20, kRereadThreads = 1 << 14, kHostBytesPerUs = 25000;
+
+static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pipeline, DispatchStep &step, BOOL onQueue, NSError *(^run)(void))
+{
+	static NSMapTable<RDNA4MTLComputePipeline *, NSMutableData *> *seen;   // (work queue) a few {key, Reread} each
+	struct Seen { uint64_t key; Reread r; };
+	if (!step.hosts)
+		return run();
+	uint64_t total = 0, key = (uint64_t)step.groups[0] * step.groups[1] * step.groups[2];
+	for (uint32_t i = 0; i < step.hosts; i++)
+		total += step.host[i].bytes;
+	key = key * 1000003 ^ total;
+	Reread r = {};
+	NSMutableData *known = nil;
+	NSUInteger at = 0;
+	@synchronized([RDNA4MTLComputePipeline class]) {
+		seen = seen ?: [NSMapTable weakToStrongObjectsMapTable];
+		known = [seen objectForKey:pipeline];
+		if (!known)
+			[seen setObject:(known = [NSMutableData data]) forKey:pipeline];
+		const Seen *s = (const Seen *)known.bytes;
+		const NSUInteger n = known.length / sizeof *s;
+		while (at < n && s[at].key != key)
+			at++;
+		if (at < n)
+			r = s[at].r;
+		else if (n >= 32)
+			return run();
+	}
+	if (r.state == kRereadDirect)
+		return run();
+	const BOOL timed = r.state != kRereadCopy;
+	NSError *why = timed ? [device drainGfx] : nil;
+	const uint64_t t0 = nowUs();
+	for (uint32_t i = 0; !why && r.state != kRereadUnknown && i < step.hosts; i++) {
+		const uint64_t to = [device rereadCopy:i bytes:step.host[i].bytes];
+		if (!to || ![device copyBytesByKernel:step.host[i].from to:to bytes:step.host[i].bytes error:&why])
+			continue;   // (this one read where it is)
+		uint64_t address;
+		memcpy(&address, step.args + 8 * step.host[i].index, 8);
+		address = to + (address - step.host[i].from);
+		memcpy(step.args + 8 * step.host[i].index, &address, 8);
+	}
+	if (!why && onQueue && r.state != kRereadUnknown)
+		why = [device drainGfx];   // (the copies went to the gfx ring, the kernel to a compute queue)
+	why = why ?: run();
+	if (!timed || why)
+		return why;
+	why = [device drainGfx];
+	const uint64_t us = nowUs() - t0;
+	if (r.state == kRereadUnknown)
+		r = { us * kHostBytesPerUs > 4 * total ? kRereadTry : kRereadDirect, us };
+	else
+		r = { us * 10 < r.us * 9 ? kRereadCopy : kRereadDirect, r.us };
+	RTRACE(24, @"rereading: %@ over %.1f MB of Shared inputs: %.2f ms%s -> %s", pipeline.functionName, total / 1e6, us / 1e3,
+	       r.state == kRereadTry || r.us == us ? "" : " with copies in VRAM", r.state == kRereadTry ? "copies tried next" : r.state == kRereadCopy ? "copies kept" : "read where they are");
+	@synchronized([RDNA4MTLComputePipeline class]) {
+		const Seen s = { key, r };
+		if (at < known.length / sizeof s)
+			[known replaceBytesInRange:NSMakeRange(at * sizeof s, sizeof s) withBytes:&s];
+		else
+			[known appendBytes:&s length:sizeof s];
+	}
+	return why;
+}
+
 - (void)record:(MTLSize)groups groupSize:(MTLSize)groupSize grid:(MTLSize)grid
 {
 	static const BOOL noEncode = getenv("RDNA4_NOENCODE") != nullptr;   // (see the draw's)
@@ -7621,6 +7702,24 @@ static NSError *indirectGroups(RDNA4MTLDevice *device, id<MTLBuffer> b, NSUInteg
 		// stay: the ring's round trip is a tenth of the queue's. RDNA4_BIGQUEUE=0: all on the ring.
 		static const BOOL bigQueue = !diagEnv("RDNA4_BIGQUEUE") || atoi(diagEnv("RDNA4_BIGQUEUE")) != 0;
 		const uint64_t threads = (uint64_t)step->groups[0] * step->groups[1] * step->groups[2] * step->size[0] * step->size[1] * step->size[2];
+		static const BOOL rereadOn = (!getenv("RDNA4_REREAD") || atoi(getenv("RDNA4_REREAD"))) && !isWindowServer();
+		if (rereadOn && !vramOnly && !indirect && threads >= kRereadThreads && pipeline.written != ~0u) {
+			uint64_t total = 0;
+			for (uint32_t i = 0; i < n && step->hosts < 4; i++) {
+				RDNA4MTLBuffer *b = [(id)_bound[i] isKindOfClass:[RDNA4MTLBuffer class]] ? (RDNA4MTLBuffer *)_bound[i] : nil;
+				if (!b || b.vram || b.stageChunk || (pipeline.written >> i & 1))
+					continue;
+				const uint64_t from = _addresses[i] & ~15ull, end = (b.gpuAddress + b.length + 15) & ~15ull;
+				BOOL alone = from < end && end - from >= kRereadMin && end - from <= kRereadMax;
+				for (uint32_t j = 0; j < n && alone; j++)   // memory the kernel also writes, it may read back: left where it is
+					if ((pipeline.written >> j & 1) && _bound[j] && _bound[j].gpuAddress < end && _bound[j].gpuAddress + _bound[j].length > from)
+						alone = NO;
+				if (alone)
+					step->host[step->hosts++] = { i, from, end - from }, total += end - from;
+			}
+			if (total < 4 * kRereadMin)
+				step->hosts = 0;
+		}
 		const BOOL big = bigQueue && !indirect && ringProg.ldsBytes + step->dynamicLdsBytes >= 2048 && threads >= 1u << 21;
 		if (plain && !big && [device canDispatchOnRing:&ringProg privateBytes:privBytes]) {
 			const BOOL concurrent = _dispatchType == MTLDispatchTypeConcurrent;
@@ -7670,7 +7769,10 @@ static NSError *indirectGroups(RDNA4MTLDevice *device, id<MTLBuffer> b, NSUInteg
 				}
 				rdna4_program_t prog = pipeline.ringLoaded ? pipeline.ringProgram : pipeline.program;
 				prog.ldsBytes += step->dynamicLdsBytes;
-				NSError *why = [device dispatchOnRing:&prog groups:step->groups size:step->size args:step->args length:step->argsLength indices:job privateBytes:privBytes concurrent:concurrent vramOnly:vramOnly];
+				const rdna4_program_t *program = &prog;
+				NSError *why = runRereading(device, pipeline, *step, NO, ^{
+					return [device dispatchOnRing:program groups:step->groups size:step->size args:step->args length:step->argsLength indices:job privateBytes:privBytes concurrent:concurrent && !step->hosts vramOnly:vramOnly];
+				});
 				if (!why)
 					why = [device learnIndices:pipeline job:job];
 				for (RDNA4MTLTexture *t in kernelTextures) {   // what the kernel may have written (as below)
@@ -7713,7 +7815,15 @@ static NSError *indirectGroups(RDNA4MTLDevice *device, id<MTLBuffer> b, NSUInteg
 			if (drained)
 				return drained;
 			const uint64_t t0 = nowUs();
-			const kern_return_t kr = device.gpu ? rdna4_dispatch_lds(device.gpu, &prog, g, s, step->args, step->argsLength, step->dynamicLdsBytes, 1000, NULL) : kIOReturnNotOpen;
+			__block kern_return_t kr = kIOReturnNotOpen;
+			const rdna4_program_t *program = &prog;
+			const uint32_t *counts = g;
+			NSError *copied = runRereading(device, pipeline, *step, YES, ^NSError * {
+				kr = device.gpu ? rdna4_dispatch_lds(device.gpu, program, counts, s, step->args, step->argsLength, step->dynamicLdsBytes, 1000, NULL) : kIOReturnNotOpen;
+				return nil;   // (reported below)
+			});
+			if (copied)
+				return copied;
 			[device invalidateComputeL2];
 			for (RDNA4MTLTexture *t in kernelTextures) {   // what the kernel may have written
 				[t wroteAll];
@@ -7809,6 +7919,39 @@ struct DrawStep {
 		memset(&d, 0, offsetof(RDNA4Draw, textures));
 		memset(&d.samplers, 0, sizeof d - offsetof(RDNA4Draw, samplers));
 		reads.n = 0;
+	}
+};
+
+// The recorded draws' memory, kept for the next ones, the last freed first: 10,000 draws of 3.6 KB made and freed a command buffer had
+// malloc give the pages back and fault them in again. At most kSteps (15 MB) kept.
+template <typename T> struct StepPool {
+	using value_type = T;
+	StepPool() = default;
+	template <typename U> StepPool(const StepPool<U> &) {}
+	template <typename U> bool operator==(const StepPool<U> &) const { return true; }
+	template <typename U> bool operator!=(const StepPool<U> &) const { return false; }
+	enum { kSteps = 4096 };
+	static inline os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+	static inline void *first = nullptr;   // each free block's first word: the next
+	static inline uint32_t kept = 0;
+	T *allocate(size_t n)
+	{
+		os_unfair_lock_lock(&lock);
+		void *at = n == 1 ? first : nullptr;
+		if (at)
+			first = *(void **)at, kept--;
+		os_unfair_lock_unlock(&lock);
+		return at ? (T *)at : std::allocator<T>().allocate(n);
+	}
+	void deallocate(T *at, size_t n)
+	{
+		os_unfair_lock_lock(&lock);
+		const bool keep = n == 1 && kept < kSteps;
+		if (keep)
+			*(void **)at = first, first = at, kept++;
+		os_unfair_lock_unlock(&lock);
+		if (!keep)
+			std::allocator<T>().deallocate(at, n);
 	}
 };
 
@@ -8328,7 +8471,7 @@ struct DrawStep {
 		// Made once, zeroed, and shared with the step that runs it (not built on the stack and copied into the block, 3 KB twice a draw).
 		// One allocation: kept in a command buffer's store of 16-step blocks (53 KB each, outside malloc's small zone) instead, OpenMW ran
 		// 8 % slower (2026-12-03).
-		const std::shared_ptr<DrawStep> step = std::make_shared<DrawStep>();
+		const std::shared_ptr<DrawStep> step = std::allocate_shared<DrawStep>(StepPool<DrawStep>());
 		RDNA4Draw &d = step->d;
 		const uint32_t *pipelineVs = _pipeline ? _pipeline.vs : nullptr, *pipelinePs = _pipeline ? _pipeline.ps : nullptr;
 		d.type = (uint32_t)type, d.start = (uint32_t)start, d.count = (uint32_t)count, d.instances = (uint32_t)instances;
@@ -11856,6 +11999,7 @@ RDNA4_ANSWER_MISSING
 	rdna4_program_t _resolve[2], _mipPlanes, _copyPlane;
 	rdna4_buffer_t _gfxScratch;     // the draws' scratch ring (gfxScratch), made at the first draw whose shaders use scratch
 	rdna4_buffer_t _csScratch;      // the compute ring dispatches' scratch ring
+	RDNA4MTLBuffer *_rereadCopies[4];   // rereadCopy:
 	RDNA4MTLBuffer *_copyLayouts;   // rdna4_copy_plane's layouts, a ring of kCopyLayouts (the kernel reads its layout by address)
 	uint32_t _copyLayoutNext;
 	rdna4_program_t _fsr[2];   // easu, rcas (upscale:into:)
@@ -12011,6 +12155,16 @@ static inline BOOL skipBatchRingsOn(void)
 {
 	static const char *const env = getenv("RDNA4_SKIP_BATCH_RINGS");
 	return !env || atoi(env) != 0;
+}
+
+- (uint64_t)rereadCopy:(uint32_t)slot bytes:(uint64_t)bytes
+{
+	if (_rereadCopies[slot].length < bytes) {
+		(void)[self drainGfx];   // (a dispatch may still read the old one)
+		_rereadCopies[slot] = nil;
+		_rereadCopies[slot] = [[RDNA4MTLBuffer alloc] initWithDevice:self length:bytes options:MTLResourceStorageModePrivate zeroed:NO];
+	}
+	return _rereadCopies[slot].vram ? _rereadCopies[slot].gpuAddress : 0;
 }
 
 - (void)invalidateComputeL2 { _l2CleanForCompute.store(false, std::memory_order_release); }
@@ -14085,7 +14239,7 @@ enum { kCopyLayouts = 2 * kSlots };
 - (BOOL)supportsFragmentOnlyEncoders { return NO; }
 - (BOOL)supportsIABHashForTools { return NO; }
 - (BOOL)supportsIndirectDrawAndDispatch { return YES; }
-- (BOOL)supportsIndirectTessellation { return YES; }
+- (BOOL)supportsIndirectTessellation { return NO; }
 - (BOOL)supportsIndirectTextures { return YES; }
 - (BOOL)supportsIndirectWritableTextures { return YES; }
 - (BOOL)supportsInvariantVertexPosition { return NO; }
@@ -14121,7 +14275,7 @@ enum { kCopyLayouts = 2 * kSlots };
 - (BOOL)supportsSharedStorageHeapResources { return NO; }
 - (BOOL)supportsSharedStorageTextures { return NO; }
 - (BOOL)supportsSharedTextureHandles { return NO; }
-- (BOOL)supportsTessellation { return YES; }
+- (BOOL)supportsTessellation { return NO; }   // (drawPatches draws nothing: an app that asks takes its other path)
 - (BOOL)supportsTextureCubeArray { return YES; }
 - (BOOL)supportsTextureOutOfBoundsReads { return YES; }
 - (BOOL)supportsViewportAndScissorArray { return YES; }
