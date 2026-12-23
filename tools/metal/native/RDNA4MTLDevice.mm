@@ -6117,7 +6117,10 @@ typedef struct {
 	float viewport[4];                  // x, y, width, height in pixels
 	float depthRange[2];                // the viewport's znear and zfar (Quake II's view weapon: 0 to 0.3)
 	uint32_t openGLClip;                // the pipeline's: OpenGL's clip space depth, -w..w
-	uint32_t faceCull;                  // an OpenGL draw's PA_SU_SC_MODE_CNTL bits: CULL_FRONT 1, CULL_BACK 2, FACE 4 (clockwise is the front)
+	uint32_t faceCull;                  // PA_SU_SC_MODE_CNTL's bits: CULL_FRONT 1, CULL_BACK 2, FACE 4 (clockwise is the front)
+	uint32_t lines, depthClamp;         // triangles as their edges (MTLTriangleFillModeLines); depths clamped, not clipped (MTLDepthClipModeClamp)
+	float depthBias[3];                 // the constant, the slope's scale, the clamp (the first two 0: none)
+	uint32_t depthUnorm16;              // the depth attachment is Depth16Unorm (stored as floats): the bias's unit is 2^-16
 	uint32_t scissor[4];                // x, y, width, height in pixels (the whole target when none was set)
 	uint32_t covered[4];                // what of it the draw can write: its vertices' bounds where those are known (bound:), else the scissor
 	uint32_t attachment;                // the colour attachment the draw goes into (RDNA4_MTLC_TABLE_ATTACHMENT)
@@ -8317,6 +8320,8 @@ template <typename T> struct StepPool {
 	BOOL _provokingLast;   // (setProvokingVertexMode:)
 	MTLCullMode _cull;
 	MTLWinding _winding;   // (0: clockwise, Metal's default)
+	BOOL _lines, _depthClamp;   // (setTriangleFillMode:, setDepthClipMode:)
+	float _depthBias[3];
 	float _blendColour[4];
 }
 @synthesize label;
@@ -8749,11 +8754,11 @@ template <typename T> struct StepPool {
 
 - (void)setViewport:(MTLViewport)viewport { _viewport = viewport; }
 - (void)setScissorRect:(MTLScissorRect)rect { _scissor = rect; }
-// ponytail: one viewport and scissor (the first of several: Maps passes one); no depth bias, depth clipped (Metal's default)
+// ponytail: one viewport and scissor (the first of several: Maps passes one)
 - (void)setViewports:(const MTLViewport[])v count:(NSUInteger)n { if (n) _viewport = v[0]; }
 - (void)setScissorRects:(const MTLScissorRect[])r count:(NSUInteger)n { if (n) _scissor = r[0]; }
-- (void)setDepthBias:(float)bias slopeScale:(float)slope clamp:(float)clamp { }
-- (void)setDepthClipMode:(MTLDepthClipMode)mode { }
+- (void)setDepthBias:(float)bias slopeScale:(float)slope clamp:(float)clamp { _depthBias[0] = bias, _depthBias[1] = slope, _depthBias[2] = clamp; }
+- (void)setDepthClipMode:(MTLDepthClipMode)mode { _depthClamp = mode == MTLDepthClipModeClamp; }
 - (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)a
 {
 	_blendColour[0] = r, _blendColour[1] = g, _blendColour[2] = b, _blendColour[3] = a;
@@ -8770,9 +8775,9 @@ template <typename T> struct StepPool {
 	for (NSUInteger i = 0; i < r.length; i++)
 		[self bind:1 buffer:b[i] offset:o[i] index:r.location + i];
 }
-- (void)setCullMode:(MTLCullMode)mode { _cull = mode; }      // ponytail: of OpenGL's draws only; Metal's cull nothing (CA's quads face the viewer)
+- (void)setCullMode:(MTLCullMode)mode { _cull = mode; }
 - (void)setFrontFacingWinding:(MTLWinding)winding { _winding = winding; }
-- (void)setTriangleFillMode:(MTLTriangleFillMode)mode { }
+- (void)setTriangleFillMode:(MTLTriangleFillMode)mode { _lines = mode == MTLTriangleFillModeLines; }
 // AMD's Metal driver's private call, which Apple's GL-on-Metal renderer makes on AMD's device (see the device's className): GL's provoking
 // vertex, 1 the last (GL_LAST_VERTEX_CONVENTION, GL's default), 0 the first (Metal's).
 - (void)setProvokingVertexMode:(NSUInteger)mode { _provokingLast = mode == 1; }
@@ -8822,6 +8827,8 @@ template <typename T> struct StepPool {
 		d.depthRange[0] = (float)_viewport.znear, d.depthRange[1] = (float)_viewport.zfar;
 		d.openGLClip = _pipeline && _pipeline.openGLClip;
 		d.faceCull = (_cull == MTLCullModeFront ? 1 : _cull == MTLCullModeBack ? 2 : 0) | (_winding == MTLWindingClockwise ? 4 : 0);
+		d.lines = _lines, d.depthClamp = _depthClamp, d.depthUnorm16 = _depth.pixelFormat == MTLPixelFormatDepth16Unorm;
+		memcpy(d.depthBias, _depthBias, sizeof d.depthBias);
 		d.scissor[0] = (uint32_t)_scissor.x, d.scissor[1] = (uint32_t)_scissor.y;
 		d.scissor[2] = (uint32_t)_scissor.width, d.scissor[3] = (uint32_t)_scissor.height;
 		memcpy(d.blendColour, _blendColour, sizeof d.blendColour);
@@ -14161,6 +14168,14 @@ enum { kCopyLayouts = 2 * kSlots };
 	// sample positions of a quad's four pixels (radeonsi's si_state_msaa.c), PA_SC_SAMPLE_PROPERTIES.MAX_SAMPLE_DIST (RADV's).
 	static const uint32_t kLocs[3] = { 0, 0x0000cc44u, 0x622ae6aeu }, kCentroid[3] = { 0, 0x10101010u, 0x32103210u }, kMaxDist[3] = { 0, 4, 6 };
 	const uint32_t logSamples = t.samples == 4 ? 2 : t.samples == 2 ? 1 : 0;
+	// PA_SU_SC_MODE_CNTL: the culled faces and the winding; as lines POLY_MODE with both sides' PTYPE lines, else triangles; both sides'
+	// POLY_OFFSET_ENABLE for a depth bias (RADV's radv_emit_raster_state); PROVOKING_VTX_LAST
+	const BOOL depthBias = d->depthGpu && (d->depthBias[0] != 0 || d->depthBias[1] != 0);
+	const uint32_t rasterMode = d->faceCull | (d->lines ? 1u << 3 | 1u << 5 | 1u << 8 : 2u << 5 | 2u << 8) | (depthBias ? 3u << 11 : 0) |
+	                            (d->provokingLast ? 1u << 19 : 0);
+	// PA_CL_CLIP_CNTL: DX_LINEAR_ATTR_CLIP_ENA, DX_CLIP_SPACE_DEF (Metal's depth 0..w, OpenGL's -w..w; without a depth attachment too),
+	// ZCLIP_NEAR_DISABLE and ZCLIP_FAR_DISABLE where depths are clamped (to PA_SC_VPORT_ZMIN_0 and ZMAX_0, by the depth block)
+	const uint32_t clipMode = 1u << 24 | (d->openGLClip ? 0 : 1u << 19) | (d->depthClamp ? 3u << 26 : 0);
 	const struct { uint32_t opcode, reg, value; } patch[] = {
 		// SPI_SHADER_PGM_RSRC1, RSRC2 of the GS and PS; RSRC2's USER_SGPR: 4 for the vertex stage (and ES_VGPR_COMP_CNT 1: InstanceID
 		// in v4), 2 for the fragment stage (air2amdgpu.cpp)
@@ -14175,7 +14190,7 @@ enum { kCopyLayouts = 2 * kSlots };
 		{ 0x69, 0x111, floatBits(-v[3] / 2) }, { 0x69, 0x112, floatBits(v[1] + v[3] / 2) },   // YSCALE (Metal's y up), YOFFSET
 		{ 0x79, 0x242, kPrimitive[d->type][0] }, { 0x79, 0x266, kPrimitive[d->type][1] },     // VGT_PRIMITIVE_TYPE, VGT_GS_OUT_PRIM_TYPE
 		{ 0x76, 0x31, outs ? (outs - 1) | ins << 11 : 0x400u },          // SPI_SHADER_GS_OUT_CONFIG_PS
-		{ 0x69, 0x207, 0x00000240u | (d->openGLClip ? d->faceCull : 4u) | (d->provokingLast ? 1u << 19 : 0) },   // PA_SU_SC_MODE_CNTL: clockwise front, or an OpenGL draw's winding and culled faces; PROVOKING_VTX_LAST
+		{ 0x69, 0x207, rasterMode }, { 0x69, 0x204, clipMode },          // PA_SU_SC_MODE_CNTL, PA_CL_CLIP_CNTL
 		{ 0x69, 0x1e0, blend[2] ? first.control : 0 },                   // CB_BLEND0_CONTROL
 		{ 0x69, 0x1d8, dualSource ? 0u : blend[2] ? first.opt : 0x06000600u },   // SX_MRT0_BLEND_OPT: else BLEND_DISABLED; NONE for dual source
 		{ 0x69, 0x216, dualSource ? 0x00cc0011u : 0x00cc0010u },         // CB_COLOR_CONTROL: ROP3 copy, MODE normal; DISABLE_DUAL_QUAD
@@ -14275,7 +14290,12 @@ enum { kCopyLayouts = 2 * kSlots };
 		const float zn = d->depthRange[0], zf = d->depthRange[1], from = gl ? 2 * zn - zf : zn;
 		PUT(0xc0026900u), PUT(0x113), PUT(floatBits(zf - zn)), PUT(floatBits(zn));   // PA_CL_VPORT_ZSCALE, ZOFFSET
 		PUT(0xc0026900u), PUT(0x115), PUT(floatBits(fminf(from, zf))), PUT(floatBits(fmaxf(from, zf)));   // PA_SC_VPORT_ZMIN_0, ZMAX_0
-		PUT(0xc0016900u), PUT(0x204), PUT(1u << 24 | (gl ? 0 : 1u << 19));   // PA_CL_CLIP_CNTL: DX_LINEAR_ATTR_CLIP_ENA, DX_CLIP_SPACE_DEF
+	}
+	if (depthBias) {   // PA_SU_POLY_OFFSET_DB_FMT_CNTL, CLAMP, FRONT_SCALE, FRONT_OFFSET, BACK_SCALE, BACK_OFFSET (RADV's radv_emit_depth_bias): the
+		// slope times 16; the unit 2^-16 for Depth16Unorm, else that of the depth's float (NEG_NUM_DB_BITS -23, DB_IS_FLOAT_FMT)
+		const uint32_t scale = floatBits(d->depthBias[1] * 16), offset = floatBits(d->depthBias[0]);
+		PUT(0xc0066900u), PUT(0x2de), PUT(d->depthUnorm16 ? 0xf0u : 0x1e9u), PUT(floatBits(d->depthBias[2]));
+		PUT(scale), PUT(offset), PUT(scale), PUT(offset);
 	}
 	PUT(0xc0046900u), PUT(0x105);   // CB_BLEND_RED .. ALPHA
 	for (int i = 0; i < 4; i++)
