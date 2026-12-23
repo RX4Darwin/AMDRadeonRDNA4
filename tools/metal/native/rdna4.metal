@@ -53,14 +53,14 @@ kernel void rdna4_tiles_copy(constant rdna4_tile_copy &c [[buffer(1)]], texture2
 		to.write(from.read(c.from + at), c.to + at);
 }
 
-// kind (kTexel...): 0 32 bits as they are, 1 a Depth16Unorm's, kept as a float, 2 a stencil's byte
+// kind (kTexel...): 0 32 bits as they are, 1 a Depth16Unorm's, kept as a float, 2 a stencil's byte, 3 a Depth24Unorm's 24 of 32, kept as a float
 kernel void rdna4_tiles_from_buffer(device const uchar *from [[buffer(0)]], constant rdna4_tile_copy &c [[buffer(1)]],
                                     texture2d<uint, access::write> to [[texture(1)]], uint2 at [[thread_position_in_grid]])
 {
 	if (any(at >= c.size))
 		return;
-	device const uchar *p = from + ulong(at.y) * c.rowBytes + ulong(at.x) * (c.kind == 0 ? 4 : c.kind == 1 ? 2 : 1);
-	const uint v = c.kind == 0 ? *(device const uint *)p : c.kind == 1 ? as_type<uint>(float(*(device const ushort *)p) / 65535.0f) : uint(*p);
+	device const uchar *p = from + ulong(at.y) * c.rowBytes + ulong(at.x) * (c.kind == 1 ? 2 : c.kind == 2 ? 1 : 4);
+	const uint v = c.kind == 0 ? *(device const uint *)p : c.kind == 3 ? as_type<uint>(float(*(device const uint *)p & 0xffffff) / 16777215.0f) : c.kind == 1 ? as_type<uint>(float(*(device const ushort *)p) / 65535.0f) : uint(*p);
 	to.write(uint4(v), c.to + at);
 }
 
@@ -69,10 +69,12 @@ kernel void rdna4_tiles_to_buffer(device uchar *to [[buffer(0)]], constant rdna4
 {
 	if (any(at >= c.size))
 		return;
-	device uchar *p = to + ulong(at.y) * c.rowBytes + ulong(at.x) * (c.kind == 0 ? 4 : c.kind == 1 ? 2 : 1);
+	device uchar *p = to + ulong(at.y) * c.rowBytes + ulong(at.x) * (c.kind == 1 ? 2 : c.kind == 2 ? 1 : 4);
 	const uint v = from.read(c.from + at).x;
 	if (c.kind == 0)
 		*(device uint *)p = v;
+	else if (c.kind == 3)
+		*(device uint *)p = min(uint(rint(saturate(as_type<float>(v)) * 16777215.0f)), 0xffffffu);
 	else if (c.kind == 1)
 		*(device ushort *)p = ushort(rint(saturate(as_type<float>(v)) * 65535.0f));
 	else

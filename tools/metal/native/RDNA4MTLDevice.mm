@@ -3146,6 +3146,7 @@ static void trimDirtyRects(std::vector<RDNA4DirtyRect> &rects)
 	if (d.pixelFormat != MTLPixelFormatStencil8)
 		_depthBytes = _samples > 1 ? pixels * 4 : tiledSliceBytes(_tileWidth, _tileHeight, 4, _tileLevels);
 	// (Depth16Unorm, Dawn's, Chrome's compositor, is stored as Depth32Float: the same values in [0, 1], finer; copies convert)
+	// (Depth24Unorm_Stencil8 as Depth32Float_Stencil8)
 	if (d.pixelFormat != MTLPixelFormatDepth32Float && d.pixelFormat != MTLPixelFormatDepth16Unorm)
 		_stencilBytes = _samples > 1 ? pixels : tiledSliceBytes(_tileWidth, _tileHeight, 1, _tileLevels);
 	_stencilAt = _depthBytes * slices;
@@ -3710,9 +3711,9 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	// particles read the scene's depth through 2300 refused views, 2026-11-22), or its stencil as a stencil format: its VRAM.
 	if (t->_isDepth) {
 		const BOOL depthFormat = format == MTLPixelFormatDepth32Float || format == MTLPixelFormatDepth32Float_Stencil8 ||
-		                         format == MTLPixelFormatDepth16Unorm;
+		                         format == MTLPixelFormatDepth16Unorm || format == MTLPixelFormatDepth24Unorm_Stencil8;
 		const BOOL stencilFormat = format == MTLPixelFormatStencil8 || format == MTLPixelFormatX32_Stencil8 || format == MTLPixelFormatX24_Stencil8;
-		const BOOL validDepth = depthFormat && t->_depthBytes && (format != MTLPixelFormatDepth32Float_Stencil8 || t->_stencilBytes);
+		const BOOL validDepth = depthFormat && t->_depthBytes && ((format != MTLPixelFormatDepth32Float_Stencil8 && format != MTLPixelFormatDepth24Unorm_Stencil8) || t->_stencilBytes);
 		const BOOL validStencil = stencilFormat && t->_stencilBytes;
 		const NSUInteger maxLevels = MAX(t->_depthLevels, (NSUInteger)1);
 		const NSUInteger maxSlices = MAX(t->_depthSlices, (NSUInteger)1);
@@ -3726,7 +3727,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 		_isDepth = YES;
 		_vram = t->_vram;
 		_depthBytes = validDepth ? t->_depthBytes : 0;
-		_stencilBytes = validStencil || format == MTLPixelFormatDepth32Float_Stencil8 ? t->_stencilBytes : 0;
+		_stencilBytes = validStencil || format == MTLPixelFormatDepth32Float_Stencil8 || format == MTLPixelFormatDepth24Unorm_Stencil8 ? t->_stencilBytes : 0;
 		_stencilAt = t->_stencilAt;
 		_tileWidth = t->_tileWidth, _tileHeight = t->_tileHeight, _tileLevels = t->_tileLevels;
 		_tileFirst = t->_tileFirst + (uint32_t)l;
@@ -7469,10 +7470,12 @@ static BOOL integerFormat(MTLPixelFormat f)
 	_supportIndirectCommandBuffers = desc.supportIndirectCommandBuffers;
 	_openGLClip = [desc respondsToSelector:@selector(openGLModeEnabled)] && ((BOOL (*)(id, SEL))objc_msgSend)(desc, @selector(openGLModeEnabled));
 	const MTLPixelFormat zf = desc.depthAttachmentPixelFormat, sf = desc.stencilAttachmentPixelFormat;
-	if ((zf != MTLPixelFormatInvalid && zf != MTLPixelFormatDepth32Float && zf != MTLPixelFormatDepth16Unorm && zf != MTLPixelFormatDepth32Float_Stencil8) ||
-	    (sf != MTLPixelFormatInvalid && sf != MTLPixelFormatStencil8 && sf != MTLPixelFormatDepth32Float_Stencil8))
-		return rdna4Error([NSString stringWithFormat:@"depth format %lu, stencil format %lu: Depth32Float, Depth16Unorm, Stencil8 and "
-		                                             @"Depth32Float_Stencil8 only so far", (unsigned long)zf, (unsigned long)sf], 0);
+	if ((zf != MTLPixelFormatInvalid && zf != MTLPixelFormatDepth32Float && zf != MTLPixelFormatDepth16Unorm && zf != MTLPixelFormatDepth32Float_Stencil8 &&
+	     zf != MTLPixelFormatDepth24Unorm_Stencil8) ||
+	    (sf != MTLPixelFormatInvalid && sf != MTLPixelFormatStencil8 && sf != MTLPixelFormatDepth32Float_Stencil8 && sf != MTLPixelFormatDepth24Unorm_Stencil8 &&
+	     sf != MTLPixelFormatX32_Stencil8 && sf != MTLPixelFormatX24_Stencil8))   // (the last two: a stencil view as the attachment)
+		return rdna4Error([NSString stringWithFormat:@"depth format %lu, stencil format %lu: Depth32Float, Depth16Unorm, Stencil8, Depth32Float_Stencil8 and "
+		                                             @"Depth24Unorm_Stencil8 only so far", (unsigned long)zf, (unsigned long)sf], 0);
 	for (NSUInteger i = 0; i < 8; i++) {   // each attachment's format and blend state (a draw goes into one of them: the PV host's choice)
 		MTLRenderPipelineColorAttachmentDescriptor *c = desc.colorAttachments[i];
 		_formats[i] = c.pixelFormat;
@@ -9203,7 +9206,7 @@ typedef struct {
 	uint32_t from[2], to[2], size[2];   // in texels
 	uint32_t rowBytes, kind, value;     // the buffer's rows, a texel there (kTexel...), what a fill writes
 } TileCopy;
-enum { kTexel32, kTexel16, kTexel8 };   // the bits as they are, a Depth16Unorm's 16 bits, a stencil's 8
+enum { kTexel32, kTexel16, kTexel8, kTexel24 };   // the bits as they are, a Depth16Unorm's 16 bits, a stencil's 8, a Depth24Unorm's low 24 of 32
 
 static id<MTLComputePipelineState> tilePipeline(RDNA4MTLDevice *device, NSString *name)
 {
@@ -10782,7 +10785,7 @@ static RDNA4MTLTexture *tileRegion(RDNA4MTLCommandBuffer *cb, RDNA4MTLTexture *z
 }
 
 // A copy between a buffer and a depth or stencil texture, on the card: Depth32Float's floats, Depth16Unorm's 16-bit values (kept as
-// floats), a stencil's bytes. `stencil`: of a texture with both, the stencil (MTLBlitOptionStencilFromDepthStencil); one with a stencil
+// floats), Depth24Unorm_Stencil8's 24-bit values in 4 bytes (kept as floats: near 1 to within 1), a stencil's bytes. `stencil`: of a texture with both, the stencil (MTLBlitOptionStencilFromDepthStencil); one with a stencil
 // only copies that in any case.
 static void tileBufferCopy(RDNA4MTLCommandBuffer *cb, RDNA4MTLTexture *z, BOOL stencil, NSUInteger slice, NSUInteger level, MTLOrigin o, MTLSize s,
                            id<MTLBuffer> buffer, NSUInteger offset, NSUInteger rowBytes, BOOL upload)
@@ -10793,7 +10796,8 @@ static void tileBufferCopy(RDNA4MTLCommandBuffer *cb, RDNA4MTLTexture *z, BOOL s
 	RDNA4MTLTexture *t = tileRegion(cb, z, stencil, slice, level, o, s);
 	if (!t)
 		return;
-	const uint32_t kind = stencil ? kTexel8 : z.pixelFormat == MTLPixelFormatDepth16Unorm ? kTexel16 : kTexel32;
+	const uint32_t kind = stencil ? kTexel8 : z.pixelFormat == MTLPixelFormatDepth16Unorm ? kTexel16
+	                    : z.pixelFormat == MTLPixelFormatDepth24Unorm_Stencil8 ? kTexel24 : kTexel32;
 	const NSUInteger texel = kind == kTexel8 ? 1 : kind == kTexel16 ? 2 : 4, row = s.width * texel, last = (s.height - 1) * rowBytes + row;
 	if ((s.height > 1 && rowBytes < row) || rowBytes > UINT32_MAX || ((offset | rowBytes) & (texel - 1)) || offset > buffer.length || last > buffer.length - offset) {
 		[cb recordDraw:^NSError * {
@@ -16789,7 +16793,8 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 {
 	const MTLPixelFormat f = descriptor.pixelFormat;
 	const NSUInteger n = descriptor.sampleCount;
-	if ((f == MTLPixelFormatDepth32Float || f == MTLPixelFormatDepth16Unorm || f == MTLPixelFormatStencil8 || f == MTLPixelFormatDepth32Float_Stencil8) &&
+	if ((f == MTLPixelFormatDepth32Float || f == MTLPixelFormatDepth16Unorm || f == MTLPixelFormatStencil8 || f == MTLPixelFormatDepth32Float_Stencil8 ||
+	     f == MTLPixelFormatDepth24Unorm_Stencil8) &&
 	    ((descriptor.textureType == MTLTextureType2D && n == 1) || (descriptor.textureType == MTLTextureType2DMultisample && (n == 2 || n == 4)) ||
 	     ((descriptor.textureType == MTLTextureTypeCube || descriptor.textureType == MTLTextureTypeCubeArray || descriptor.textureType == MTLTextureType2DArray) && n == 1)) &&
 	    descriptor.width && descriptor.height && descriptor.width <= 16384 && descriptor.height <= 16384 && descriptor.arrayLength && descriptor.arrayLength <= 2048 &&
