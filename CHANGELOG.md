@@ -35,6 +35,35 @@ otherwise). The newest version is on top. How versions and branches work is in `
   buffers give them back. Signed BC4 and BC5 and BC6H work too, as do arrays, cubes and 3D textures of BC, and
   `supportsBCTextureCompression` answers YES. `test/bc-texture-probe.mm` checks every format against a decoder: 527 of 527
   on an RX 9070 XT and on an Apple GPU. The game itself was not run. Reported and traced by @LuisFellp.
+- **Many small compute jobs in a row run about a quarter faster.** Two costs of every dispatch are gone. Its arguments were read from the
+  Mac's memory, a trip over PCIe before its first wave could start; the card's command processor now puts them into the card's memory
+  while the dispatch before is still running (`RDNA4_ARGSONCARD=0` for the old way). And every wave of every kernel began with about 150
+  instructions that undo a rearrangement only grids of more than 65535 groups in Y or Z need; the others now jump over them. 100 copies
+  of 4 MiB one after the other: 3200 GB/s on an RX 9070 XT, 2500 before. `test/huge-grid-probe.m` checks grids on both sides of the limit.
+  The first compute job after a pause also switches the card to its compute power profile at once, not up to 100 ms later: jobs of a few
+  milliseconds were over before the clock had risen (2250 GB/s in the same test).
+- **Events in the middle of a command buffer are kept to.** A command buffer that hands a value to the CPU (or another queue) and waits for
+  the answer before going on, as MLX's do, had all its waits put before its work and all its signals after it: each side waited for
+  the other for a second, and the card then went on with what the CPU had not written yet. The work before such a wait now runs, its
+  signals are given, and only then is it waited for. An app's wait gives up after 60 seconds instead of one. `test/event-split-probe.m`
+  checks it: 0 of 50 rounds wrong on an RX 9070 XT, 50 before. With it all 72 of `test/mlx-ops.cpp`'s operations are right.
+- **An app with very many compute pipelines no longer fails when the card's room for code is used up.** The kext called that out of memory
+  instead of out of room, and the driver, which unloads its oldest pipelines for the second, gave up. Read from the code, not seen in
+  an app.
+- **MLX's half-precision matrix multiplies run up to five times faster on the card.** The translator recognises MLX's own kernels for
+  float16 and bfloat16 by name and arguments and puts ours in their place (`tools/metal/m3/gemmlib.c`): bigger blocks on the matrix
+  units, half the barriers, and the next step fetched while this one is multiplied. A 4096^3 product takes 1.05 ms on an RX 9070 XT,
+  130 TFLOP/s, with all of it in the card's memory. Every layout and odd size is checked exactly (`test/gemmlib-probe.c`, 200 products;
+  MLX's own, 96 of 96). `RDNA4_AIR2AMDGPU_GEMMLIB=0` (with `RDNA4_SHADER_CACHE=0`) turns it off.
+- **Many more of MLX's kernels run.** Random numbers, products, quantized models' small and matrix-unit kernels, Winograd convolutions,
+  scans and scatters were refused by the translator, which stopped the program. It now takes constant tables of any size, products and 8 and
+  16-bit reductions over a SIMD group, quad-group functions, filled and rotated shuffles, matrix loads and stores, and float atomics. All
+  18075 kernels of MLX's library translate, but for those that need constants the app gives. (`test/simd-ops-probe.m`, `test/mlx-ops.cpp`)
+- **Shared buffers that kernels read again and again are kept on the card.** Memory that the CPU and the card share is read over PCIe,
+  which held MLX to a fraction of the card's speed. The driver now copies such an input into VRAM once and lets the kernels read the
+  copy until something writes the buffer: the CPU, a system call or the card, each noticed, the CPU's use by the kext
+  (`kRDNA4MethodHostTouched`). `RDNA4_CARDCOPY=0` turns it off. MLX on an RX 9070 XT, TFLOP/s before and after: float32 2048^3 8.1 -> 14.9,
+  4096^3 8.0 -> 14.3; float16 2048^3 9.2 -> 35, 4096^3 15.5 -> 66.
 - **Mipmaps work everywhere.** The driver described a texture to the card with its first level only. A distant surface was sampled from
   the full-size level and shimmered, `read` of a smaller level gave zeros, and a kernel's or a texture array's `sample` at a level gave
   level 0; only a draw's `sample` of a plain 2D texture at a level it named was right. Levels are now laid out as the card's own mip
