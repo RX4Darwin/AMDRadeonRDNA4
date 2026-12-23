@@ -35,6 +35,14 @@ otherwise). The newest version is on top. How versions and branches work is in `
   buffers give them back. Signed BC4 and BC5 and BC6H work too, as do arrays, cubes and 3D textures of BC, and
   `supportsBCTextureCompression` answers YES. `test/bc-texture-probe.mm` checks every format against a decoder: 527 of 527
   on an RX 9070 XT and on an Apple GPU. The game itself was not run. Reported and traced by @LuisFellp.
+- **Events in the middle of a command buffer are kept to.** A command buffer that hands a value to the CPU (or another queue) and waits for
+  the answer before going on, as MLX's do, had all its waits put before its work and all its signals after it: each side waited for
+  the other for a second, and the card then went on with what the CPU had not written yet. The work before such a wait now runs, its
+  signals are given, and only then is it waited for. An app's wait gives up after 60 seconds instead of one. `test/event-split-probe.m`
+  checks it: 0 of 50 rounds wrong on an RX 9070 XT, 50 before. With it all 72 of `test/mlx-ops.cpp`'s operations are right.
+- **An app with very many compute pipelines no longer fails when the card's room for code is used up.** The kext called that out of memory
+  instead of out of room, and the driver, which unloads its oldest pipelines for the second, gave up. Read from the code, not seen in
+  an app.
 - **MLX's half-precision matrix multiplies run up to five times faster on the card.** The translator recognises MLX's own kernels for
   float16 and bfloat16 by name and arguments and puts ours in their place (`tools/metal/m3/gemmlib.c`): bigger blocks on the matrix
   units, half the barriers, and the next step fetched while this one is multiplied. A 4096^3 product takes 1.05 ms on an RX 9070 XT,

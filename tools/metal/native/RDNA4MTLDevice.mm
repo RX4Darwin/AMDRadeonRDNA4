@@ -10240,7 +10240,9 @@ static void eventSignal(id event, uint64_t value)
 }
 static void eventWait(id event, uint64_t value)
 {
-	enum { kTimeoutMs = 1000 };   // ponytail: a signal that never comes costs a second, not the queue (another process's, say)
+	// ponytail: a signal that never comes costs WindowServer a second (another process's), an app's command queue a minute: a CPU's part of
+	// the work can take its time (MLX's), and going on without it computes with what was there before
+	const uint32_t kTimeoutMs = isWindowServer() ? 1000 : 60000;
 	BOOL reached;
 	if ([event respondsToSelector:@selector(waitUntilSignaledValue:timeoutMS:)])
 		reached = [event waitUntilSignaledValue:value timeoutMS:kTimeoutMs];
@@ -10250,7 +10252,7 @@ static void eventWait(id event, uint64_t value)
 			usleep(200), waited += 200;
 	}
 	if (!reached)
-		RTRACE(20, @"event %p: value %llu not reached within %d ms: the work after the wait goes on", event, value, kTimeoutMs);
+		RTRACE(20, @"event %p: value %llu not reached within %u ms: the work after the wait goes on", event, value, kTimeoutMs);
 }
 
 // The iOS Simulator's graphics helper (SimMetalHost) hands a frame to the display when its command buffer is scheduled, and the display
@@ -10291,6 +10293,8 @@ static void letGoLater(NSMutableArray<RDNA4Op> *__strong &ops)
 	NSMutableArray<MTLCommandBufferHandler> *_completed, *_scheduled;
 	NSMutableSet *_refreshed, *_refreshedLate, *_drawnShadows;
 	NSMutableArray<id<MTLDrawable>> *_drawables;   // presented once the work has run
+	NSMutableArray<NSArray *> *_splits;   // a wait with work or signals before it (encodeWaitForEvent:): {steps before it, signals, waits}
+	NSError *_splitError;                 // (work queue) what a step before the last of them failed with
 	NSMutableArray *_signals, *_waits;   // encodeSignalEvent: {event, value}: signalled once the work has run; encodeWaitForEvent: waited
 	                                     // for before it runs (its queue's gate)
 	dispatch_group_t _scheduledGroup, _done;
@@ -10614,8 +10618,49 @@ static RDNA4Op leftOutIfFails(RDNA4Op op)
 }
 - (void)encodeWaitForEvent:(id<MTLEvent>)event value:(uint64_t)value
 {
-	if (event)
-		[_waits addObject:@[ event, @(value) ]];
+	if (!event)
+		return;
+	NSArray *wait = @[ event, @(value) ];
+	// With work or a signal before it, in the middle: what is before it runs, its signals are given, and only then is waited. All waits
+	// before the work and all signals after it, MLX's hand-overs from the card to the CPU and back in one command buffer waited for each
+	// other until the wait gave up, and the card went on with what the CPU had not made yet (2026-12-23).
+	if (!isWindowServer() && (_ops.count || _signals.count)) {
+		NSArray *last = _splits.lastObject;
+		if (last && !_signals.count && [last[0] unsignedIntegerValue] == _ops.count) {
+			[(NSMutableArray *)last[2] addObject:wait];
+			return;
+		}
+		[_splits ?: (_splits = [NSMutableArray array]) addObject:@[ @(_ops.count), [_signals copy], [NSMutableArray arrayWithObject:wait] ]];
+		[_signals removeAllObjects];
+		return;
+	}
+	[_waits addObject:wait];
+}
+// (work queue) The steps [from, to) and the signals after them: the part of the command buffer before a wait in its middle
+- (void)runPart:(NSUInteger)from to:(NSUInteger)to signals:(NSArray<NSArray *> *)signals
+{
+	RDNA4MTLDevice *device = (RDNA4MTLDevice *)self.device;
+	NSError *why = _splitError;
+	if (!why && from == 0) {
+		[self writesStart];
+		why = [self flushStagedVramCopies:device];
+	}
+	for (NSUInteger i = from; i < to && !why; i++) {
+		if (![_draws containsIndex:i])
+			why = [device drainGfx] ?: heldWriteBackAll(device);   // (as submit's)
+		why = why ?: _ops[i]();
+	}
+	_splitError = why ?: [device drainGfx] ?: heldWriteBackAll(device);
+	for (NSArray *s in signals)   // (after a failure too: what waits for them has to go on)
+		eventSignal(s[0], [s[1] unsignedLongLongValue]);
+}
+- (void)writesStart   // (work queue) before its first step: see cardCopy:
+{
+	for (RDNA4MTLBuffer *b in _buffersWritten)
+		[b writing];
+	_buffersWritten = nil;
+	gWritesRun += _anyBufferWritten;
+	_anyBufferWritten = NO;
 }
 - (void)addScheduledHandler:(MTLCommandBufferHandler)block { [_scheduled addObject:block]; }
 // Metal runs a queue's command buffers in the order they were enqueued (commit enqueues if enqueue was not called): Core Animation enqueues
@@ -10897,7 +10942,7 @@ static int64_t earlyBacklog(void)
 	// hand them to the queue's thread and sleep: two thread switches a flush, about 80 us, 16 times a frame of Mixxx's and a tenth of
 	// its main thread (2026-11-30). RDNA4_INPLACE=0 hands them over as before.
 	static const BOOL inPlaceOn = !getenv("RDNA4_INPLACE") || atoi(getenv("RDNA4_INPLACE"));
-	const BOOL inPlace = inPlaceOn && dispatch_get_specific(&kWorkQueueKey) == NULL &&
+	const BOOL inPlace = inPlaceOn && dispatch_get_specific(&kWorkQueueKey) == NULL && !_splits.count &&
 	                     (_waitsScheduled || (!isWindowServer() && !_drawables.count && !waits.count && !gClPrograms.load()));
 	if (self->_ops.count)
 		[device snapshotDirtyVramForCommandBuffer:self inPlace:inPlace];
@@ -10916,13 +10961,11 @@ static int64_t earlyBacklog(void)
 		if (tl)
 			RLOG(@"RDNA4MTL timeline: cb %u (%@) starts, %lu ops, %lu draws, %.2f ms after commit", cbNumber, self.label ?: @"-",
 			     (unsigned long)self->_ops.count, (unsigned long)self->_draws.count, (started - self->_committedUs) / 1e3);
-		for (RDNA4MTLBuffer *b in self->_buffersWritten)
-			[b writing];
-		self->_buffersWritten = nil;
-		gWritesRun += self->_anyBufferWritten;
-		if (self->_ops.count)
+		[self writesStart];
+		why = self->_splitError;
+		if (self->_ops.count && !why)
 			why = [self flushStagedVramCopies:device];
-		for (NSUInteger i = 0; i < self->_ops.count && !why; i++) {
+		for (NSUInteger i = [self->_splits.lastObject[0] unsignedIntegerValue]; i < self->_ops.count && !why; i++) {
 			const BOOL draw = [self->_draws containsIndex:i];
 			if (draw && !tl) {   // (not timed: two clock reads were a tenth of a draw's time, 2026-12-21)
 				why = self->_ops[i]();
@@ -11152,6 +11195,14 @@ static int64_t earlyBacklog(void)
 	dispatch_async(_queue.gate, ^{
 		for (NSArray *w in waits)
 			eventWait(w[0], [w[1] unsignedLongLongValue]);
+		NSUInteger from = 0;
+		for (NSArray *split in self->_splits) {
+			const NSUInteger to = [split[0] unsignedIntegerValue];
+			dispatch_sync(device.work, ^{ [self runPart:from to:to signals:split[1]]; });
+			for (NSArray *w in split[2])
+				eventWait(w[0], [w[1] unsignedLongLongValue]);
+			from = to;
+		}
 		dispatch_async(device.work, run);
 	});
 }
