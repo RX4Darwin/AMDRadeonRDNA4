@@ -9517,10 +9517,15 @@ static BOOL canCopyImage(id<MTLTexture> from, NSUInteger fromSlice, NSUInteger f
 	RDNA4MTLTexture *f = [(RDNA4MTLTexture *)from level:fromLevel slice:fromSlice], *t = [(RDNA4MTLTexture *)to level:toLevel slice:toSlice];
 	if (!f || !t || f.bpp != t.bpp || f.block != t.block)
 		return NO;
-	if (cardOnly(from) || cardOnly(to))
-		return f.gpuBase && t.gpuBase && !f.shadowed && !t.shadowed && wholeRowBytes(f, t, unitsOf(width, f.block));
-	return (((RDNA4MTLTexture *)from).memory || [(RDNA4MTLTexture *)from mipInVram:0] || [(RDNA4MTLTexture *)from vramTarget]) &&   // (the CPU's: colourOnly)
-	       (((RDNA4MTLTexture *)to).memory || [(RDNA4MTLTexture *)to mipInVram:0] || [(RDNA4MTLTexture *)to vramTarget]);
+	if ((cardOnly(from) || cardOnly(to)) && f.gpuBase && t.gpuBase && !f.shadowed && !t.shadowed && wholeRowBytes(f, t, unitsOf(width, f.block)))
+		return YES;
+	// Else the step on the CPU, where it reaches both. An IOSurface whose rows the card cannot walk in place (a 64-pixel 420v picture's
+	// planes) copied whole into a managed texture was left out here since managed textures are in the card's memory: it stayed zero.
+	const auto reached = [](RDNA4MTLTexture *r) { return cpuOf(r.memory) || [r mipInVram:0] || [r vramTarget]; };
+	const auto surfaceRows = [&](RDNA4MTLTexture *r) {   // (a plane whose copy is in VRAM alone, read from its surface: issue #124)
+		return r.shadowed && !r.memory && !fromLevel && !fromSlice && r.textureType == MTLTextureType2D;
+	};
+	return (reached((RDNA4MTLTexture *)from) || surfaceRows((RDNA4MTLTexture *)from)) && reached((RDNA4MTLTexture *)to);
 }
 
 // The first pair of levels of one size, one of them level 0 (how Metal pairs the levels of a whole-texture copy).
