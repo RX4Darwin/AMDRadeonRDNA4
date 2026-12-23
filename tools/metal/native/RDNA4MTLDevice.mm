@@ -3692,7 +3692,15 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	const BOOL plane = t->_type == MTLTextureType3D && type == MTLTextureType2D && levels.length <= 1 && s < MAX(t->_depth >> l, (NSUInteger)1);
 	const BOOL layered = t->_slices && (type == MTLTextureTypeCube || type == MTLTextureTypeCubeArray || type == MTLTextureType2DArray);
 	const BOOL converted = format != t->_format && (xr::is((uint32_t)format) || xr::is((uint32_t)t->_format));   // (its memory is not its bytes)
-	if (t->_isDepth || !t->_fm || !_fm || converted || _fm->bpp != t->_fm->bpp || !bcFormat(format) != !bcFormat(t->_format) || l >= have || (s && !plane && (t->_slices ? s >= t->_slices : YES)) ||
+	// A BC texture as one of its blocks' size, RG32Uint or RGBA16Uint of BC1 (a kernel writing blocks): a block a texel, sizes rounded up.
+	// The hardware halves the texels it is told, so the levels must have as many blocks as that gives.
+	const NSUInteger block = t->_fm && !bcFormat(format) ? t.block : 1;
+	const NSUInteger shown = MIN(levels.length ?: 1, have - MIN(l, have));
+	const NSUInteger wide = unitsOf(t->_chainLevels ? t->_chainWidth : t->_width, block), high = unitsOf(t->_chainLevels ? t->_chainHeight : t->_height, block);
+	BOOL blocksFit = !bcFormat(format) || t.block > 1;
+	for (NSUInteger k = l; k < l + shown && block > 1 && (shown > 1 || layered || threeD); k++)
+		blocksFit = blocksFit && [t wide:k] == MAX(wide >> (t->_chainFirst + k), (NSUInteger)1) && [t high:k] == MAX(high >> (t->_chainFirst + k), (NSUInteger)1);
+	if (t->_isDepth || !t->_fm || !_fm || converted || _fm->bpp != t->_fm->bpp || !blocksFit || l >= have || (s && !plane && (t->_slices ? s >= t->_slices : YES)) ||
 	    (t->_type == MTLTextureType3D && !threeD && !plane)) {
 		rdna4Error([NSString stringWithFormat:@"a view of format %lu, type %lu, levels %lu+%lu, slices %lu+%lu of a texture of format %lu: only colour "
 		                                      @"textures, the same size a pixel, an array's slices or a 3D texture's levels, so far",
@@ -3706,7 +3714,8 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	_mipTailStart = t->_mipTailStart;
 	_nativeMipChain = t->_nativeMipChain;
 	_firstNativeMip = t->_firstNativeMip + l;
-	_chainLevels = t->_chainLevels, _chainWidth = t->_chainWidth, _chainHeight = t->_chainHeight, _chainDepth = t->_chainDepth, _chainFirst = t->_chainFirst + l;
+	_chainLevels = t->_chainLevels, _chainWidth = unitsOf(t->_chainWidth, block), _chainHeight = unitsOf(t->_chainHeight, block),
+	 _chainDepth = t->_chainDepth, _chainFirst = t->_chainFirst + l;
 	_chainAt = t->_chainAt + s * t->_levelSlice[l];
 	_vramTarget = t->_vramTarget;
 	_vram = t->_vram;         // a multisampled texture's samples (its only memory) and how many: without them a view of one had address 0 and
@@ -3720,8 +3729,8 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	const NSUInteger base = t->_levelOffset[l] + s * t->_levelSlice[l];   // (_levelSlice is 0 but for arrays, cubes and 3D textures)
 	_offset = t->_offset + base;
 	_rowBytes = t->_levelRow[l] ?: t->_rowBytes;
-	_width = MAX(t->_width >> l, (NSUInteger)1);
-	_height = MAX(t->_height >> l, (NSUInteger)1);
+	_width = unitsOf(MAX(t->_width >> l, (NSUInteger)1), block);   // (a BC view's stay texels)
+	_height = unitsOf(MAX(t->_height >> l, (NSUInteger)1), block);
 	_format = format;
 	_usage = t->_usage;
 	_type = threeD ? MTLTextureType3D : layered ? type : t->_samples > 1 ? t->_type : type == MTLTextureType1DArray || type == MTLTextureType1D ? type : MTLTextureType2D;
