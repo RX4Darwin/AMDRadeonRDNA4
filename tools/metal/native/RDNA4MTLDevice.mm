@@ -5825,6 +5825,7 @@ enum RDNA4IndexKind { kIndexTriSeq = 1, kIndexQuadSeq = 2, kIndexTri16 = 4, kInd
 @property (readonly) uint32_t privateBytes;
 @property uint32_t indexKinds, indexChecks;   // which RDNA4IndexKind its results still match, after how many jobs (learnIndices)
 @property (readonly) uint32_t written;   // bit i: it may write buffer i (all, if the translator did not say)
+@property BOOL supportIndirectCommandBuffers;   // as its descriptor asked (any can be replayed: RDNA4MTLIndirectCommandBuffer)
 - (NSError *)ensureLoaded;
 @end
 
@@ -6169,7 +6170,6 @@ static std::vector<__unsafe_unretained RDNA4MTLComputePipeline *> &gLoadedComput
 - (NSUInteger)maxTotalThreadsPerThreadgroup { return 1024; }
 - (NSUInteger)threadExecutionWidth { return 32; }   // a wave of 32
 - (NSUInteger)staticThreadgroupMemoryLength { return (NSUInteger)_staticLdsBytes; }
-- (BOOL)supportIndirectCommandBuffers { return NO; }
 
 RDNA4_ANSWER_MISSING
 @end
@@ -6199,6 +6199,7 @@ enum { kRgfxMagic = 0x58464752u, kHead = 8, kTxrd = 0x44525854u, kTxwr = 0x52575
 @property (readonly, direct) NSString *names;            // "vertex / fragment" (the trace)
 - (NSString *)argumentsOf:(int)stage;            // its arguments as the translator lists them (its ARGR record), nil: none
 @property BOOL described;                         // its first draw was logged
+@property (readonly) BOOL supportIndirectCommandBuffers;   // as its descriptor asked
 @property (readonly, direct) uint32_t outs, ins;        // values the vertex function writes, the fragment function reads
 @property (readonly, direct) const uint32_t *inputCntl; // SPI_PS_INPUT_CNTL_0 .. ins - 1
 @property (readonly, direct) BOOL sprite;               // a fragment input is the point's coordinate
@@ -7245,6 +7246,7 @@ static BOOL integerFormat(MTLPixelFormat f)
 	MTLRenderPipelineColorAttachmentDescriptor *a = desc.colorAttachments[0];
 	_format = a.pixelFormat;
 	_alphaToCoverage = desc.alphaToCoverageEnabled;
+	_supportIndirectCommandBuffers = desc.supportIndirectCommandBuffers;
 	_openGLClip = [desc respondsToSelector:@selector(openGLModeEnabled)] && ((BOOL (*)(id, SEL))objc_msgSend)(desc, @selector(openGLModeEnabled));
 	const MTLPixelFormat zf = desc.depthAttachmentPixelFormat, sf = desc.stencilAttachmentPixelFormat;
 	if ((zf != MTLPixelFormatInvalid && zf != MTLPixelFormatDepth32Float && zf != MTLPixelFormatDepth16Unorm && zf != MTLPixelFormatDepth32Float_Stencil8) ||
@@ -7800,6 +7802,7 @@ struct DispatchStep {
 	struct { uint32_t index; uint64_t from, bytes, writes; __unsafe_unretained RDNA4MTLBuffer *buffer; } host[4]; uint32_t hosts;
 	BOOL reread, alone;   // worth timing (kRereadUnknown); (work queue) it runs with copies of its own or timed: nothing beside it
 };
+@class RDNA4MTLIndirectCommandBuffer;
 @interface RDNA4MTLCommandBuffer : NSObject <MTLCommandBuffer>
 - (instancetype)initWithQueue:(RDNA4MTLCommandQueue *)queue;
 - (void)submit;                   // its steps onto the device's work queue
@@ -7809,6 +7812,8 @@ struct DispatchStep {
 - (void)stage:(const void *)bytes length:(NSUInteger)length into:(id<MTLBuffer> __unsafe_unretained *)buffer offset:(NSUInteger *)offset;
 - (void)recordDraw:(RDNA4Op)op;   // a draw: submitted behind the draws before it, not waited for
 @property (nonatomic) BOOL leavesOutFailures;   // (encoding) a step recorded now that fails is traced and left undone
+@property (nonatomic, copy) BOOL (^onlyIf)(void);   // (encoding) a step recorded now runs only if this says so when its turn comes
+- (void)replays:(RDNA4MTLIndirectCommandBuffer *)commands range:(NSRange)range;   // (encoding) read now: it fails if the CPU changes them before the commit
 - (void)hold:(__unsafe_unretained id)object;        // `object` kept until the command buffer has run (a draw's buffers and textures)
 - (void)keepSlot;                 // it holds one of its queue's places for uncompleted command buffers
 // Shadowed textures over buffers made current now, once a command buffer (a window's many draws: one copy): Core Animation unmaps that
@@ -7832,28 +7837,338 @@ struct DispatchStep {
 - (instancetype)initWithCommandBuffer:(RDNA4MTLCommandBuffer *)commandBuffer dispatchType:(MTLDispatchType)type;
 @end
 
+// (work queue) What the card was given before may have written: `bytes` at `offset` of `b`, once that has run.
+static NSError *readIndirect(RDNA4MTLDevice *device, id<MTLBuffer> b, NSUInteger offset, void *into, NSUInteger bytes, NSString *what)
+{
+	if (offset > b.length || bytes > b.length - offset)
+		return rdna4Error([what stringByAppendingString:@" outside its buffer"], 0);
+	if (NSError *drained = [device drainGfx])
+		return drained;
+	if ([(id)b isKindOfClass:[RDNA4MTLBuffer class]] && ((RDNA4MTLBuffer *)b).vram) {
+		if (const kern_return_t kr = [(RDNA4MTLBuffer *)b readVramAt:offset into:into length:bytes])
+			return rdna4Error([NSString stringWithFormat:@"reading %@ from VRAM", what], kr);
+	} else if (cpuOf(b)) {
+		memcpy(into, (const uint8_t *)cpuOf(b) + offset, bytes);
+	} else {
+		return rdna4Error([what stringByAppendingString:@" outside its buffer"], 0);
+	}
+	return nil;
+}
+
 // An indirect dispatch's group counts (MTLDispatchThreadgroupsIndirectArguments), read when it runs, once what the card was given before it
 // (what wrote them) has run; its grid in the kernargs, at gridAt, made from them. *none: a count of 0, nothing to run.
 static NSError *indirectGroups(RDNA4MTLDevice *device, id<MTLBuffer> b, NSUInteger offset, DispatchStep *step, uint32_t gridAt, BOOL *none)
 {
 	uint32_t g[3];
-	if (offset + sizeof g > b.length)
-		return rdna4Error(@"an indirect dispatch's arguments outside its buffer", 0);
-	if (NSError *drained = [device drainGfx])
-		return drained;
-	if ([(id)b isKindOfClass:[RDNA4MTLBuffer class]] && ((RDNA4MTLBuffer *)b).vram) {
-		if (const kern_return_t kr = [(RDNA4MTLBuffer *)b readVramAt:offset into:g length:sizeof g])
-			return rdna4Error(@"reading an indirect dispatch's arguments from VRAM", kr);
-	} else if (cpuOf(b)) {
-		memcpy(g, (const uint8_t *)cpuOf(b) + offset, sizeof g);
-	} else {
-		return rdna4Error(@"an indirect dispatch's arguments outside its buffer", 0);
-	}
+	if (NSError *why = readIndirect(device, b, offset, g, sizeof g, @"an indirect dispatch's arguments"))
+		return why;
 	*none = !g[0] || !g[1] || !g[2];
 	memcpy(step->groups, g, sizeof g);
 	const uint32_t grid[3] = { g[0] * step->size[0], g[1] * step->size[1], g[2] * step->size[2] };
 	memcpy(step->args + gridAt, grid, sizeof grid);
 	return nil;
+}
+
+// ---- indirect command buffers
+
+// Commands encoded by the CPU, kept as they were given and replayed by executeCommandsInBuffer through the encoder's own methods, so that
+// what they use is held, waited for and marked written as any draw's or dispatch's. They are read when the execute is encoded; a command
+// buffer committed after the CPU changed one of them fails (replays:range:) instead of running the old one. A blit encoder's reset and copy
+// change them when encoded, in the order of the encoding. The range of the indirect form is the card's to write: read when the command
+// buffer gets there, with every command recorded to run only if it is in it. ponytail: a shader cannot encode into one (command_buffer, in an
+// argument buffer): the translator refuses such a function ("air.reset_render_command is not supported yet"), so a kernel's pipeline is not
+// made and a render pipeline's draws are left out, as with any function that does not translate.
+struct IndirectBinding { NSUInteger index, offset, stride; id<MTLBuffer> buffer; BOOL strided; };
+struct IndirectCommand {
+	enum Kind { None, Draw, DrawIndexed, Groups, Threads } kind = None;
+	id pipeline;
+	std::vector<IndirectBinding> buffers[2];                       // vertex or kernel, fragment
+	std::vector<std::pair<NSUInteger, NSUInteger>> groupMemory;   // threadgroup memory: index, length
+	MTLPrimitiveType type = MTLPrimitiveTypePoint;
+	NSUInteger start = 0, count = 0, instances = 0, baseInstance = 0, indexOffset = 0;
+	NSInteger baseVertex = 0;
+	MTLIndexType indexType = MTLIndexTypeUInt16;
+	id<MTLBuffer> indexBuffer;
+	MTLSize grid = {}, group = {};
+	BOOL barrier = NO;
+	// (macOS 26) state of its own; not set: the encoder's
+	BOOL ownDepthState = NO, ownCull = NO, ownWinding = NO, ownBias = NO, ownClamp = NO, ownLines = NO, depthClamp = NO, lines = NO;
+	float depthBias[3] = {};
+	id<MTLDepthStencilState> depthState;
+	MTLCullMode cull = MTLCullModeNone;
+	MTLWinding winding = MTLWindingClockwise;
+	NSString *refused;   // what of it this driver cannot do or its buffer was not made for: executing it is an error
+};
+
+@interface RDNA4MTLIndirectCommand : NSObject <MTLIndirectRenderCommand, MTLIndirectComputeCommand> {
+@public
+	IndirectCommand c;
+	uint64_t edits;   // changes made by the CPU, not a blit encoder's
+}
+- (instancetype)initWithDescriptor:(MTLIndirectCommandBufferDescriptor *)descriptor;
+@end
+
+@implementation RDNA4MTLIndirectCommand {
+	MTLIndirectCommandBufferDescriptor *_made;   // (the buffer's, not changed)
+}
+- (instancetype)initWithDescriptor:(MTLIndirectCommandBufferDescriptor *)descriptor
+{
+	if ((self = [super init]))
+		_made = descriptor;
+	return self;
+}
+- (void)refuse:(NSString *)what { edits++, c.refused = c.refused ?: what; }
+- (void)reset { edits++, c = {}; }
+
+- (void)pipeline:(id)pipeline
+{
+	if (_made.inheritPipelineState)
+		return [self refuse:@"a pipeline set where the buffer inherits the encoder's"];
+	edits++, c.pipeline = pipeline;
+}
+- (void)setRenderPipelineState:(id<MTLRenderPipelineState>)pipeline { [self pipeline:pipeline]; }
+- (void)setComputePipelineState:(id<MTLComputePipelineState>)pipeline { [self pipeline:pipeline]; }
+
+- (void)bind:(int)table buffer:(IndirectBinding)b most:(NSUInteger)most
+{
+	if (_made.inheritBuffers)
+		return [self refuse:@"a buffer set where the buffer inherits the encoder's"];
+	if (b.index >= MIN(most, (NSUInteger)kMaxBufferIndex))
+		return [self refuse:[NSString stringWithFormat:@"buffer index %lu, of %lu the descriptor allows", (unsigned long)b.index, (unsigned long)most]];
+	edits++;
+	for (IndirectBinding &at : c.buffers[table])
+		if (at.index == b.index) {
+			at = b;
+			return;
+		}
+	c.buffers[table].push_back(b);
+}
+- (void)setVertexBuffer:(id<MTLBuffer>)b offset:(NSUInteger)o atIndex:(NSUInteger)i { [self bind:0 buffer:{ i, o, 0, b, NO } most:_made.maxVertexBufferBindCount]; }
+- (void)setVertexBuffer:(id<MTLBuffer>)b offset:(NSUInteger)o attributeStride:(NSUInteger)stride atIndex:(NSUInteger)i
+{
+	[self bind:0 buffer:{ i, o, stride, b, YES } most:_made.maxVertexBufferBindCount];
+}
+- (void)setFragmentBuffer:(id<MTLBuffer>)b offset:(NSUInteger)o atIndex:(NSUInteger)i { [self bind:1 buffer:{ i, o, 0, b, NO } most:_made.maxFragmentBufferBindCount]; }
+- (void)setKernelBuffer:(id<MTLBuffer>)b offset:(NSUInteger)o atIndex:(NSUInteger)i { [self bind:0 buffer:{ i, o, 0, b, NO } most:_made.maxKernelBufferBindCount]; }
+- (void)setKernelBuffer:(id<MTLBuffer>)b offset:(NSUInteger)o attributeStride:(NSUInteger)stride atIndex:(NSUInteger)i
+{
+	[self setKernelBuffer:b offset:o atIndex:i];   // (a stride is for [[stage_in]]: see the compute encoder's)
+}
+- (void)setThreadgroupMemoryLength:(NSUInteger)length atIndex:(NSUInteger)index
+{
+	if (index >= 16)
+		return [self refuse:@"threadgroup memory at an index above 15"];
+	edits++;
+	for (auto &at : c.groupMemory)
+		if (at.first == index) {
+			at.second = length;
+			return;
+		}
+	c.groupMemory.push_back({ index, length });
+}
+
+- (void)kind:(IndirectCommand::Kind)kind of:(MTLIndirectCommandType)type
+{
+	if (!(_made.commandTypes & type))
+		return [self refuse:@"a command of a type the descriptor does not list"];
+	edits++, c.kind = kind;
+}
+- (void)drawPrimitives:(MTLPrimitiveType)type vertexStart:(NSUInteger)start vertexCount:(NSUInteger)count instanceCount:(NSUInteger)instances
+          baseInstance:(NSUInteger)baseInstance
+{
+	[self kind:IndirectCommand::Draw of:MTLIndirectCommandTypeDraw];
+	c.type = type, c.start = start, c.count = count, c.instances = instances, c.baseInstance = baseInstance;
+}
+- (void)drawIndexedPrimitives:(MTLPrimitiveType)type indexCount:(NSUInteger)count indexType:(MTLIndexType)indexType
+                  indexBuffer:(id<MTLBuffer>)indexBuffer indexBufferOffset:(NSUInteger)offset instanceCount:(NSUInteger)instances
+                   baseVertex:(NSInteger)baseVertex baseInstance:(NSUInteger)baseInstance
+{
+	if (!indexBuffer)
+		return [self refuse:@"an indexed draw without an index buffer"];
+	[self kind:IndirectCommand::DrawIndexed of:MTLIndirectCommandTypeDrawIndexed];
+	c.type = type, c.count = count, c.indexType = indexType, c.indexBuffer = indexBuffer, c.indexOffset = offset;
+	c.instances = instances, c.baseVertex = baseVertex, c.baseInstance = baseInstance;
+}
+- (void)dispatch:(IndirectCommand::Kind)kind of:(MTLIndirectCommandType)type grid:(MTLSize)grid group:(MTLSize)group
+{
+	if (!group.width || !group.height || !group.depth)
+		return [self refuse:@"a dispatch of empty threadgroups"];
+	[self kind:kind of:type];
+	c.grid = grid, c.group = group;
+}
+- (void)concurrentDispatchThreadgroups:(MTLSize)groups threadsPerThreadgroup:(MTLSize)size
+{
+	[self dispatch:IndirectCommand::Groups of:MTLIndirectCommandTypeConcurrentDispatch grid:groups group:size];
+}
+- (void)concurrentDispatchThreads:(MTLSize)threads threadsPerThreadgroup:(MTLSize)size
+{
+	[self dispatch:IndirectCommand::Threads of:MTLIndirectCommandTypeConcurrentDispatchThreads grid:threads group:size];
+}
+- (void)setBarrier { edits++, c.barrier = YES; }   // (draws run in order as it is)
+- (void)clearBarrier { edits++, c.barrier = NO; }
+
+- (void)setDepthStencilState:(id<MTLDepthStencilState>)state { edits++, c.ownDepthState = YES, c.depthState = state; }
+- (void)setCullMode:(MTLCullMode)mode { edits++, c.ownCull = YES, c.cull = mode; }
+- (void)setFrontFacingWinding:(MTLWinding)winding { edits++, c.ownWinding = YES, c.winding = winding; }
+- (void)setDepthBias:(float)bias slopeScale:(float)slope clamp:(float)clamp
+{
+	edits++, c.ownBias = YES, c.depthBias[0] = bias, c.depthBias[1] = slope, c.depthBias[2] = clamp;
+}
+- (void)setDepthClipMode:(MTLDepthClipMode)mode { edits++, c.ownClamp = YES, c.depthClamp = mode == MTLDepthClipModeClamp; }
+- (void)setTriangleFillMode:(MTLTriangleFillMode)mode { edits++, c.ownLines = YES, c.lines = mode == MTLTriangleFillModeLines; }
+
+// For kernels no pipeline of this device is made from: [[stage_in]] and imageblocks.
+- (void)setStageInRegion:(MTLRegion)region { }
+- (void)setImageblockWidth:(NSUInteger)width height:(NSUInteger)height { }
+
+// (no buffer is made for these: newIndirectCommandBufferWithDescriptor:)
+- (void)drawPatches:(NSUInteger)points patchStart:(NSUInteger)start patchCount:(NSUInteger)count patchIndexBuffer:(id<MTLBuffer>)indices
+     patchIndexBufferOffset:(NSUInteger)offset instanceCount:(NSUInteger)instances baseInstance:(NSUInteger)baseInstance
+   tessellationFactorBuffer:(id<MTLBuffer>)factors tessellationFactorBufferOffset:(NSUInteger)factorOffset
+    tessellationFactorBufferInstanceStride:(NSUInteger)stride { [self refuse:@"patches"]; }
+- (void)drawIndexedPatches:(NSUInteger)points patchStart:(NSUInteger)start patchCount:(NSUInteger)count patchIndexBuffer:(id<MTLBuffer>)indices
+       patchIndexBufferOffset:(NSUInteger)offset controlPointIndexBuffer:(id<MTLBuffer>)controls controlPointIndexBufferOffset:(NSUInteger)controlOffset
+                instanceCount:(NSUInteger)instances baseInstance:(NSUInteger)baseInstance tessellationFactorBuffer:(id<MTLBuffer>)factors
+    tessellationFactorBufferOffset:(NSUInteger)factorOffset tessellationFactorBufferInstanceStride:(NSUInteger)stride { [self refuse:@"patches"]; }
+- (void)setObjectThreadgroupMemoryLength:(NSUInteger)length atIndex:(NSUInteger)index { [self refuse:@"an object stage"]; }
+- (void)setObjectBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index { [self refuse:@"an object stage"]; }
+- (void)setMeshBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index { [self refuse:@"a mesh stage"]; }
+- (void)drawMeshThreadgroups:(MTLSize)groups threadsPerObjectThreadgroup:(MTLSize)object threadsPerMeshThreadgroup:(MTLSize)mesh { [self refuse:@"a mesh stage"]; }
+- (void)drawMeshThreads:(MTLSize)threads threadsPerObjectThreadgroup:(MTLSize)object threadsPerMeshThreadgroup:(MTLSize)mesh { [self refuse:@"a mesh stage"]; }
+@end
+
+@interface RDNA4MTLIndirectCommandBuffer : NSObject <MTLIndirectCommandBuffer>
+- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLIndirectCommandBufferDescriptor *)descriptor count:(NSUInteger)count
+                       options:(MTLResourceOptions)options;
+@property (readonly) BOOL inheritsPipeline, inheritsBuffers;
+- (RDNA4MTLIndirectCommand *)used:(NSUInteger)index;   // nil: nothing was ever encoded there
+- (BOOL)has:(NSRange)range;
+- (uint64_t)editsIn:(NSRange)range;
+- (void)blitReset:(NSRange)range;
+- (void)blitCopy:(RDNA4MTLIndirectCommandBuffer *)from range:(NSRange)range to:(NSUInteger)index;
+@end
+
+@implementation RDNA4MTLIndirectCommandBuffer {
+	id<MTLDevice> _device;
+	MTLIndirectCommandBufferDescriptor *_descriptor;
+	MTLResourceOptions _options;
+	std::mutex _lock;   // of _commands (an app encodes commands on several threads)
+	std::vector<RDNA4MTLIndirectCommand *> _commands;   // each made when first asked for
+}
+@synthesize label;
+
+- (instancetype)initWithDevice:(id<MTLDevice>)device descriptor:(MTLIndirectCommandBufferDescriptor *)descriptor count:(NSUInteger)count
+                       options:(MTLResourceOptions)options
+{
+	if ((self = [super init])) {
+		_device = device;
+		_descriptor = [descriptor copy];
+		_options = options;
+		_inheritsPipeline = descriptor.inheritPipelineState;
+		_inheritsBuffers = descriptor.inheritBuffers;
+		_commands.resize(count);
+	}
+	return self;
+}
+
+- (id<MTLDevice>)device { return _device; }
+- (NSUInteger)size { return _commands.size(); }
+- (MTLResourceID)gpuResourceID { return {}; }   // (no shader of ours takes one)
+- (MTLCPUCacheMode)cpuCacheMode { return (MTLCPUCacheMode)((_options & MTLResourceCPUCacheModeMask) >> MTLResourceCPUCacheModeShift); }
+- (MTLStorageMode)storageMode { return (MTLStorageMode)((_options & MTLResourceStorageModeMask) >> MTLResourceStorageModeShift); }
+- (MTLHazardTrackingMode)hazardTrackingMode { return (MTLHazardTrackingMode)((_options & MTLResourceHazardTrackingModeMask) >> MTLResourceHazardTrackingModeShift); }
+- (MTLResourceOptions)resourceOptions { return _options; }
+- (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { return MTLPurgeableStateNonVolatile; }
+- (id<MTLHeap>)heap { return nil; }
+- (NSUInteger)heapOffset { return 0; }
+- (NSUInteger)allocatedSize { return _commands.size() * sizeof(IndirectCommand); }
+- (void)makeAliasable { }
+- (BOOL)isAliasable { return NO; }
+
+- (RDNA4MTLIndirectCommand *)used:(NSUInteger)i
+{
+	std::lock_guard<std::mutex> hold(_lock);
+	return i < _commands.size() ? _commands[i] : nil;
+}
+- (RDNA4MTLIndirectCommand *)command:(NSUInteger)i
+{
+	std::lock_guard<std::mutex> hold(_lock);
+	if (i >= _commands.size())
+		return nil;
+	return _commands[i] ?: (_commands[i] = [[RDNA4MTLIndirectCommand alloc] initWithDescriptor:_descriptor]);
+}
+- (id<MTLIndirectRenderCommand>)indirectRenderCommandAtIndex:(NSUInteger)i { return [self command:i]; }
+- (id<MTLIndirectComputeCommand>)indirectComputeCommandAtIndex:(NSUInteger)i { return [self command:i]; }
+
+- (BOOL)has:(NSRange)range { return range.location <= _commands.size() && range.length <= _commands.size() - range.location; }
+- (uint64_t)editsIn:(NSRange)range
+{
+	uint64_t edits = 0;
+	for (NSUInteger i = range.location; i < NSMaxRange(range); i++)
+		if (RDNA4MTLIndirectCommand *command = [self used:i])
+			edits += command->edits;
+	return edits;
+}
+- (void)resetWithRange:(NSRange)range
+{
+	for (NSUInteger i = range.location; i < _commands.size() && i - range.location < range.length; i++)
+		[[self used:i] reset];
+}
+- (void)blitReset:(NSRange)range
+{
+	for (NSUInteger i = range.location; i < NSMaxRange(range); i++)
+		if (RDNA4MTLIndirectCommand *command = [self used:i])
+			command->c = {};
+}
+- (void)blitCopy:(RDNA4MTLIndirectCommandBuffer *)from range:(NSRange)range to:(NSUInteger)index
+{
+	std::vector<IndirectCommand> copies(range.length);   // (the two may be one buffer and overlap)
+	for (NSUInteger i = 0; i < range.length; i++)
+		if (RDNA4MTLIndirectCommand *command = [from used:range.location + i])
+			copies[i] = command->c;
+	for (NSUInteger i = 0; i < range.length; i++)
+		[self command:index + i]->c = copies[i];
+}
+
+RDNA4_ANSWER_MISSING
+@end
+
+static void failIndirect(RDNA4MTLCommandBuffer *cb, NSString *what)
+{
+	[cb recordDraw:^NSError * { return rdna4Error([@"an indirect command buffer: " stringByAppendingString:what], 0); }];
+}
+
+// `buffer` as this device's with `range` in it, watched for changes until the commit; nil: not so, and the command buffer fails there.
+static RDNA4MTLIndirectCommandBuffer *indirectCommands(RDNA4MTLCommandBuffer *cb, id<MTLIndirectCommandBuffer> buffer, NSRange range)
+{
+	RDNA4MTLIndirectCommandBuffer *icb = [(id)buffer isKindOfClass:[RDNA4MTLIndirectCommandBuffer class]] ? (RDNA4MTLIndirectCommandBuffer *)buffer : nil;
+	if (!icb || ![icb has:range]) {
+		failIndirect(cb, !icb ? @"not one of this device"
+		                      : [NSString stringWithFormat:@"commands %lu + %lu of %lu", (unsigned long)range.location, (unsigned long)range.length, (unsigned long)icb.size]);
+		return nil;
+	}
+	[cb replays:icb range:range];
+	return icb;
+}
+
+// The range of executeCommandsInBuffer:indirectBuffer: (MTLIndirectCommandBufferExecutionRange), filled in when the command buffer gets there.
+static std::shared_ptr<NSRange> indirectRange(RDNA4MTLCommandBuffer *cb, id<MTLIndirectCommandBuffer> commands, id<MTLBuffer> b, NSUInteger offset)
+{
+	const std::shared_ptr<NSRange> range = std::make_shared<NSRange>();
+	RDNA4MTLDevice *device = (RDNA4MTLDevice *)cb.device;
+	const NSUInteger size = commands.size;
+	[cb hold:b];
+	[cb uses:b];
+	[cb record:^NSError * {
+		uint32_t r[2];
+		if (NSError *why = readIndirect(device, b, offset, r, sizeof r, @"an indirect command buffer's range"))
+			return why;
+		if (r[0] > size || r[1] > size - r[0])
+			return rdna4Error([NSString stringWithFormat:@"an indirect command buffer: commands %u + %u of %lu", r[0], r[1], (unsigned long)size], 0);
+		*range = NSMakeRange(r[0], r[1]);
+		return nil;
+	}];
+	return range;
 }
 
 @implementation RDNA4MTLComputeEncoder {
@@ -8479,6 +8794,71 @@ static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pi
 	MTLSize groups = MTLSizeMake((grid.width + size.width - 1) / size.width, (grid.height + size.height - 1) / size.height,
 	                             (grid.depth + size.depth - 1) / size.depth);
 	[self record:groups groupSize:size grid:grid];
+}
+
+- (void)setGroupLengths:(const uint32_t *)lengths mask:(uint32_t)mask
+{
+	if (mask == _groupMask && !memcmp(lengths, _groupLengths, sizeof _groupLengths))
+		return;
+	memcpy(_groupLengths, lengths, sizeof _groupLengths);
+	_groupMask = mask;
+	_tableDirty = YES;
+}
+// Each command starts from the encoder's state as it is here (what its buffer inherits of it), not from the command's before it, and the
+// encoder has that state back afterwards. indirect: only those in this range run, known when the command buffer gets there.
+- (void)execute:(id<MTLIndirectCommandBuffer>)commands range:(NSRange)range indirect:(std::shared_ptr<NSRange>)indirect
+{
+	RDNA4MTLIndirectCommandBuffer *icb = indirectCommands(_commandBuffer, commands, range);
+	if (!icb)
+		return;
+	struct { uint64_t addresses[kMaxBufferIndex]; __unsafe_unretained id<MTLBuffer> bound[kMaxBufferIndex]; uint32_t lengths[16]; uint32_t mask; } was, base = {};
+	memcpy(was.addresses, _addresses, sizeof was.addresses);
+	memcpy((void *)was.bound, (void *)_bound, sizeof was.bound);
+	memcpy(was.lengths, _groupLengths, sizeof was.lengths);
+	was.mask = _groupMask;
+	if (icb.inheritsBuffers)
+		base = was;
+	RDNA4MTLComputePipeline *const pipeline = _pipeline;
+	for (NSUInteger i = range.location; i < NSMaxRange(range); i++) {
+		RDNA4MTLIndirectCommand *const command = [icb used:i];
+		if (!command || (!command->c.kind && !command->c.refused))
+			continue;
+		const IndirectCommand &c = command->c;
+		if (c.barrier)
+			[self flushConcurrentBarrier];   // (whether or not the command runs)
+		if (indirect)
+			_commandBuffer.onlyIf = ^{ return NSLocationInRange(i, *indirect); };
+		id own = icb.inheritsPipeline ? pipeline : c.pipeline;
+		if (c.refused || ![own isKindOfClass:[RDNA4MTLComputePipeline class]] || (c.kind != IndirectCommand::Groups && c.kind != IndirectCommand::Threads)) {
+			failIndirect(_commandBuffer, c.refused ?: @"a dispatch without a compute pipeline of this device");
+		} else if (c.grid.width && c.grid.height && c.grid.depth) {
+			[self setComputePipelineState:own];
+			memcpy(_addresses, base.addresses, sizeof _addresses);
+			memcpy((void *)_bound, (void *)base.bound, sizeof _bound);
+			for (const IndirectBinding &b : c.buffers[0])
+				[self setBuffer:b.buffer offset:b.offset atIndex:b.index];
+			uint32_t lengths[16], mask = base.mask;
+			memcpy(lengths, base.lengths, sizeof lengths);
+			for (const auto &m : c.groupMemory)
+				lengths[m.first] = (uint32_t)m.second, mask = m.second ? mask | 1u << m.first : mask & ~(1u << m.first);
+			[self setGroupLengths:lengths mask:mask];
+			if (c.kind == IndirectCommand::Groups)
+				[self dispatchThreadgroups:c.grid threadsPerThreadgroup:c.group];
+			else
+				[self dispatchThreads:c.grid threadsPerThreadgroup:c.group];
+		}
+		_commandBuffer.onlyIf = nil;
+	}
+	_pipeline = pipeline;
+	memcpy(_addresses, was.addresses, sizeof _addresses);
+	memcpy((void *)_bound, (void *)was.bound, sizeof _bound);
+	[self setGroupLengths:was.lengths mask:was.mask];
+}
+- (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)commands withRange:(NSRange)range { [self execute:commands range:range indirect:nullptr]; }
+- (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)commands indirectBuffer:(id<MTLBuffer>)indirect indirectBufferOffset:(NSUInteger)offset
+{
+	[self flushConcurrentBarrier];
+	[self execute:commands range:NSMakeRange(0, commands.size) indirect:indirectRange(_commandBuffer, commands, indirect, offset)];
 }
 
 - (void)endEncoding { [self flushConcurrentBarrier]; }
@@ -9578,6 +9958,71 @@ template <typename T> struct StepPool {
 	[self drawPrimitives:type vertexStart:start vertexCount:count instanceCount:1 baseInstance:0];
 }
 
+// (as the compute encoder's)
+- (void)execute:(id<MTLIndirectCommandBuffer>)commands range:(NSRange)range indirect:(std::shared_ptr<NSRange>)indirect
+{
+	RDNA4MTLIndirectCommandBuffer *icb = indirectCommands(_commandBuffer, commands, range);
+	if (!icb)
+		return;
+	struct { uint64_t addresses[2][kTableBuffers]; __unsafe_unretained id<MTLBuffer> bound[2][kTableBuffers]; uint32_t strides[kTableBuffers]; } was, base = {};
+	memcpy(was.addresses, _addresses, sizeof was.addresses);
+	memcpy((void *)was.bound, (void *)_bound, sizeof was.bound);
+	memcpy(was.strides, _vertexStrides, sizeof was.strides);
+	if (icb.inheritsBuffers)
+		base = was;
+	RDNA4MTLRenderPipeline *const pipeline = _pipeline;
+	RDNA4MTLDepthStencilState *const depthState = _depthState;
+	const MTLCullMode cull = _cull;
+	const MTLWinding winding = _winding;
+	const BOOL lines = _lines, depthClamp = _depthClamp;
+	float depthBias[3];
+	memcpy(depthBias, _depthBias, sizeof depthBias);
+	for (NSUInteger i = range.location; i < NSMaxRange(range); i++) {
+		RDNA4MTLIndirectCommand *const command = [icb used:i];
+		if (!command || (!command->c.kind && !command->c.refused))
+			continue;
+		const IndirectCommand &c = command->c;
+		if (indirect)
+			_commandBuffer.onlyIf = ^{ return NSLocationInRange(i, *indirect); };
+		id own = icb.inheritsPipeline ? pipeline : c.pipeline;
+		if (c.refused || ![own isKindOfClass:[RDNA4MTLRenderPipeline class]] || (c.kind != IndirectCommand::Draw && c.kind != IndirectCommand::DrawIndexed)) {
+			failIndirect(_commandBuffer, c.refused ?: @"a draw without a render pipeline of this device");
+		} else if (c.count && c.instances) {
+			[self setRenderPipelineState:own];
+			memcpy(_addresses, base.addresses, sizeof _addresses);
+			memcpy((void *)_bound, (void *)base.bound, sizeof _bound);
+			memcpy(_vertexStrides, base.strides, sizeof _vertexStrides);
+			for (int stage = 0; stage < 2; stage++)
+				for (const IndirectBinding &b : c.buffers[stage]) {
+					[self bind:stage buffer:b.buffer offset:b.offset index:b.index];
+					if (b.strided)
+						_vertexStrides[b.index] = (uint32_t)b.stride;
+				}
+			[self setDepthStencilState:c.ownDepthState ? c.depthState : depthState];
+			_cull = c.ownCull ? c.cull : cull;
+			_winding = c.ownWinding ? c.winding : winding;
+			_lines = c.ownLines ? c.lines : lines, _depthClamp = c.ownClamp ? c.depthClamp : depthClamp;
+			memcpy(_depthBias, c.ownBias ? c.depthBias : depthBias, sizeof _depthBias);
+			if (c.kind == IndirectCommand::Draw)
+				[self drawPrimitives:c.type vertexStart:c.start vertexCount:c.count instanceCount:c.instances baseInstance:c.baseInstance];
+			else
+				[self drawIndexedPrimitives:c.type indexCount:c.count indexType:c.indexType indexBuffer:c.indexBuffer indexBufferOffset:c.indexOffset
+				              instanceCount:c.instances baseVertex:c.baseVertex baseInstance:c.baseInstance];
+		}
+		_commandBuffer.onlyIf = nil;
+	}
+	_pipeline = pipeline, _depthState = depthState, _cull = cull, _winding = winding, _lines = lines, _depthClamp = depthClamp;
+	memcpy(_depthBias, depthBias, sizeof _depthBias);
+	memcpy(_addresses, was.addresses, sizeof _addresses);
+	memcpy((void *)_bound, (void *)was.bound, sizeof _bound);
+	memcpy(_vertexStrides, was.strides, sizeof _vertexStrides);
+}
+- (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)commands withRange:(NSRange)range { [self execute:commands range:range indirect:nullptr]; }
+- (void)executeCommandsInBuffer:(id<MTLIndirectCommandBuffer>)commands indirectBuffer:(id<MTLBuffer>)indirect indirectBufferOffset:(NSUInteger)offset
+{
+	[self execute:commands range:NSMakeRange(0, commands.size) indirect:indirectRange(_commandBuffer, commands, indirect, offset)];
+}
+
 // A multisampled attachment's resolve (MultisampleResolve, StoreAndMultisampleResolve), as the PV host's resolveMsaa: rdna4_resolve
 // (tools/metal/m3/kernels.metal, in src/mtlkernels.h) averages its samples into the resolve texture once the draws are done; an sRGB
 // texture's (RGBA8, BGRA8 sRGB) rdna4_resolve_srgb, in linear light. Both read and write the pixels as stored: 8_8_8_8 or 16_16_16_16
@@ -10627,6 +11072,19 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 }
 - (void)optimizeContentsForGPUAccess:(id<MTLTexture>)texture { }
 - (void)optimizeContentsForCPUAccess:(id<MTLTexture>)texture { }
+// (when encoded, not when the command buffer runs: see RDNA4MTLIndirectCommandBuffer)
+- (void)resetCommandsInBuffer:(id<MTLIndirectCommandBuffer>)commands withRange:(NSRange)range
+{
+	[indirectCommands(_commandBuffer, commands, range) blitReset:range];
+}
+- (void)copyIndirectCommandBuffer:(id<MTLIndirectCommandBuffer>)from sourceRange:(NSRange)range destination:(id<MTLIndirectCommandBuffer>)to
+                 destinationIndex:(NSUInteger)index
+{
+	RDNA4MTLIndirectCommandBuffer *src = indirectCommands(_commandBuffer, from, range);
+	RDNA4MTLIndirectCommandBuffer *dst = src ? indirectCommands(_commandBuffer, to, NSMakeRange(index, range.length)) : nil;
+	[dst blitCopy:src range:range to:index];
+}
+- (void)optimizeIndirectCommandBuffer:(id<MTLIndirectCommandBuffer>)commands withRange:(NSRange)range { }   // (nothing to gain: replayed)
 - (void)endEncoding { [self flushPendingSyncs]; }
 
 RDNA4_ANSWER_MISSING
@@ -10817,6 +11275,8 @@ static void letGoLater(NSMutableArray<RDNA4Op> *__strong &ops)
 	NSError *_error;
 	std::vector<RDNA4Copy> _stagedVramCopies;
 	NSError *_stagedVramError;
+	struct Replayed { RDNA4MTLIndirectCommandBuffer *commands; NSRange range; uint64_t edits; };
+	std::vector<Replayed> _replayed;   // (replays:range:)
 }
 
 // (WindowServer's, every frame: answered without the forwarding) nothing protected
@@ -11002,7 +11462,21 @@ static RDNA4Op leftOutIfFails(RDNA4Op op)
 		return nil;
 	};
 }
-- (void)record:(RDNA4Op)op { [_ops addObject:_leavesOutFailures ? leftOutIfFails(op) : op]; }
+static RDNA4Op runsOnlyIf(BOOL (^when)(void), RDNA4Op op)
+{
+	RDNA4Op kept = [op copy];
+	return ^NSError * { return when() ? kept() : nil; };
+}
+- (void)record:(RDNA4Op)op
+{
+	if (_onlyIf)
+		op = runsOnlyIf(_onlyIf, op);
+	[_ops addObject:_leavesOutFailures ? leftOutIfFails(op) : op];
+}
+- (void)replays:(RDNA4MTLIndirectCommandBuffer *)commands range:(NSRange)range
+{
+	_replayed.push_back({ commands, range, [commands editsIn:range] });
+}
 
 - (void)stage:(const void *)bytes length:(NSUInteger)length into:(id<MTLBuffer> __unsafe_unretained *)buffer offset:(NSUInteger *)offset
 {
@@ -11102,6 +11576,8 @@ static RDNA4Op leftOutIfFails(RDNA4Op op)
 }
 - (void)recordDraw:(RDNA4Op)op
 {
+	if (_onlyIf)
+		op = runsOnlyIf(_onlyIf, op);
 	[_draws addIndex:_ops.count];
 	[_ops addObject:_leavesOutFailures ? leftOutIfFails(op) : op];
 }
@@ -11407,6 +11883,10 @@ static int64_t earlyBacklog(void)
 {
 	if (_status >= MTLCommandBufferStatusCommitted)
 		return;
+	for (const Replayed &r : _replayed)
+		if ([r.commands editsIn:r.range] != r.edits)   // (none of its steps runs)
+			_splitError = rdna4Error(@"an indirect command buffer's commands changed between the encoding of their use and the commit", 0);
+	_replayed.clear();
 	if (drawnBeforeScheduled()) {
 		RDNA4MTLDevice *device = (RDNA4MTLDevice *)self.device;
 		[self record:^NSError * { return [device drainGfx]; }];
@@ -15651,7 +16131,11 @@ enum { kCopyLayouts = 2 * kSlots };
 {
 	if (error)
 		*error = nil;
-	return [self computePipelineWithFunction:descriptor.computeFunction linked:descriptor.linkedFunctions.privateFunctions error:error];
+	RDNA4MTLComputePipeline *state = (RDNA4MTLComputePipeline *)[self computePipelineWithFunction:descriptor.computeFunction
+	                                                                                       linked:descriptor.linkedFunctions.privateFunctions
+	                                                                                        error:error];
+	state.supportIndirectCommandBuffers = descriptor.supportIndirectCommandBuffers;
+	return state;
 }
 
 static id computeReflection(id<MTLDevice> device, id<MTLFunction> function, MTLPipelineOption options)
@@ -15756,7 +16240,7 @@ static id computeReflection(id<MTLDevice> device, id<MTLFunction> function, MTLP
 	}();
 	MTLRenderPipelineDescriptor *key = [descriptor copy];
 	RDNA4MTLRenderPipeline *pipeline = [made objectForKey:key];
-	if (pipeline)
+	if (pipeline && pipeline.supportIndirectCommandBuffers == descriptor.supportIndirectCommandBuffers)
 		return pipeline;
 	pipeline = [[RDNA4MTLRenderPipeline alloc] initWithDevice:self descriptor:descriptor error:error];
 	if (pipeline && !pipeline.broken)
@@ -15810,10 +16294,12 @@ static dispatch_queue_t pipelineQueue(void) { return dispatch_get_global_queue(Q
 {
 	id<MTLFunction> function = descriptor.computeFunction;   // read now: the caller may reuse its descriptor
 	NSArray<id<MTLFunction>> *linked = descriptor.linkedFunctions.privateFunctions;
+	const BOOL indirect = descriptor.supportIndirectCommandBuffers;
 	NSError *miss = archiveMiss(descriptor, options);
 	dispatch_async(pipelineQueue(), ^{
 		NSError *error = miss;
 		id<MTLComputePipelineState> state = miss ? nil : [self computePipelineWithFunction:function linked:linked error:&error];
+		((RDNA4MTLComputePipeline *)state).supportIndirectCommandBuffers = indirect;
 		id reflection = state ? computeReflection(self, function, options) : nil;
 		handler(state, reflection, error);
 	});
@@ -16126,6 +16612,20 @@ RDNA4_ANSWER_MISSING
 - (id<MTLHeap>)newHeapWithDescriptor:(MTLHeapDescriptor *)descriptor
 {
 	return [[RDNA4MTLHeap alloc] initWithDevice:self descriptor:descriptor];
+}
+
+// Draws and dispatches (see RDNA4MTLIndirectCommandBuffer); nil for patches and mesh stages, as for a mix of draws and dispatches, which
+// Metal does not have.
+- (id<MTLIndirectCommandBuffer>)newIndirectCommandBufferWithDescriptor:(MTLIndirectCommandBufferDescriptor *)descriptor maxCommandCount:(NSUInteger)count
+                                                                options:(MTLResourceOptions)options
+{
+	const NSUInteger types = descriptor.commandTypes, draws = MTLIndirectCommandTypeDraw | MTLIndirectCommandTypeDrawIndexed;
+	const NSUInteger dispatches = MTLIndirectCommandTypeConcurrentDispatch | MTLIndirectCommandTypeConcurrentDispatchThreads;
+	if (!types || !count || count > 1 << 24 || ((types & ~draws) && (types & ~dispatches))) {
+		RLOG(@"RDNA4MTL: an indirect command buffer of %lu commands of types 0x%lx: not supported", (unsigned long)count, (unsigned long)types);
+		return nil;
+	}
+	return [[RDNA4MTLIndirectCommandBuffer alloc] initWithDevice:self descriptor:descriptor count:count options:options];
 }
 
 - (MTLSizeAndAlign)heapTextureSizeAndAlignWithDescriptor:(MTLTextureDescriptor *)d
