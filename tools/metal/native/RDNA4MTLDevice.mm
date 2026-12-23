@@ -4590,22 +4590,101 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	return nil;
 }
 
-static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bottom, NSUInteger w, NSUInteger pw, uint32_t bpp)
+static uint32_t floatBits(float f);
+static const float *halfValues(void)   // every half's value
 {
-	const NSUInteger right = pw > 1 ? bpp : 0;
-	if (bpp != 4) {   // nearest for formats of other than four 8-bit channels
-		for (NSUInteger x = 0; x < w; x++)
-			memcpy(out + x * bpp, top + 2 * x * bpp, bpp);
-		return;
-	}
-	for (NSUInteger x = 0; x < w; x++) {
-		const uint8_t *a = top + 8 * x;
-		const uint8_t *b = bottom + 8 * x;
-		uint8_t *pixel = out + 4 * x;
-		for (NSUInteger c = 0; c < 4; c++) {
-			const unsigned sum = a[c] + a[right + c] + b[c] + b[right + c];
-			pixel[c] = (uint8_t)((sum + 2) / 4);
+	static float *const values = ^{
+		float *v = (float *)malloc(65536 * sizeof(float));
+		for (int h = 0; h < 65536; h++) {
+			const int e = h >> 10 & 31, m = h & 1023;
+			const float a = e == 31 ? (m ? NAN : INFINITY) : e ? ldexpf((float)(1024 + m), e - 25) : ldexpf((float)m, -24);
+			v[h] = h >> 15 ? -a : a;
 		}
+		return v;
+	}();
+	return values;
+}
+static uint16_t nearestHalf(float v)   // (ties to even)
+{
+	const uint32_t bits = floatBits(v), sign = bits >> 16 & 0x8000, a = bits & 0x7fffffff;
+	if (a >= 0x47800000)   // 65536 and more, infinity, NaN
+		return (uint16_t)(sign | (a > 0x7f800000 ? 0x7e00 : 0x7c00));
+	if (a < 0x38800000)    // under 2^-14: a multiple of 2^-24, which adding 0.5 rounds to
+		return (uint16_t)(sign | (floatBits(fabsf(v) + 0.5f) - 0x3f000000));
+	const uint32_t n = a - 0x38000000;   // the exponent's bias 15, not 127
+	return (uint16_t)(sign | (n + 0xfff + (n >> 13 & 1)) >> 13);
+}
+
+// A row of `w` pixels, each channel the average of 2x2 texels, or of a 3D texture's 2x2x2: rows[0..count) are the rows of `pw` pixels above
+// (2, or 4 of two planes). sRGB channels are averaged as they are stored.
+template <typename Channel, typename Get, typename Put>
+static void averageMipRow(void *out, const uint8_t *const rows[4], uint32_t count, NSUInteger w, NSUInteger pw, NSUInteger channels, Get get, Put put)
+{
+	const NSUInteger right = pw > 1 ? channels : 0;
+	Channel *pixel = (Channel *)out;
+	for (NSUInteger x = 0; x < w; x++)
+		for (NSUInteger c = 0; c < channels; c++) {
+			decltype(get(Channel())) sum = 0;
+			for (uint32_t r = 0; r < count; r++) {
+				const Channel *texel = (const Channel *)rows[r] + 2 * x * channels + c;
+				sum += get(texel[0]) + get(texel[right]);
+			}
+			*pixel++ = put(sum);
+		}
+}
+
+static void downsampleMipRow(uint8_t *out, const uint8_t *const rows[4], uint32_t count, NSUInteger w, NSUInteger pw, MTLPixelFormat format, uint32_t bpp)
+{
+	const int n = 2 * (int)count;
+	const float *const half = halfValues();
+	auto whole = [](auto v) { return (int)v; };
+	auto unormal = [n](int sum) { return (sum + n / 2) / n; };
+	auto snormal = [n](int sum) { return (int)lrintf((float)sum / (float)n); };
+	switch ((uint32_t)format) {
+	case 10: case 11: case 30: case 31: case 70: case 71: case 80: case 81:   // R8, RG8, RGBA8, BGRA8 unorm and their sRGB
+		return averageMipRow<uint8_t>(out, rows, count, w, pw, bpp, whole, unormal);
+	case 12: case 32: case 72:   // the same snorm
+		return averageMipRow<int8_t>(out, rows, count, w, pw, bpp, whole, snormal);
+	case 20: case 60: case 110:   // R16, RG16, RGBA16 unorm
+		return averageMipRow<uint16_t>(out, rows, count, w, pw, bpp / 2, whole, unormal);
+	case 22: case 62: case 112:
+		return averageMipRow<int16_t>(out, rows, count, w, pw, bpp / 2, whole, snormal);
+	case 25: case 65: case 115:   // R16, RG16, RGBA16 float
+	case 552: case 553: case 554: case 555:   // (extended range: kept as RGBA16 float)
+		return averageMipRow<uint16_t>(out, rows, count, w, pw, bpp / 2, [half](uint16_t h) { return half[h]; }, [n](float sum) { return nearestHalf(sum / (float)n); });
+	case 55: case 105: case 125:   // R32, RG32, RGBA32 float
+		return averageMipRow<float>(out, rows, count, w, pw, bpp / 4, [](float v) { return (double)v; }, [n](double sum) { return (float)(sum / n); });
+	case 90: case 94:   // RGB10A2, BGR10A2 unorm: three fields of 10 bits, one of 2
+		for (NSUInteger x = 0; x < w; x++) {
+			uint32_t pixel = 0;
+			for (uint32_t at = 0; at < 32; at += 10) {
+				int sum = 0;
+				for (uint32_t r = 0; r < count; r++) {
+					const uint32_t *texel = (const uint32_t *)rows[r] + 2 * x;
+					sum += (int)(texel[0] >> at & 1023) + (int)(texel[pw > 1] >> at & 1023);
+				}
+				pixel |= (uint32_t)unormal(sum) << at;
+			}
+			memcpy(out + 4 * x, &pixel, 4);
+		}
+		return;
+	case 92:   // RG11B10 float: halves without a sign and with their last 4 (blue: 5) bits cut off
+		for (NSUInteger x = 0; x < w; x++) {
+			uint32_t pixel = 0;
+			for (uint32_t c = 0; c < 3; c++) {
+				const uint32_t cut = c == 2 ? 5 : 4;
+				float sum = 0;
+				for (uint32_t r = 0; r < count; r++)
+					for (uint32_t i = 0; i < 2; i++)
+						sum += half[(((const uint32_t *)rows[r])[2 * x + (pw > 1 ? i : 0)] >> 11 * c & (0x7fffu >> cut)) << cut];
+				pixel |= (uint32_t)(nearestHalf(sum / (float)n) >> cut) << 11 * c;
+			}
+			memcpy(out + 4 * x, &pixel, 4);
+		}
+		return;
+	default:   // (integers, which Metal has no levels generated for; ponytail: RGB9E5) the first texel
+		for (NSUInteger x = 0; x < w; x++)
+			memcpy(out + x * bpp, rows[0] + 2 * x * bpp, bpp);
 	}
 }
 
@@ -4613,6 +4692,9 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 {
 	if (l < 1 || l >= _levels || _parent || _slices || _type != MTLTextureType2D || _surface || _isDepth || _samples > 1 ||
 	    bcFormat(_format) || self.bpp != 4 || _mipTailStart || _nativeMipChain)
+		return NO;
+	if (_format != MTLPixelFormatRGBA8Unorm && _format != MTLPixelFormatRGBA8Unorm_sRGB && _format != MTLPixelFormatBGRA8Unorm &&
+	    _format != MTLPixelFormatBGRA8Unorm_sRGB)   // (the kernel averages a pixel's four bytes)
 		return NO;
 
 	const NSUInteger srcRow = l == 1 ? _rowBytes : _levelRow[l - 1], dstRow = _levelRow[l];
@@ -4634,26 +4716,33 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 		return [self generateMipmapsInVram];
 
 	const uint32_t bpp = self.bpp;
-	const NSUInteger slices = MAX(_slices, (NSUInteger)1);
+	const BOOL volume = _type == MTLTextureType3D;   // (its levels' planes, each from two of the level above)
 	if ([self vramTarget]) {
-		for (NSUInteger z = 0; z < slices; z++) {
-			for (NSUInteger l = 1; l < _levels; l++) {
+		for (NSUInteger l = 1; l < _levels; l++) {
+			const NSUInteger slices = volume ? MAX(_depth >> l, (NSUInteger)1) : MAX(_slices, (NSUInteger)1);
+			for (NSUInteger z = 0; z < slices; z++) {
 				const NSUInteger w = MAX(_width >> l, (NSUInteger)1), h = MAX(_height >> l, (NSUInteger)1);
 				const NSUInteger pw = MAX(_width >> (l - 1), (NSUInteger)1), ph = MAX(_height >> (l - 1), (NSUInteger)1);
 				const NSUInteger srcRow = pw * bpp, dstRow = w * bpp;
-				RDNA4MTLTexture *prev = [self level:l - 1 slice:z], *cur = [self level:l slice:z];
-				if (!prev || !cur)
+				const NSUInteger z0 = volume ? 2 * z : z, planes = volume && (_depth >> (l - 1)) > 1 ? 2 : 1;
+				RDNA4MTLTexture *prev[2] = { [self level:l - 1 slice:z0], [self level:l - 1 slice:z0 + planes - 1] }, *cur = [self level:l slice:z];
+				if (!prev[0] || !prev[1] || !cur)
 					return rdna4Error(@"a VRAM mipmap level", 0);
-				NSMutableData *srcData = [NSMutableData dataWithLength:srcRow * ph];
+				NSMutableData *srcData = [NSMutableData dataWithLength:srcRow * ph * planes];
 				NSMutableData *dstData = [NSMutableData dataWithLength:dstRow * h];
 				if (!srcData || !dstData)
 					return rdna4Error(@"staging a VRAM mipmap generation", kIOReturnNoMemory);
-				if (NSError *err = [prev transferTarget:MTLRegionMake2D(0, 0, pw, ph) bytes:srcData.mutableBytes rowBytes:srcRow upload:NO])
-					return err;
+				for (NSUInteger p = 0; p < planes; p++)
+					if (NSError *err = [prev[p] transferTarget:MTLRegionMake2D(0, 0, pw, ph) bytes:(uint8_t *)srcData.mutableBytes + p * srcRow * ph
+					                                  rowBytes:srcRow upload:NO])
+						return err;
 				const uint8_t *src = (const uint8_t *)srcData.bytes;
 				uint8_t *dst = (uint8_t *)dstData.mutableBytes;
-				for (NSUInteger y = 0; y < h; y++)
-					downsampleMipRow(dst + y * dstRow, src + 2 * y * srcRow, src + MIN(2 * y + 1, ph - 1) * srcRow, w, pw, bpp);
+				for (NSUInteger y = 0; y < h; y++) {
+					const uint8_t *top = src + 2 * y * srcRow, *bottom = src + MIN(2 * y + 1, ph - 1) * srcRow, *second = src + srcRow * ph;
+					const uint8_t *const rows[4] = { top, bottom, second + (top - src), second + (bottom - src) };
+					downsampleMipRow(dst + y * dstRow, rows, 2 * (uint32_t)planes, w, pw, _format, bpp);
+				}
 				if (NSError *err = [cur transferTarget:MTLRegionMake2D(0, 0, w, h) bytes:dst rowBytes:dstRow upload:YES])
 					return err;
 			}
@@ -4671,11 +4760,16 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 		const NSUInteger srcRow = l == 1 ? _rowBytes : _levelRow[l - 1];
 		const NSUInteger srcSlice = l == 1 ? _slicePitch : _levelSlice[l - 1];
 		const NSUInteger dstRow = _levelRow[l];
+		const NSUInteger slices = volume ? MAX(_depth >> l, (NSUInteger)1) : MAX(_slices, (NSUInteger)1);
+		const NSUInteger next = volume && (_depth >> (l - 1)) > 1 ? srcSlice : 0;   // from a plane to the second it is averaged with
 		for (NSUInteger z = 0; z < slices; z++) {
-			const uint8_t *src = base + _levelOffset[l - 1] + z * srcSlice;
+			const uint8_t *src = base + _levelOffset[l - 1] + (volume ? 2 * z : z) * srcSlice;
 			uint8_t *dst = base + _levelOffset[l] + z * _levelSlice[l];
-			for (NSUInteger y = 0; y < h; y++)
-				downsampleMipRow(dst + y * dstRow, src + 2 * y * srcRow, src + MIN(2 * y + 1, ph - 1) * srcRow, w, pw, bpp);
+			for (NSUInteger y = 0; y < h; y++) {
+				const uint8_t *top = src + 2 * y * srcRow, *bottom = src + MIN(2 * y + 1, ph - 1) * srcRow;
+				const uint8_t *const rows[4] = { top, bottom, top + next, bottom + next };
+				downsampleMipRow(dst + y * dstRow, rows, next ? 4 : 2, w, pw, _format, bpp);
+			}
 		}
 	}
 	if (_memory.vram) {
