@@ -416,6 +416,54 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 	return id == Intrinsic::not_intrinsic ? nullptr : b.CreateIntrinsic(id, {t}, {x, b.getInt32(0)});
 }
 
+// simdgroup_matrix 8x8 load / store / init_filled / init_diag (same 32-lane Apple layout as matrixMultiplyAccumulate below:
+// lane l holds row fm = (q & 4) + ((l / 2) % 4) and columns fn, fn + 1 with q = l / 4, fn = ((q & 2) + (l & 1)) * 2).
+// Element (r, c) is at ptr[(origin.x + c) * stride.x + (origin.y + r) * stride.y].
+static Value *simdMatrixAccess(IRBuilder<> &b, CallInst *c, StringRef name, std::string &why) {
+	auto *vt = dyn_cast<FixedVectorType>(c->getType()->isVoidTy() ? c->getArgOperand(0)->getType() : c->getType());
+	if (!vt || vt->getNumElements() != 64) {
+		why = "a matrix of another shape";
+		return nullptr;
+	}
+	Type *et = vt->getElementType();
+	const StringRef op = name.drop_front(strlen("simdgroup_matrix_8x8_")).split('.').first;
+	Value *lane = b.CreateIntrinsic(Intrinsic::amdgcn_mbcnt_lo, {}, {b.getInt32(-1), b.getInt32(0)});
+	Value *q = b.CreateLShr(lane, 2);
+	Value *fm = b.CreateAdd(b.CreateAnd(q, 4), b.CreateAnd(b.CreateLShr(lane, 1), 3));
+	Value *fn = b.CreateShl(b.CreateAdd(b.CreateAnd(q, 2), b.CreateAnd(lane, 1)), 1);
+	auto at = [&](Value *v, unsigned i) { return b.CreateExtractElement(v, b.getInt64(i)); };
+	auto pair = [&](Value *e0, Value *e1) {
+		return b.CreateInsertElement(b.CreateInsertElement(Constant::getNullValue(vt), e0, b.getInt64(0)), e1, b.getInt64(1));
+	};
+	auto element = [&](Value *ptr, Value *stride, Value *origin, Value *row, Value *col) {
+		Type *i64 = b.getInt64Ty();
+		Value *x = b.CreateAdd(at(origin, 0), b.CreateZExt(col, i64)), *y = b.CreateAdd(at(origin, 1), b.CreateZExt(row, i64));
+		Value *index = b.CreateAdd(b.CreateMul(x, at(stride, 0)), b.CreateMul(y, at(stride, 1)));
+		return b.CreateGEP(et, ptr, index);
+	};
+	if (op == "init_filled")
+		return pair(c->getArgOperand(0), c->getArgOperand(0));
+	if (op == "init_diag") {
+		Value *zero = Constant::getNullValue(et), *x = c->getArgOperand(0);
+		return pair(b.CreateSelect(b.CreateICmpEQ(fm, fn), x, zero),
+		            b.CreateSelect(b.CreateICmpEQ(fm, b.CreateAdd(fn, b.getInt32(1))), x, zero));
+	}
+	if (op == "load") {
+		Value *ptr = c->getArgOperand(0), *stride = c->getArgOperand(2), *origin = c->getArgOperand(3);
+		Value *e0 = b.CreateLoad(et, element(ptr, stride, origin, fm, fn));
+		Value *e1 = b.CreateLoad(et, element(ptr, stride, origin, fm, b.CreateAdd(fn, b.getInt32(1))));
+		return pair(e0, e1);
+	}
+	if (op == "store") {
+		Value *m = c->getArgOperand(0), *ptr = c->getArgOperand(1), *stride = c->getArgOperand(3), *origin = c->getArgOperand(4);
+		b.CreateStore(at(m, 0), element(ptr, stride, origin, fm, fn));
+		b.CreateStore(at(m, 1), element(ptr, stride, origin, fm, b.CreateAdd(fn, b.getInt32(1))));
+		return ConstantInt::getTrue(b.getContext());
+	}
+	why = "not supported yet";
+	return nullptr;
+}
+
 // simdgroup_matrix_8x8_multiply_accumulate(A, B, C) = A x B + C, 8x8 matrices spread over the 32 lanes of a SIMD group: a lane's <64 x T>
 // holds its own two elements at 0 and 1 (thread_elements), row fm and columns fn, fn + 1 with fm = 4 b4 + 2 b2 + b1, fn = 4 b3 + 2 b0 for
 // lane bits b4..b0 (Apple's layout, as MLX's steel/gemm/mma.h reads it). Each lane gathers its row of A (4 lanes) and its two columns of
@@ -1774,6 +1822,13 @@ static std::string legalize(Function &k) {
 				return f->getName().str() + " is not supported yet";
 		} else if (name.starts_with("simdgroup_matrix_8x8_multiply_accumulate.")) {
 			r = gMatrixUnits ? matrixMark(b, c) : matrixMultiplyAccumulate(b, c);
+		} else if (name.starts_with("simdgroup_matrix_8x8_")) {
+			std::string why;
+			Value *m = simdMatrixAccess(b, c, name, why);
+			if (!m)
+				return f->getName().str() + ": " + why;
+			if (!c->getType()->isVoidTy())
+				r = m;
 		} else if (op.starts_with("simd_") || op == "quad_shuffle_xor" || op == "quad_broadcast") {   // (a quad's xor: index 0-3 keeps the lane in its quad)
 			r = simdOp(b, op, c);
 			if (!r)
