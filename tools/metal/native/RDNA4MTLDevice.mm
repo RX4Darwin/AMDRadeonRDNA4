@@ -5643,25 +5643,25 @@ static NSError *translateFunctionNow(id<MTLFunction> function, NSArray<id<MTLFun
 		posix_spawn_file_actions_adddup2(&actions, fds[1], 2);
 		posix_spawn_file_actions_addclose(&actions, fds[0]);
 		static char together[] = "RDNA4_AIR2AMDGPU_MRT=1", scratchOk[] = "RDNA4_ALLOW_SCRATCH=1";   // (translatorEnv)
+		static char drawScratch[] = "RDNA4_DRAW_SCRATCH=1";   // (gfxScratch; it only turns refusals into translations, so no part of the cache's key)
 		const unsigned env = translatorEnv(stage, device.gpu);
 		const bool withMrt = env & 1, withScratch = env & 2;
 		std::vector<char *> environment;
-		if (withMrt || withScratch) {
-			for (char **e = *_NSGetEnviron(); *e; e++)
-				environment.push_back(*e);
-			if (withMrt)
-				environment.push_back(together);
-			if (withScratch)
-				environment.push_back(scratchOk);
-			environment.push_back(NULL);
-		}
+		for (char **e = *_NSGetEnviron(); *e; e++)
+			environment.push_back(*e);
+		environment.push_back(drawScratch);
+		if (withMrt)
+			environment.push_back(together);
+		if (withScratch)
+			environment.push_back(scratchOk);
+		environment.push_back(NULL);
 		// Without the app's exception ports: a translator that crashes is a function that did not translate, not the app's crash. A
 		// child inherits its parent's task exception ports, and a game's crash handler (Crashpad) took each translator abort
 		// for the game's own and the game quit seconds later (2026-12-04).
 		posix_spawnattr_t attr;
 		posix_spawnattr_init(&attr);
 		posix_spawnattr_setexceptionports_np(&attr, EXC_MASK_ALL, MACH_PORT_NULL, EXCEPTION_DEFAULT, THREAD_STATE_NONE);
-		started = !posix_spawn(&pid, argv[0], &actions, &attr, (char *const *)argv, environment.empty() ? *_NSGetEnviron() : environment.data());
+		started = !posix_spawn(&pid, argv[0], &actions, &attr, (char *const *)argv, environment.data());
 		posix_spawnattr_destroy(&attr);
 		posix_spawn_file_actions_destroy(&actions);
 		close(fds[1]);
@@ -12720,8 +12720,9 @@ static inline BOOL skipBatchRingsOn(void)
 	}
 }
 
-// A wave's slot in the draws' scratch ring: 64 lanes of 256 bytes (an odd count of 256s spreads the channels)
+// A wave's slot in the draws' scratch ring: 32 lanes (every draw shader is waves of 32) of 520 bytes (an odd count of 256s spreads the channels)
 static const uint32_t kGfxScratchWaveBytes = (16u << 10) | 256u;
+static_assert(32 * RDNA4_MTLC_DRAW_SCRATCH == kGfxScratchWaveBytes, "what the translator lets a lane use is what a slot holds");
 
 // (work queue) The draws' scratch ring, as radeonsi's for gfx11+: SPI_TMPRING_SIZE's WAVES per shader engine (32 a CU, 64 CUs, over 4
 // engines) and WAVESIZE in 256-byte units, the ring sized for 8 engines; *tmpring its value, 0 when there is none. A fragment shader that
@@ -14340,7 +14341,7 @@ enum { kCopyLayouts = 2 * kSlots };
 	                      ? (skipBatchRingsOn() && _batchCount > 0 && _batchRingsSet ? 1 : 0)
 	                      : (_overlapRun ? 2 : (skipBatchRingsOn() && _batchCount > 0 && _batchRingsSet ? 1 : 0));
 	// a shader with scratch (SCRATCH_EN in either stage's RSRC2): the ring set first (SPI_TMPRING_SIZE, SPI_GFX_SCRATCH_BASE_LO, _HI).
-	// One whose lanes need more than the ring's slot holds for a wave of 64 is refused: it would write into the next wave's.
+	// One whose lanes need more than the ring's slot holds for a wave is refused: it would write into the next wave's.
 	const BOOL scratchUsed = (vs[4] | ps[4]) & 1;
 	// A continuation: a draw in a run whose state is the last draw's in this batch, nothing queued between them (_queuedSeq), emits only the
 	// dynamic part of its packets and its fence; the registers still hold the rest. Its key is everything the full stream is made of but those:
@@ -14401,9 +14402,9 @@ enum { kCopyLayouts = 2 * kSlots };
 	if (overlap && (total + 16 > RDNA4_TRIRUN_PAGE / 4 || !overlapStream(ib, total, overlapMode)))   // (the run's end barrier fits behind it)
 		return rdna4Error([NSString stringWithFormat:@"a draw's stream of %u dwords cannot overlap", total], 0);
 
-	if (scratchUsed && 64ull * p.scratchBytes > kGfxScratchWaveBytes)
+	if (scratchUsed && p.scratchBytes > RDNA4_MTLC_DRAW_SCRATCH)
 		return rdna4Error([NSString stringWithFormat:@"%@: %u bytes of scratch a lane, more than the ring's %u", p.names, p.scratchBytes,
-		                                             kGfxScratchWaveBytes / 64], 0);
+		                                             RDNA4_MTLC_DRAW_SCRATCH], 0);
 
 	uint32_t tmpring = 0;
 	const uint64_t scratch = scratchUsed && total + 5 + 16 <= RDNA4_TRIRUN_PAGE / 4 ? [self gfxScratch:&tmpring] : 0;
