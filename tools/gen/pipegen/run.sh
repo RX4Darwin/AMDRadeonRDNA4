@@ -135,6 +135,7 @@ fi
 # stream, the link trained against the simulated sink that needs no lane adjustment.
 table() {
 	out=$1; shift
+	[ -z "${PIPEGEN_ONLY:-}" ] || [ "$out" = "$PIPEGEN_ONLY" ] || return 0   # (one table alone: PIPEGEN_ONLY=<file>)
 	pre=""
 	if [ "$1" = dplink ]; then pre="$1 $2 $3 $4"; shift 4; fi
 	if [ "$1" = dsc ]; then pre="$pre $1"; shift; fi

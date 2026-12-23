@@ -81,6 +81,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **HDR no longer slows games to a quarter.** With HDR on, WindowServer draws each frame into an 8-byte-a-pixel surface first, which
   the driver kept in the Mac's memory and waited for after every command buffer. It is in the card's memory now. MetalQuake at 4K60
   with HDR on goes from about 75 to 112 frames a second; with HDR off it makes about 290, as drawing the desktop in HDR costs more.
+- **100 to 180 Hz for an AOC Q24G4 at 2560x1440 (#142).** Request timings for the monitor's six modes above 60 Hz in the boot display's
+  table; 0.5.10 refused them all. Made from the EDID in the report. Host-tested only.
 - **100 and 120 Hz for an LG UltraGear+ at 3440x1440 (#132).** Request timings for its two fast DisplayPort modes in the boot
   display's table; 0.5.10 refused both. The reporter ran 120 Hz with the same timings on a build of their own. Host-tested only.
 - **Metal kernels that reread large Shared buffers run about ten times faster.** Shared memory is the Mac's, so a kernel that goes
