@@ -632,13 +632,26 @@ bool RDNA4Compute::logPreviousTrail(char *text, size_t size) {
 // Bring-up thread
 // ---------------------------------------------------------------------------
 
+// Whether the NVRAM driver is up: the platform expert publishes this resource when it registers. Before that a forced sync (trail) never returned.
+static bool nvramReady() {
+	IOService *resources = IOService::getResourceService();
+	OSObject *there = resources ? resources->copyProperty("IONVRAM") : nullptr;
+	const bool ready = there != nullptr;
+	OSSafeReleaseNULL(there);
+	return ready;
+}
+
 void RDNA4Compute::threadMain(void *arg, wait_result_t) {
-	uint32_t pvgpu = 0;
+	uint32_t pvgpu = 0, accel = 0, ms = 0;
 
 	// Let the desktop come up first: nothing below is on its path. With the paravirtual GPU it is: WindowServer's first frames (the boot's
 	// progress bar) waited for the graphics ring, a second and more. Its test boot is known once NVRAM is (asked again meanwhile).
-	for (uint32_t ms = 0; ms < 5000 && !(Trial::option("rdna4-pvgpu", pvgpu) && pvgpu); ms += 100)
+	// With our accelerator it is too: WindowServer is held until this has registered it (RDNA4Accel::waitForWindowServer), 5 s for nothing
+	// (issue 137): only NVRAM is waited for, which the steps below read and write.
+	for (; ms < 5000 && !(Trial::option("rdna4-pvgpu", pvgpu) && pvgpu) &&
+	       !(nvramReady() && Trial::option("rdna4-accel", accel) && accel == 4); ms += 100)
 		IOSleep(100);
+	CLOG("bring-up starts %u ms after the attach (NVRAM %s)", ms, nvramReady() ? "ready" : "not ready");
 
 	static_cast<RDNA4Compute *>(arg)->runStages();
 	__atomic_store_n(&gBringupEnded, true, __ATOMIC_RELEASE);
@@ -1334,7 +1347,7 @@ void RDNA4Compute::gfxCapApply(uint32_t mhz) {
 // Caveat, found by testing: the NVRAM entry may not be published yet when the kext
 // starts ("Not at attach: that is before the EFI NVRAM driver has published the stored
 // variables", runStages). gfxOffPreflight logs whether the flag was readable at
-// attach; runStages repeats the check once NVRAM is up (after the 5 s wait) so a late
+// attach; runStages repeats the check once NVRAM is up (threadMain waits for it) so a late
 // flag still lifts GFXOFF before stage 2, but the stage-1 reads cannot be protected
 // then, and the log says so.
 static const char *kGfxOffKey = "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:rdna4-gfxoff";
@@ -1390,8 +1403,10 @@ void RDNA4Compute::gfxOffPreflight(bool attach) {
 	CLOG("gfxoff: the previous boot may have left GFXOFF allowed: DisallowGfxOff before any GC access%s",
 	     attach ? "" : " (too late for the stage-1 survey reads, which were unguarded)");
 	uint32_t ret = 0, resp = 0;
+	// An unanswered one is waited for 100 ms more, not smuSend's 2 s: an SMU without firmware (every boot since its reset) answers only
+	// after stage 3 has loaded it, and three such waits cost each boot 6.3 s (issue 137).
 	for (int attempt = 0; attempt < 2 && resp != kSmuRespOk; attempt++)
-		resp = smuSend(kSmuMsgDisallowGfxOff, 0, ret, 100);
+		resp = smuSend(kSmuMsgDisallowGfxOff, 0, ret, 100, 100);
 	if (resp == kSmuRespOk) {
 		// The flag is left set: written here (attach, before NVRAM is published) the forced sync never returned and the
 		// bring-up never ran (card, 2026-11-25). A set flag costs the next boot one DisallowGfxOff; the Allow writes it again.

@@ -5,6 +5,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.5.10 (on `next`, no number yet)
 
+- **The login screen comes up to 11 seconds sooner (#137, reported by @LuisFellp).** Two waits at boot are gone. The driver asked the
+  card's power controller to keep the graphics block on before that controller had its firmware, and waited 6 s for answers that
+  could not come. It also slept 5 s before starting the card, which was meant for a desktop that did not need the driver yet;
+  WindowServer waits for it now. It starts as soon as NVRAM can be read, after 5 s at the latest. Not run on a card yet.
 - **A texture let go of right after a blit no longer hangs the card.** Mip levels made on the card, and rows copied from a buffer into
   a texture in the Mac's memory, were recorded by address only: when the app freed the texture (or the buffer) before they ran, the
   card read memory that was gone and never came back. One Mixxx launch hung so. Both are now kept until the work is done. Found by
