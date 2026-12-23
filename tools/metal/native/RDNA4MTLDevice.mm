@@ -1903,10 +1903,11 @@ static BOOL isTargetFormat(MTLPixelFormat f)
 @property (readonly) IOSurfaceRef surface;
 @property (readonly) BOOL drawn;       // (work queue) bytes drawn in VRAM are not written back yet
 @property (readonly) BOOL presented;   // the kext presents it from VRAM (WindowServer's), or WindowServer reads it there (an app's)
-@property (readonly) BOOL scanoutName; // WindowServer's internal CoreDisplay Scanout staging surface (kept idle-written only)
+@property (readonly) BOOL coreDisplayOwn;   // a surface only CoreDisplay itself uses: written back when idle only
 - (void)cpuTouched;                   // the CPU may have written the surface: filled again before the next use
 @end
 static RDNA4Held *heldFor(IOSurfaceRef surface, BOOL make, RDNA4MTLDevice *device, RDNA4MTLBuffer *host);
+static BOOL coreDisplayOwn(IOSurfaceRef surface);
 static BOOL isWindowServer(void);
 static BOOL appHeld(void);
 static BOOL heldOn(void);
@@ -3305,7 +3306,10 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 		CFRelease(surface);   // the import holds it
 		_rowBytes = bpr;
 		// a target of WindowServer's (its displays' frames, the menu bars: made as render targets; the apps' windows it only reads)
-		if (_memory && !planar && _fm->bpp == 4 && (d.usage & MTLTextureUsageRenderTarget) && bytes >= (1u << 20))
+		// With HDR on, the 8-byte surface each frame is drawn into before its conversion to the display's format too ("CoreDisplay Assembly"):
+		// in host memory, WindowServer's draws took 4 ms a submission instead of 1 and drained the card after each
+		if (_memory && !planar && bytes >= (1u << 20) &&
+		    (_fm->bpp == 4 ? (d.usage & MTLTextureUsageRenderTarget) != 0 : _fm->bpp == 8 && isWindowServer() && coreDisplayOwn(surface)))
 			_held = heldFor(surface, YES, device, _memory);
 		else if (_memory && !planar && _fm->bpp == 4 && bytes >= (1u << 20) && heldOn() && !heldFor(surface, NO, nil, nil))
 			_shared = sharedFor(surface, device, bytes);   // (not one of WindowServer's own frames: an app's, maybe in its VRAM)
@@ -6119,6 +6123,15 @@ static void deviceIdle(RDNA4MTLDevice *device)
 }
 
 
+// Whether `surface` is one that CoreDisplay makes for itself in WindowServer, by its name: "CoreDisplay Scanout" (staging frames that are not
+// the kext's scanout sources) or "CoreDisplay Assembly" (an HDR frame before its conversion)
+static BOOL coreDisplayOwn(IOSurfaceRef surface)
+{
+	id name = CFBridgingRelease(IOSurfaceCopyValue(surface, CFSTR("IOSurfaceName")));
+
+	return [name isKindOfClass:[NSString class]] && ([name isEqualToString:@"CoreDisplay Scanout"] || [name isEqualToString:@"CoreDisplay Assembly"]);
+}
+
 @implementation RDNA4Held {
 	RDNA4MTLDevice *_device;
 	RDNA4MTLBuffer *_host;   // the surface's import (its GPU address: what is copied from and into)
@@ -6132,7 +6145,7 @@ static void deviceIdle(RDNA4MTLDevice *device)
 	std::atomic<bool> _valid;
 	BOOL _presented;   // the kext presents the surface's frames from _vram (rdna4_present_source; an app's: shares them, rdna4_share_source)
 	uint32_t _presentedSeed;
-	BOOL _scanoutName; // IOSurfaceName == "CoreDisplay Scanout" (staging scanout buffers not registered as kext scanout sources)
+	BOOL _coreDisplayOwn;   // (coreDisplayOwn)
 }
 
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device surface:(IOSurfaceRef)surface host:(RDNA4MTLBuffer *)host
@@ -6146,8 +6159,7 @@ static void deviceIdle(RDNA4MTLDevice *device)
 		return nil;
 	}
 	_device = device, _host = host, _surface = surface;
-	id name = CFBridgingRelease(IOSurfaceCopyValue(surface, CFSTR("IOSurfaceName")));
-	_scanoutName = [name isKindOfClass:[NSString class]] && [(NSString *)name isEqualToString:@"CoreDisplay Scanout"];
+	_coreDisplayOwn = coreDisplayOwn(surface);
 	return self;
 }
 
@@ -6165,7 +6177,7 @@ static void deviceIdle(RDNA4MTLDevice *device)
 - (uint32_t)surfaceID { return IOSurfaceGetID(_surface); }
 - (IOSurfaceRef)surface { return _surface; }
 - (BOOL)presented { return _presented; }
-- (BOOL)scanoutName { return _scanoutName; }
+- (BOOL)coreDisplayOwn { return _coreDisplayOwn; }
 
 // The kext presents the surface's frames from the VRAM copy, or from the surface's memory again.
 - (void)present:(BOOL)on
@@ -6586,7 +6598,7 @@ static NSArray<RDNA4Held *> *heldReadElsewhere(void)
 	BOOL checked = NO;
 	NSMutableArray<RDNA4Held *> *out = [NSMutableArray array];
 	for (RDNA4Held *h in all) {
-		if (heldOn() && skipScanoutName && h.scanoutName)
+		if (heldOn() && skipScanoutName && h.coreDisplayOwn)
 			continue;
 		if (!checked) {
 			checked = YES;
