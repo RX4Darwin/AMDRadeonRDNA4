@@ -6253,7 +6253,12 @@ typedef struct {
 	uint32_t depthOnly;                 // the pass has no colour attachment: drawn into a stand-in (standInFor:), colour not written
 	uint32_t provokingLast;             // flat inputs from a primitive's last vertex, not its first (setProvokingVertexMode:)
 	uint32_t textureMask[2];            // per stage, bit n: textures[stage][n] holds a T# (the others are not zeroed: DrawStep)
+	uint64_t visibility;                // a counting draw's record (kVisibilityRecord bytes), 0: not counted
 } RDNA4Draw;
+
+// A counting draw's record: each render backend's samples passed before and after it, 8 bytes each, bit 63 set once written
+// (PIXEL_PIPE_STAT_DUMP, as RADV's occlusion queries)
+enum { kVisibilityBackends = 16, kVisibilityRecord = 16 * kVisibilityBackends };
 
 // The other targets of a draw into several colour attachments at once (a pipeline with mrtExports), by attachment 1-7; nil: none there.
 typedef struct {
@@ -8517,6 +8522,13 @@ struct DrawStep {
 	}
 };
 
+// A counting draw's records, one for each run of it (a layered one's layers), and where its samples are added (no records: an offset set)
+struct VisibleDraws {
+	id<MTLBuffer> records;
+	NSUInteger first, runs, offset;
+	bool counting;
+};
+
 // The recorded draws' memory, kept for the next ones, the last freed first: 10,000 draws of 3.6 KB made and freed a command buffer had
 // malloc give the pages back and fault them in again. Draws are recorded on one thread while another gives finished ones back: those go
 // onto a list of their own without a lock, which the recording side takes whole when its own is empty. At most 2 x kSteps (60 MB) kept.
@@ -8575,6 +8587,10 @@ template <typename T> struct StepPool {
 	uint64_t _addresses[2][kTableBuffers];
 	uint32_t _vertexStrides[kTableBuffers];
 	id<MTLBuffer> _visibility;   // the pass's visibilityResultBuffer
+	MTLVisibilityResultMode _visibleMode;
+	NSUInteger _visibleOffset, _recordsUsed;
+	id<MTLBuffer> _records;      // the counting draws' records, the last chunk of them
+	std::vector<VisibleDraws> _counted;
 	__unsafe_unretained id<MTLBuffer> _bound[2][kTableBuffers];   // (these and the textures kept by the command buffer: hold:)
 	id<MTLBuffer> _indirect;   // (record:, while an indirect draw is recorded) where its arguments are, at _indirectOffset
 	NSUInteger _indirectOffset;
@@ -8904,22 +8920,76 @@ template <typename T> struct StepPool {
 - (void)popDebugGroup { }
 - (void)insertDebugSignpost:(NSString *)name { }
 
-// ponytail: no occlusion counters: a query answers "visible" (boolean 1, counting the viewport's pixels), so occlusion culling culls nothing
-// and nothing vanishes; real counts need the colour block's ZPASS_DONE counters around each query
+// The draws after it count their samples into the pass's visibilityResultBuffer at `offset` (countVisible)
 - (void)setVisibilityResultMode:(MTLVisibilityResultMode)mode offset:(NSUInteger)offset
 {
-	__unsafe_unretained id<MTLBuffer> b = _visibility;
-	if (mode == MTLVisibilityResultModeDisabled || !b || offset + 8 > b.length)
-		return;
-	const uint64_t value = mode == MTLVisibilityResultModeBoolean ? 1 : (uint64_t)_viewport.width * (uint64_t)_viewport.height;
-	[_commandBuffer hold:b];
-	[_commandBuffer recordDraw:^NSError * {
-		if ([(id)b isKindOfClass:[RDNA4MTLBuffer class]] && ((RDNA4MTLBuffer *)b).vram) {
-			const kern_return_t kr = [(RDNA4MTLBuffer *)b writeVramAt:offset from:&value length:8];
-			return kr ? rdna4Error(@"writing a visibility result", kr) : nil;
+	_visibleMode = _visibility && offset + 8 <= _visibility.length ? mode : MTLVisibilityResultModeDisabled;
+	_visibleOffset = offset;
+	if (_visibleMode != MTLVisibilityResultModeDisabled)   // (written without a draw too: 0)
+		_counted.push_back({ nil, 0, 0, offset, mode == MTLVisibilityResultModeCounting });
+}
+
+// `n` zeroed records for a draw that counts, one a run of it, and noted for countVisible; 0: it does not count, or there is no memory
+- (uint64_t)visibilityRecords:(NSUInteger)n
+{
+	enum { kChunk = 64 * 1024 };
+	const NSUInteger bytes = n * kVisibilityRecord;
+	if (_visibleMode == MTLVisibilityResultModeDisabled)
+		return 0;
+	if (!_records || _recordsUsed + bytes > _records.length) {
+		_records = [self.device newBufferWithLength:MAX(bytes, (NSUInteger)kChunk) options:MTLResourceStorageModeShared];
+		_recordsUsed = 0;
+		if (!cpuOf(_records) || !_records.gpuAddress) {
+			_records = nil;
+			RLOG(@"RDNA4MTL: no memory for a visibility result's counters: the draw is not counted");
+			return 0;
 		}
-		if (cpuOf(b))
-			memcpy((uint8_t *)cpuOf(b) + offset, &value, 8);
+		memset(cpuOf(_records), 0, _records.length);
+		[_commandBuffer hold:_records];
+	}
+	_counted.push_back({ _records, _recordsUsed, n, _visibleOffset, _visibleMode == MTLVisibilityResultModeCounting });
+	_recordsUsed += bytes;
+	return _records.gpuAddress + _recordsUsed - bytes;
+}
+
+// The pass's visibility results, once its draws ran: at each offset set, the samples its draws passed (a boolean: 1 if any). ponytail: the
+// encoders of a parallel one that share an offset each write their own sum; MTLVisibilityResultTypeAccumulate starts from 0 too
+- (void)countVisible
+{
+	if (_counted.empty())
+		return;
+	id<MTLBuffer> results = _visibility;
+	const auto counted = std::make_shared<std::vector<VisibleDraws>>(std::move(_counted));
+	_counted.clear();
+	_records = nil;
+	[_commandBuffer hold:results];
+	[_commandBuffer record:^NSError * {
+		std::map<NSUInteger, std::pair<uint64_t, bool>> sums;   // by offset: the samples, whether they are to be counted
+		for (const VisibleDraws &v : *counted) {
+			auto &sum = sums[v.offset];
+			sum.second = v.counting;
+			const volatile uint64_t *at = (const volatile uint64_t *)((const uint8_t *)cpuOf(v.records) + v.first);
+			for (NSUInteger i = 0; i < v.runs * kVisibilityBackends; i++, at += 2) {
+				const uint64_t start = at[0], written = 1ull << 63;
+				uint64_t end = at[1];
+				// (the counters at the end can land some microseconds behind the draw's fence: waited for, 2 ms at most)
+				for (const uint64_t t0 = nowUs(); (start & written) && !(end & written) && nowUs() - t0 < 2000;)
+					end = at[1];
+				if ((start & end & written) && end >= start)
+					sum.first += end - start;
+			}
+		}
+		for (const auto &[offset, sum] : sums) {
+			const uint64_t value = sum.second ? sum.first : sum.first != 0;
+			if ([(id)results isKindOfClass:[RDNA4MTLBuffer class]] && ((RDNA4MTLBuffer *)results).vram) {
+				if (const kern_return_t kr = [(RDNA4MTLBuffer *)results writeVramAt:offset from:&value length:8])
+					return rdna4Error(@"writing a visibility result", kr);
+			} else if (cpuOf(results)) {
+				memcpy((uint8_t *)cpuOf(results) + offset, &value, 8);
+			} else {
+				return rdna4Error(@"a visibility result buffer the CPU does not reach", 0);
+			}
+		}
 		return nil;
 	}];
 }
@@ -9291,6 +9361,7 @@ template <typename T> struct StepPool {
 			d.depthOnly = 1;
 			[_commandBuffer hold:target];
 		}
+		d.visibility = [self visibilityRecords:MAX(layers, (NSUInteger)1) * MAX(viewports.size(), (size_t)1)];
 		memcpy(d.covered, d.scissor, sizeof d.covered);
 		if (!viewports.empty())   // (their union: anywhere)
 			d.covered[0] = d.covered[1] = 0, d.covered[2] = (uint32_t)target.width, d.covered[3] = (uint32_t)target.height;
@@ -9505,9 +9576,11 @@ template <typename T> struct StepPool {
 				NSArray *of = layerOf ? layerOf[k] : nil;
 				return [of isKindOfClass:[NSArray class]] ? [(RDNA4MTLTexture *)of[0] level:[of[1] unsignedIntegerValue] slice:[of[2] unsignedIntegerValue] + l] : plain;
 			};
+			const uint64_t visibility = dd.visibility;
 			const NSUInteger runs = MAX(layers, (NSUInteger)1);
 			for (NSUInteger run = 0; run < runs * MAX(viewports.size(), (size_t)1) && !why; run++) {
 				const NSUInteger l = run % runs, v = run / runs;
+				dd.visibility = visibility ? visibility + run * kVisibilityRecord : 0;
 				dd.layer = layers ? (uint32_t)l + 1 : 0;
 				if (!viewports.empty()) {
 					dd.viewportIndex = (uint32_t)v + 1;
@@ -9550,6 +9623,7 @@ template <typename T> struct StepPool {
 				for (NSUInteger i = 0; i < more.count && !why && !together; i++) {
 					RDNA4Draw again = dd;
 					again.attachment = more[i].unsignedIntValue;
+					again.visibility = 0;   // (the same samples: counted once)
 					if (again.depthGpu && again.depthWrite)
 						again.depthCompare = MTLCompareFunctionEqual, again.depthWrite = 0;
 					again.stencilWriteMask = 0;
@@ -9586,6 +9660,7 @@ template <typename T> struct StepPool {
 {
 	RDNA4MTLCommandBuffer *cb = _commandBuffer;
 	RDNA4MTLDevice *device = (RDNA4MTLDevice *)cb.device;
+	[self countVisible];
 	for (NSUInteger i = 0; i < 8; i++) {
 		RDNA4MTLTexture *ms = _targets[i], *dst = _resolveTo[i];
 		if (!dst || (_store[i] != MTLStoreActionMultisampleResolve && _store[i] != MTLStoreActionStoreAndMultisampleResolve))
@@ -14734,7 +14809,8 @@ enum { kCopyLayouts = 2 * kSlots };
 	// flush caches and drain behind every draw. Switching target/depth/stencil ends the run with a barrier, as does batch end. RDNA4_OVERLAP=0 or 1 decides.
 	static const char *const overlapEnv = getenv("RDNA4_OVERLAP");
 	// (A shader that writes memory or reads colour attachment 0 via framebuffer fetch is not in a run: draws after it need its output flushed.)
-	const BOOL overlap = (overlapEnv ? atoi(overlapEnv) == 1 : YES) && !((p.vs[7] | p.ps[7]) >> 17 & 1);
+	// (Nor is a counting draw: overlapStream takes one EVENT_WRITE. ponytail: so each waits for the one before it.)
+	const BOOL overlap = (overlapEnv ? atoi(overlapEnv) == 1 : YES) && !((p.vs[7] | p.ps[7]) >> 17 & 1) && !d->visibility;
 	bool moved = t.gpuBase != _runColour[0];
 	for (uint32_t k = 1; k < exports; k++)
 		moved |= other[k] && other[k].gpuBase != _runColour[k];
@@ -14997,6 +15073,14 @@ enum { kCopyLayouts = 2 * kSlots };
 		PUT(0xc0016900u), PUT(0x1e0 + k), PUT(control[k]);
 		PUT(0xc0016900u), PUT(0x1d8 + k), PUT(opt[k]);
 	}
+	// A counting draw: DB_COUNT_CONTROL PERFECT_ZPASS_COUNTS, DISABLE_CONSERVATIVE_ZPASS_COUNTS, ZPASS_ENABLE, SLICE_EVEN_ENABLE and
+	// SLICE_ODD_ENABLE (RADV's radv_emit_occlusion_query_state), and the counters before and after it: EVENT_WRITE PIXEL_PIPE_STAT_DUMP,
+	// EVENT_INDEX 1
+	auto dumpSamples = [&](uint64_t to) { PUT(0xc0024600u), PUT(57u | 1u << 8), PUT((uint32_t)to), PUT((uint32_t)(to >> 32)); };
+	if (d->visibility) {
+		PUT(0xc0016900u), PUT(0x018), PUT(0x11000106u);
+		dumpSamples(d->visibility);
+	}
 	for (uint32_t pass = 0; pass < (split || besideAlpha ? 2u : 1u); pass++) {
 		if (pass) {   // the alpha pass
 			const uint32_t regs[3][2] = { { 0x1e0, alphaPass.control }, { 0x1d8, alphaPass.opt }, { 0x214, (split ? mask & 8 : 0) | besideAlpha } };
@@ -15019,6 +15103,10 @@ enum { kCopyLayouts = 2 * kSlots };
 			PUT(0xc0042700u), PUT(d->count), PUT((uint32_t)d->indexGpu), PUT((uint32_t)(d->indexGpu >> 32)), PUT(d->count), PUT(0);
 		else
 			PUT(0xc0012d00u), PUT(d->count), PUT(2);
+		if (!pass && d->visibility) {   // (the alpha pass covers the same samples)
+			dumpSamples(d->visibility + 8);
+			PUT(0xc0016900u), PUT(0x018), PUT(4);   // DB_COUNT_CONTROL as the stream has it
+		}
 	}
 #undef PUT
 	const int overlapMode = needLeading
