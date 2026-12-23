@@ -2119,6 +2119,7 @@ static BOOL isTargetFormat(MTLPixelFormat f)
 	switch (f) {
 	case 70: case 71: case 80: case 81: case 115: case 110: case 65: case 10: case 25: case 90: case 94: case 103: case 104: case 63: case 53:
 	case 55: case 105: case 125: case 92: case 30: case 13: case 12: case 32: case 72: case 22: case 62: case 112:
+	case 20: case 60: case 1: case 33: case 73: case 23: case 113: case 123: case 91: case 14: case 34: case 74: case 24: case 64: case 114: case 124: case 54:
 		return YES;
 	default: return NO;
 	}
@@ -4695,8 +4696,9 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 // RGBA16Snorm as four 16-bit values).
 // ponytail: a CPU fill; a GPU clear when it shows in a profile.
 // A clear colour as the texture's pixel (8 bytes: a 4-byte pixel twice).
-- (uint64_t)pixelFor:(MTLClearColor)c
+- (uint64_t)pixelFor:(MTLClearColor)c exact:(BOOL *)exact
 {
+	*exact = YES;
 	const double ch[4] = { c.red, c.green, c.blue, c.alpha };
 	uint64_t bits[4];
 	memcpy(bits, ch, sizeof bits);
@@ -4705,10 +4707,15 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 		px = doubleAsHalf(bits[0]) | doubleAsHalf(bits[1]) << 16 | (uint64_t)doubleAsHalf(bits[2]) << 32 | (uint64_t)doubleAsHalf(bits[3]) << 48;
 	else if (_format == MTLPixelFormatRGBA16Snorm)
 		px = snormN(bits[0], 16) | (uint64_t)snormN(bits[1], 16) << 16 | (uint64_t)snormN(bits[2], 16) << 32 | (uint64_t)snormN(bits[3], 16) << 48;
-	else {
+	else if (_format == MTLPixelFormatRGBA16Unorm)
+		px = unormN(bits[0], 16) | (uint64_t)unormN(bits[1], 16) << 16 | (uint64_t)unormN(bits[2], 16) << 32 | (uint64_t)unormN(bits[3], 16) << 48;
+	else if (_format == MTLPixelFormatRGBA16Uint || _format == MTLPixelFormatRGBA16Sint) {
+		const double low = _format == MTLPixelFormatRGBA16Sint ? -32768 : 0, top = _format == MTLPixelFormatRGBA16Sint ? 32767 : 65535;
+		for (int k = 0; k < 4; k++)
+			px |= (uint64_t)(uint16_t)(int32_t)fmin(fmax(ch[k], low), top) << 16 * k;
+	} else {
 		uint32_t pattern = 0;
-		if (!clearPattern((uint32_t)_format, bits, pattern))
-			RLOG(@"RDNA4MTL: a clear of a format %lu target to (%g %g %g %g): cleared to zero", (unsigned long)_format, c.red, c.green, c.blue, c.alpha);
+		*exact = clearPattern((uint32_t)_format, bits, pattern);
 		px = pattern | (uint64_t)pattern << 32;
 	}
 	return px;
@@ -4717,9 +4724,12 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 - (BOOL)fillFor:(MTLClearColor)c pattern:(uint32_t *)pattern bytes:(uint64_t *)bytes
 {
 	const uint32_t bpp = self.bpp;
-	const uint64_t px = [self pixelFor:c];
+	if (bpp > 8)
+		return NO;
+	BOOL exact;
+	const uint64_t px = [self pixelFor:c exact:&exact];
 	// (1- and 2-byte pixels: clearPattern repeats the pixel through the 32 bits)
-	if ((_type != MTLTextureType2D && _samples < 2) || !_fm || (bpp != 1 && bpp != 2 && bpp != 4 && bpp != 8) || (uint32_t)px != (uint32_t)(px >> 32) ||
+	if (!exact || (_type != MTLTextureType2D && _samples < 2) || !_fm || (bpp != 1 && bpp != 2 && bpp != 4 && bpp != 8) || (uint32_t)px != (uint32_t)(px >> 32) ||
 	    (self.gpuBase & 3))
 		return NO;
 	*pattern = (uint32_t)px;
@@ -4735,7 +4745,10 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 		return;
 	}
 	[self wroteAll];
-	const uint64_t px = [self pixelFor:c];
+	BOOL exact;
+	const uint64_t px = [self pixelFor:c exact:&exact];
+	if (!exact)
+		RLOG(@"RDNA4MTL: a clear of a format %lu target to (%g %g %g %g): cleared to zero", (unsigned long)_format, c.red, c.green, c.blue, c.alpha);
 	const uint32_t bpp = self.bpp;
 	uint8_t one[16];
 	for (uint32_t i = 0; i < bpp; i++)
@@ -7089,7 +7102,8 @@ static id<MTLRenderPipelineState> clearPipeline(RDNA4MTLDevice *device, MTLPixel
 	id<MTLLibrary> library = bundleLibrary(device);
 	MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
 	d.vertexFunction = [library newFunctionWithName:@"rdna4_clear_vertex"];
-	d.fragmentFunction = [library newFunctionWithName:[NSString stringWithFormat:@"rdna4_clear_fragment%lu", (unsigned long)attachment]];
+	d.fragmentFunction = [library newFunctionWithName:[NSString stringWithFormat:integerFormat(format) ? @"rdna4_clear_integer%lu" : @"rdna4_clear_fragment%lu",
+	                                                                             (unsigned long)attachment]];
 	d.colorAttachments[attachment].pixelFormat = format;
 	d.rasterSampleCount = MAX(samples, (NSUInteger)1);
 	NSError *error = nil;
@@ -7102,7 +7116,7 @@ static id<MTLRenderPipelineState> clearPipeline(RDNA4MTLDevice *device, MTLPixel
 	return p;
 }
 
-// Integer colour formats (a float4 fragment output does not clear them): R8, R16, RG8, R32, RG16, RGBA8, RGB10A2, RG32, RGBA16, RGBA32 Uint/Sint.
+// Integer colour formats (cleared by rdna4_clear_integer<n>, not by a float4 fragment output): R8, R16, RG8, R32, RG16, RGBA8, RGB10A2, RG32, RGBA16, RGBA32 Uint/Sint.
 static BOOL integerFormat(MTLPixelFormat f)
 {
 	switch (f) {
@@ -8301,6 +8315,7 @@ template <typename T> struct StepPool {
 	// whose vertex shader writes [[render_target_array_index]] draws once into each layer (RDNA4_MTLC_TABLE_LAYER)
 	RDNA4MTLTexture *_layered[8];
 	NSUInteger _layeredLevel[8], _layerCount;
+	NSUInteger _layerBase[8];   // the attachment's slice: layer l of the pass is its slice _layerBase + l
 	DrawStep *_lastStep;   // its last recorded draw (for DrawStep::next only)
 	RDNA4MTLRenderPipeline *_pipeline;
 	uint64_t _addresses[2][kTableBuffers];
@@ -8366,6 +8381,7 @@ template <typename T> struct StepPool {
 	RDNA4MTLTexture *first = nil;
 	NSUInteger clearAt[4], drawClears = 0;   // the colour clears made by draws once the pass is set up
 	MTLClearColor clearTo[4];
+	NSArray<RDNA4MTLTexture *> *clearLayers[4];
 	for (NSUInteger i = 0; i < 8; i++) {
 		MTLRenderPassColorAttachmentDescriptor *a = pass.colorAttachments[i];
 		if (!a.texture)
@@ -8385,11 +8401,16 @@ template <typename T> struct StepPool {
 			continue;
 		[commandBuffer hold:t];   // (the draws capture it unretained)
 		NSMutableArray<RDNA4MTLTexture *> *layers = [NSMutableArray arrayWithObject:t];   // what a clear clears: a layered pass's every layer
-		if (pass.renderTargetArrayLength > 1 && a.texture.arrayLength * (a.texture.textureType == MTLTextureTypeCube ? 6 : 1) > 1) {
+		const BOOL cube = a.texture.textureType == MTLTextureTypeCube || a.texture.textureType == MTLTextureTypeCubeArray;
+		const NSUInteger slices = a.texture.arrayLength * (cube ? 6 : 1);
+		if (pass.renderTargetArrayLength > 1 && slices > 1) {
 			_layered[i] = (RDNA4MTLTexture *)a.texture, _layeredLevel[i] = a.level, _layerCount = pass.renderTargetArrayLength;
-			for (NSUInteger l = 1; l < _layerCount; l++)
-				if (RDNA4MTLTexture *layer = [_layered[i] level:a.level slice:l])
+			_layerBase[i] = a.slice;
+			for (NSUInteger l = 1; l < _layerCount && a.slice + l < slices; l++)
+				if (RDNA4MTLTexture *layer = [_layered[i] level:a.level slice:a.slice + l]) {
 					[layers addObject:layer];
+					[commandBuffer hold:layer];
+				}
 		}
 		first = first ?: t;
 		_store[i] = a.storeAction;
@@ -8407,9 +8428,10 @@ template <typename T> struct StepPool {
 		// 3 GB/s into host memory, and Mixxx's high-detail waveforms clear a 74 MB target and two of 5 MB every frame: 10 ms of the
 		// card's time a frame, more than the frame's draws (2026-11-30).
 		const BOOL fills = [t fillFor:c pattern:&pattern bytes:&bytes];
-		const BOOL draws = !integerFormat(t.pixelFormat) && i < 4 && drawClears < 4;
+		const BOOL draws = i < 4 && drawClears < 4;
 
 		if (draws && (!fills || (bytes >= kDrawClearBytes && layers.count == 1))) {
+			clearLayers[drawClears] = layers;
 			clearAt[drawClears] = i, clearTo[drawClears++] = c;   // a draw once the pass is set up (below)
 			continue;
 		}
@@ -8475,17 +8497,26 @@ template <typename T> struct StepPool {
 		const MTLClearColor c = clearTo[k];
 		id<MTLRenderPipelineState> p = clearPipeline((RDNA4MTLDevice *)commandBuffer.device, t.pixelFormat, t.samples, clearAt[k]);
 		if (!p) {
-			[commandBuffer record:^NSError * {
-				[t clearTo:c];
-				[commandBuffer drewInto:t];
-				return nil;
-			}];
+			for (RDNA4MTLTexture *layer in clearLayers[k])
+				[commandBuffer record:^NSError * {
+					[layer clearTo:c];
+					[commandBuffer drewInto:layer];
+					return nil;
+				}];
 			continue;
 		}
 		const float colour[4] = { (float)c.red, (float)c.green, (float)c.blue, (float)c.alpha };
+		const double channels[4] = { c.red, c.green, c.blue, c.alpha };
+		uint32_t whole[4];   // an integer target's, signed or not, as its bits
+		for (int i = 0; i < 4; i++)
+			whole[i] = channels[i] < 0 ? (uint32_t)(int32_t)fmax(channels[i], INT32_MIN) : (uint32_t)fmin(channels[i], UINT32_MAX);
 		[self setRenderPipelineState:p];
-		[self setFragmentBytes:colour length:sizeof colour atIndex:0];
-		[self drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+		[self setFragmentBytes:integerFormat(t.pixelFormat) ? (const void *)whole : colour length:sizeof colour atIndex:0];
+		for (RDNA4MTLTexture *layer in clearLayers[k]) {   // (each layer of a layered pass; before, the first only)
+			_targets[clearAt[k]] = layer;
+			[self drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+		}
+		_targets[clearAt[k]] = t;
 	}
 	if (drawClears) {   // as a new pass is: no pipeline, fragment buffer 0 unbound
 		_pipeline = nil;
@@ -8976,9 +9007,9 @@ template <typename T> struct StepPool {
 		std::vector<MTLScissorRect> scissors;
 		if (pipeline && (pipelineVs[7] >> 29 & 1))
 			viewports = _viewports, scissors = _scissors;
-		NSMutableArray *layerOf = layers ? [NSMutableArray arrayWithCapacity:8] : nil;   // {texture, level} of each attachment, or NSNull
+		NSMutableArray *layerOf = layers ? [NSMutableArray arrayWithCapacity:8] : nil;   // {texture, level, first slice} of each attachment, or NSNull
 		for (uint32_t k = 0; layers && k < 8; k++)
-			[layerOf addObject:_layered[k] ? @[ _layered[k], @(_layeredLevel[k]) ] : (id)[NSNull null]];
+			[layerOf addObject:_layered[k] ? @[ _layered[k], @(_layeredLevel[k]), @(_layerBase[k]) ] : (id)[NSNull null]];
 		for (uint32_t k = d.attachment + 1; k < 8; k++)
 			if ((writes >> k & 1) && [pipeline blendOf:k][9] && _targets[k]) {
 				[more ?: (more = [NSMutableArray array]) addObject:@(k)];
@@ -9202,7 +9233,7 @@ template <typename T> struct StepPool {
 			// attachment k's texture for layer l of a layered draw, else `plain`
 			auto layerTarget = [&](uint32_t k, NSUInteger l, RDNA4MTLTexture *plain) -> RDNA4MTLTexture * {
 				NSArray *of = layerOf ? layerOf[k] : nil;
-				return [of isKindOfClass:[NSArray class]] ? [(RDNA4MTLTexture *)of[0] level:[of[1] unsignedIntegerValue] slice:l] : plain;
+				return [of isKindOfClass:[NSArray class]] ? [(RDNA4MTLTexture *)of[0] level:[of[1] unsignedIntegerValue] slice:[of[2] unsignedIntegerValue] + l] : plain;
 			};
 			const NSUInteger runs = MAX(layers, (NSUInteger)1);
 			for (NSUInteger run = 0; run < runs * MAX(viewports.size(), (size_t)1) && !why; run++) {

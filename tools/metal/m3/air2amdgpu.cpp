@@ -3493,7 +3493,8 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		Type *e = vt ? vt->getElementType() : t;
 		// or 32-bit integers (WindowServer's brim_init_lpf/brim_jump_lpf on Tahoe: int2 into an RG32 integer target): their bits exported
 		// as they are, the host's SPI_SHADER_COL_FORMAT and CB format saying integer
-		return e && (e == f32 || e->isHalfTy() || e == i32) && (!vt || vt->getNumElements() <= 4);
+		// or 16-bit ones (MoltenVK's clears of RGBA8 and RGBA16 integer targets return ushort4, short4): widened (toVec4)
+		return e && (e == f32 || e->isHalfTy() || e == i32 || e->isIntegerTy(16)) && (!vt || vt->getNumElements() <= 4);
 	};
 	// (Read now: compile() below deletes the AIR function once it is inlined.)
 	bool noColour = !vertex && air->getReturnType()->isVoidTy();
@@ -3703,7 +3704,17 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	IRBuilder<> b(BasicBlock::Create(ctx, "entry", f));
 	// A value as four floats' bits (missing components 0, w 1 as Metal's vertex outputs have none) and back; for float4 the identity.
 	auto components = [](Type *t) { auto *vt = dyn_cast<FixedVectorType>(t); return vt ? vt->getNumElements() : 1u; };
-	auto toVec4 = [&](Value *v) -> Value * {
+	// (a fragment output of short is widened with its sign: an SINT target takes the 32 bits)
+	std::vector<bool> signedOut;
+	for (unsigned k = 0; outputs && k < outputs->getNumOperands(); k++) {
+		const auto *o = cast<MDNode>(outputs->getOperand(k));
+		signedOut.push_back(false);
+		for (unsigned j = 0; j + 1 < o->getNumOperands(); j++)
+			if (mdString(o, j) == "air.arg_type_name")
+				signedOut[k] = mdString(o, j + 1).rfind("short", 0) == 0;
+	}
+	auto toVec4 = [&](Value *v, int member = -1) -> Value * {
+		const bool sign = member >= 0 && static_cast<size_t>(member) < signedOut.size() && signedOut[member];
 		Value *r = ConstantVector::get({ConstantFP::get(f32, 0.0), ConstantFP::get(f32, 0.0), ConstantFP::get(f32, 0.0), ConstantFP::get(f32, 1.0)});
 		const bool vec = v->getType()->isVectorTy();
 		for (unsigned k = 0; k < components(v->getType()); k++) {
@@ -3711,7 +3722,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			if (x->getType()->isHalfTy())
 				x = b.CreateFPExt(x, f32);
 			else if (x->getType()->isIntegerTy())
-				x = b.CreateBitCast(b.CreateZExt(x, i32), f32);
+				x = b.CreateBitCast(sign ? b.CreateSExt(x, i32) : b.CreateZExt(x, i32), f32);
 			r = b.CreateInsertElement(r, x, k);
 		}
 		return r;
@@ -4007,7 +4018,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			else
 				b.CreateIntrinsic(Intrinsic::amdgcn_exp, {f32}, {b.getInt32(0), b.getInt32(0), undef, undef, undef, undef, b.getTrue(), b.getTrue()});
 		} else {
-			Value *out = toVec4(colour->getType()->isStructTy() ? b.CreateExtractValue(colour, colourMember) : colour);
+			Value *out = colour->getType()->isStructTy() ? toVec4(b.CreateExtractValue(colour, colourMember), static_cast<int>(colourMember)) : toVec4(colour, 0);
 			if (depthMember >= 0 && colour->getType()->isStructTy() && static_cast<unsigned>(depthMember) != colourMember) {
 				Value *undef = PoisonValue::get(f32);
 				b.CreateIntrinsic(Intrinsic::amdgcn_exp, {f32}, {b.getInt32(8), b.getInt32(1), b.CreateExtractValue(colour, static_cast<unsigned>(depthMember)),
@@ -4020,7 +4031,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 				Value *sel = b.CreateAlignedLoad(i32, at, Align(4));
 				for (unsigned n = 0; n < 8; n++)
 					if ((writes >> n & 1) && static_cast<unsigned>(memberOf[n]) != colourMember)
-						out = b.CreateSelect(b.CreateICmpEQ(sel, b.getInt32(n)), toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(memberOf[n]))), out);
+						out = b.CreateSelect(b.CreateICmpEQ(sel, b.getInt32(n)), toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(memberOf[n])), memberOf[n]), out);
 			}
 			{   // alpha to coverage, one sample a pixel: kept when the table's flag is 0 or the alpha is at least 0.5
 				Value *at = b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE)), PointerType::get(ctx, 4));
@@ -4049,7 +4060,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			} else if (together) {   // mrt0 .. mrtn-1; done and the valid mask on the last only
 				const unsigned targets = __builtin_popcount(together);
 				for (unsigned n = 0; n < targets; n++)
-					exportColour(n, n ? toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(memberOf[n]))) : out, n + 1 == targets);
+					exportColour(n, n ? toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(memberOf[n])), memberOf[n]) : out, n + 1 == targets);
 			} else {
 				exportColour(0, out, true);   // mrt0 (missing components 0, alpha 1)
 			}

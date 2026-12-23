@@ -15,8 +15,9 @@ static inline uint32_t unormN(uint64_t bits, uint32_t n) {
 		return 0;   // negative, zero, below 2^-(n+1) (rounds to 0; also keeps the shift below 64) or NaN with the sign set
 	if (e >= 1023)
 		return e == 0x7ff && (bits & ((1ull << 52) - 1)) ? 0 : most;   // 1 and up (NaN: 0)
-	const uint64_t m = (bits & ((1ull << 52) - 1)) | (1ull << 52);    // 53-bit significand, v = m * 2^(e - 1075)
-	const uint32_t shift = 52 + (1023 - e);
+	const uint32_t cut = n > 11 ? 8 : 0;   // (times a wider `most` the whole significand does not fit in 64 bits)
+	const uint64_t m = ((bits & ((1ull << 52) - 1)) | (1ull << 52)) >> cut;    // 53-bit significand, v = m * 2^(e - 1075 + cut)
+	const uint32_t shift = 52 - cut + (1023 - e);
 	return static_cast<uint32_t>((m * most + (1ull << (shift - 1))) >> shift);
 }
 
@@ -93,6 +94,14 @@ static inline uint32_t colourInfo(uint32_t format, bool swap) {
 	case 22: return 0x00028102u;    // R16Snorm
 	case 62: return 0x00028105u;    // RG16Snorm
 	case 112: return 0x0002810cu;   // RGBA16Snorm
+	case 20: return 0x00028002u;    // R16Unorm: 16 unorm
+	case 60: return 0x00028005u;    // RG16Unorm: 16_16 unorm
+	case 1: return 0x00029801u;     // A8Unorm: 8 unorm, COMP_SWAP ALT_REV: the export's alpha (Mesa's ac_translate_colorswap for ___X)
+	// the other integers, BLEND_BYPASS: UINT, then SINT, of 8, 8_8, 8_8_8_8, 16, 16_16, 16_16_16_16, 32_32_32_32 and 2_10_10_10
+	case 33: return 0x00030403u; case 73: return 0x0003040au; case 23: return 0x00030402u; case 113: return 0x0003040cu; case 123: return 0x0003040eu;
+	case 91: return 0x00030409u;
+	case 14: return 0x00030501u; case 34: return 0x00030503u; case 74: return 0x0003050au; case 24: return 0x00030502u; case 64: return 0x00030505u;
+	case 114: return 0x0003050cu; case 124: return 0x0003050eu;
 	default: return (swap ? 0x0002880au : 0x0002800au) | (format == 71 || format == 81 ? 6u << 8 : 0u);
 	}
 }
@@ -207,6 +216,22 @@ static inline uint32_t snormN(uint64_t bits, unsigned n) {
 	return static_cast<uint32_t>(q < 0 ? -v : v) & ((1u << n) - 1);
 }
 
+// An integer format's pixel of up to 32 bits, repeated through 32: `n` channels of `width` bits, each a whole number that fits; else false.
+static inline bool integerPattern(const uint64_t rgba[4], unsigned n, unsigned width, bool isSigned, uint32_t &pattern) {
+	const int64_t top = (int64_t(1) << (isSigned ? width - 1 : width)) - 1, low = isSigned ? -top - 1 : 0;
+	uint32_t px = 0;
+	pattern = 0;
+	for (unsigned k = 0; k < n; k++) {
+		int64_t v;
+		if (!wholeDouble(rgba[k], v) || v < low || v > top)
+			return false;
+		px |= static_cast<uint32_t>(v & ((int64_t(1) << width) - 1)) << (k * width);
+	}
+	for (unsigned at = 0; at + n * width <= 32; at += n * width)
+		pattern |= px << at;
+	return true;
+}
+
 // A clear colour (doubles' bits, R G B A) as a 32-bit pattern that fills a target of Metal pixel format `format` (0: unknown 32-bit, as
 // BGRA8) pixel by pixel; any format to zero, others false.
 static inline bool clearPattern(uint32_t format, const uint64_t rgba[4], uint32_t &pattern) {
@@ -217,6 +242,23 @@ static inline bool clearPattern(uint32_t format, const uint64_t rgba[4], uint32_
 	case 0: case 80: pattern = b | g << 8 | r << 16 | a << 24; return true;
 	case 81: pattern = kSrgbOf[b] | kSrgbOf[g] << 8 | kSrgbOf[r] << 16 | a << 24; return true;   // sRGB: the colour encoded, alpha as it is
 	case 10: pattern = r * 0x01010101u; return true;
+	case 1: pattern = a * 0x01010101u; return true;
+	case 20: pattern = unormN(rgba[0], 16) * 0x00010001u; return true;
+	case 60: pattern = unormN(rgba[0], 16) | unormN(rgba[1], 16) << 16; return true;
+	case 14: return integerPattern(rgba, 1, 8, true, pattern);
+	case 23: case 24: return integerPattern(rgba, 1, 16, format == 24, pattern);
+	case 33: case 34: return integerPattern(rgba, 2, 8, format == 34, pattern);
+	case 53: case 54: return integerPattern(rgba, 1, 32, format == 54, pattern);
+	case 64: return integerPattern(rgba, 2, 16, true, pattern);
+	case 73: case 74: return integerPattern(rgba, 4, 8, format == 74, pattern);
+	case 91: {   // RGB10A2Uint
+		uint32_t x[4];
+		for (unsigned k = 0; k < 4; k++)
+			if (!integerPattern(rgba + k, 1, k < 3 ? 10 : 2, false, x[k]))
+				return pattern = 0, false;
+		pattern = (x[0] & 1023) | (x[1] & 1023) << 10 | (x[2] & 1023) << 20 | (x[3] & 3) << 30;
+		return true;
+	}
 	case 12: pattern = snormN(rgba[0], 8) * 0x01010101u; return true;
 	case 32: pattern = (snormN(rgba[0], 8) | snormN(rgba[1], 8) << 8) * 0x00010001u; return true;
 	case 72: pattern = snormN(rgba[0], 8) | snormN(rgba[1], 8) << 8 | snormN(rgba[2], 8) << 16 | snormN(rgba[3], 8) << 24; return true;
@@ -313,7 +355,8 @@ static inline const TextureFormat *textureFormat(uint32_t metal) {
 	                                     // signed normalized (an OpenGL shader pack's normals: RGBA8 snorm the screen's size, Minecraft with Iris)
 	                                     {12, 2, 4 | 1 << 9, 1}, {32, 15, 4 | 5 << 3 | 1 << 9, 2},                                 // R8, RG8 snorm
 	                                     {72, 43, 4 | 5 << 3 | 6 << 6 | 7 << 9, 4}, {22, 8, 4 | 1 << 9, 2},                        // RGBA8, R16 snorm
-	                                     {62, 24, 4 | 5 << 3 | 1 << 9, 4}, {112, 52, 4 | 5 << 3 | 6 << 6 | 7 << 9, 8}};            // RG16, RGBA16 snorm
+	                                     {62, 24, 4 | 5 << 3 | 1 << 9, 4}, {112, 52, 4 | 5 << 3 | 6 << 6 | 7 << 9, 8},             // RG16, RGBA16 snorm
+	                                     {91, 40, 4 | 5 << 3 | 6 << 6 | 7 << 9, 4}, {93, 67, 4 | 5 << 3 | 6 << 6 | 1 << 9, 4}};    // RGB10A2 uint, RGB9E5
 	for (const TextureFormat &e : fmts)
 		if (e.metal == metal)
 			return &e;
