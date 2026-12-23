@@ -6125,6 +6125,7 @@ typedef struct {
 	uint32_t covered[4];                // what of it the draw can write: its vertices' bounds where those are known (bound:), else the scissor
 	uint32_t attachment;                // the colour attachment the draw goes into (RDNA4_MTLC_TABLE_ATTACHMENT)
 	uint32_t layer;                     // the layer + 1 of a layered pass the draw runs for, 0 all (RDNA4_MTLC_TABLE_LAYER)
+	uint32_t viewportIndex;             // the viewport + 1 of several the draw runs for, 0 all (RDNA4_MTLC_TABLE_VIEWPORT)
 	const uint32_t *levelT;             // for shaders that sample explicit levels: 7 T#s (levels 1-7) for each texture of levelMask, stage 0's
 	uint16_t levelMask[2];              // textures then stage 1's, each in ascending order (levelT NULL: none recorded)
 	const uint64_t *handles;            // for shaders that use texture handles: per stage, textures 31-127's T# slots (else NULL)
@@ -7208,8 +7209,8 @@ static BOOL integerFormat(MTLPixelFormat f)
 		    4ull * kHead + h[2] + 8ull * (h[7] & 0xffff) > _blob[k].length)
 			return rdna4Error([NSString stringWithFormat:@"%@: not a %s shader that fits its slot", fn[k].name, k ? "fragment" : "vertex"], 0);
 		// (several attachments: the PV host's choice; bit 17 writes memory, 18 dual source (vertex: picks its layer), 19 depth; the vertex
-		// stage's 30: exports a point's size)
-		if (h[7] & 0x7fff0000u & ~(k ? 0x7fff0000u : 0x40070000u))
+		// stage's 29: picks its viewport, 30: exports a point's size)
+		if (h[7] & 0x7fff0000u & ~(k ? 0x7fff0000u : 0x60070000u))
 			return rdna4Error([NSString stringWithFormat:@"%@: attributes 0x%x not supported yet", fn[k].name, h[7]], 0);
 	}
 	const uint32_t *vs = (const uint32_t *)_blob[0].bytes, *ps = (const uint32_t *)_blob[1].bytes;
@@ -8318,6 +8319,8 @@ template <typename T> struct StepPool {
 	MTLStoreAction _store[8];
 	MTLViewport _viewport;
 	MTLScissorRect _scissor;
+	std::vector<MTLViewport> _viewports;   // of setViewports:count:, setScissorRects:count: where there are several (the first is _viewport, _scissor)
+	std::vector<MTLScissorRect> _scissors;
 	BOOL _provokingLast;   // (setProvokingVertexMode:)
 	MTLCullMode _cull;
 	MTLWinding _winding;   // (0: clockwise, Metal's default)
@@ -8753,11 +8756,21 @@ template <typename T> struct StepPool {
 	[self bind:1 buffer:chunk offset:at index:index];
 }
 
-- (void)setViewport:(MTLViewport)viewport { _viewport = viewport; }
-- (void)setScissorRect:(MTLScissorRect)rect { _scissor = rect; }
-// ponytail: one viewport and scissor (the first of several: Maps passes one)
-- (void)setViewports:(const MTLViewport[])v count:(NSUInteger)n { if (n) _viewport = v[0]; }
-- (void)setScissorRects:(const MTLScissorRect[])r count:(NSUInteger)n { if (n) _scissor = r[0]; }
+- (void)setViewport:(MTLViewport)viewport { [self setViewports:&viewport count:1]; }
+- (void)setScissorRect:(MTLScissorRect)rect { [self setScissorRects:&rect count:1]; }
+// Several of them matter to a vertex shader that writes [[viewport_array_index]] only: such a draw runs once for each. Any other uses the first.
+- (void)setViewports:(const MTLViewport[])v count:(NSUInteger)n
+{
+	if (n)
+		_viewport = v[0];
+	_viewports.assign(v, v + (n > 1 ? MIN(n, (NSUInteger)16) : 0));
+}
+- (void)setScissorRects:(const MTLScissorRect[])r count:(NSUInteger)n
+{
+	if (n)
+		_scissor = r[0];
+	_scissors.assign(r, r + (n > 1 ? MIN(n, (NSUInteger)16) : 0));
+}
 - (void)setDepthBias:(float)bias slopeScale:(float)slope clamp:(float)clamp { _depthBias[0] = bias, _depthBias[1] = slope, _depthBias[2] = clamp; }
 - (void)setDepthClipMode:(MTLDepthClipMode)mode { _depthClamp = mode == MTLDepthClipModeClamp; }
 - (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)a
@@ -8958,6 +8971,11 @@ template <typename T> struct StepPool {
 		NSMutableArray<RDNA4MTLTexture *> *moreTargets = nil;
 		// (a layered draw: once a layer, into that layer of each attachment; ponytail: the depth attachment's layer 0 for all)
 		const NSUInteger layers = pipeline && (pipelineVs[7] >> 18 & 1) && _layered[d.attachment] ? _layerCount : 0;
+		// (a draw that picks its viewport: once a viewport. ponytail: primitives of different viewports that overlap blend by viewport, not in their order)
+		std::vector<MTLViewport> viewports;
+		std::vector<MTLScissorRect> scissors;
+		if (pipeline && (pipelineVs[7] >> 29 & 1))
+			viewports = _viewports, scissors = _scissors;
 		NSMutableArray *layerOf = layers ? [NSMutableArray arrayWithCapacity:8] : nil;   // {texture, level} of each attachment, or NSNull
 		for (uint32_t k = 0; layers && k < 8; k++)
 			[layerOf addObject:_layered[k] ? @[ _layered[k], @(_layeredLevel[k]) ] : (id)[NSNull null]];
@@ -8973,7 +8991,9 @@ template <typename T> struct StepPool {
 			[_commandBuffer hold:target];
 		}
 		memcpy(d.covered, d.scissor, sizeof d.covered);
-		if (pipeline)
+		if (!viewports.empty())   // (their union: anywhere)
+			d.covered[0] = d.covered[1] = 0, d.covered[2] = (uint32_t)target.width, d.covered[3] = (uint32_t)target.height;
+		else if (pipeline)
 			[self bound:&d pipeline:pipeline indices:indexBuffer offset:indexOffset type:indexType];
 		d.levelT = step->levels.empty() ? NULL : step->levels.data();
 		d.handles = (const uint64_t *)handles.bytes;
@@ -9184,8 +9204,20 @@ template <typename T> struct StepPool {
 				NSArray *of = layerOf ? layerOf[k] : nil;
 				return [of isKindOfClass:[NSArray class]] ? [(RDNA4MTLTexture *)of[0] level:[of[1] unsignedIntegerValue] slice:l] : plain;
 			};
-			for (NSUInteger l = 0; l < MAX(layers, (NSUInteger)1) && !why; l++) {
+			const NSUInteger runs = MAX(layers, (NSUInteger)1);
+			for (NSUInteger run = 0; run < runs * MAX(viewports.size(), (size_t)1) && !why; run++) {
+				const NSUInteger l = run % runs, v = run / runs;
 				dd.layer = layers ? (uint32_t)l + 1 : 0;
+				if (!viewports.empty()) {
+					dd.viewportIndex = (uint32_t)v + 1;
+					dd.viewport[0] = (float)viewports[v].originX, dd.viewport[1] = (float)viewports[v].originY;
+					dd.viewport[2] = (float)viewports[v].width, dd.viewport[3] = (float)viewports[v].height;
+					dd.depthRange[0] = (float)viewports[v].znear, dd.depthRange[1] = (float)viewports[v].zfar;
+					if (v < scissors.size()) {
+						dd.scissor[0] = (uint32_t)scissors[v].x, dd.scissor[1] = (uint32_t)scissors[v].y;
+						dd.scissor[2] = (uint32_t)scissors[v].width, dd.scissor[3] = (uint32_t)scissors[v].height;
+					}
+				}
 				RDNA4MTLTexture *into = layerTarget(dd.attachment, l, target);
 				// (diagnostic, RDNA4_SURFSEQ=<height>) when a draw samples which IOSurface of that height: a window's frames as WindowServer
 				// composes them, a frame shown twice where one surface follows itself (bench/surfstat.sh)
@@ -14235,6 +14267,7 @@ enum { kCopyLayouts = 2 * kSlots };
 	((uint32_t *)misc)[(0x800 + RDNA4_MTLC_TABLE_ATTACHMENT) / 4] = d->attachment;
 	((uint32_t *)misc)[(0x800 + RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE) / 4] = p.alphaToCoverage;
 	((uint32_t *)misc)[(0x400 + RDNA4_MTLC_TABLE_LAYER) / 4] = d->layer;
+	((uint32_t *)misc)[(0x400 + RDNA4_MTLC_TABLE_VIEWPORT) / 4] = d->viewportIndex;
 	// the target as an image, for shaders that read it (framebuffer fetch: RDNA4_MTLC_TABLE_FRAMEBUFFER). ponytail: a pixel the same draw
 	// covers twice reads its first write, not the value from before the draw (the PV host's reads a staged copy).
 	[t descriptor:(uint32_t *)((uint8_t *)misc + 0x800 + RDNA4_MTLC_TABLE_FRAMEBUFFER)];

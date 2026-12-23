@@ -69,6 +69,9 @@ enum { kMtlcNext = 0, kMtlcDeliver = 1 };
  * [[render_target_array_index]]): a primitive of another layer is put outside the view; 0 draws them all. 0xd08 of the state page, past
  * the fragment stage's alpha to coverage. */
 #define RDNA4_MTLC_TABLE_LAYER (0xd08u - 0x400u)
+/* The vertex stage's u32 viewport + 1 of a draw run once for each viewport of setViewports:count: (its RGFX header's bit 29: the shader writes
+ * [[viewport_array_index]]): as the layer, a primitive of another viewport is put outside the view; 0 draws them all. 0xd10 of the state page. */
+#define RDNA4_MTLC_TABLE_VIEWPORT (0xd10u - 0x400u)
 /* A literal in a fragment shader's code for the host to patch: with bit n set, colour export n goes out as four halves (FP16_ABGR); as it
  * is, every one as four floats (32_ABGR) */
 #define RDNA4_MTLC_HALF_EXPORTS 0xc01a0100u

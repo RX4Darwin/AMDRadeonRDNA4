@@ -3508,6 +3508,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	// blends with Source1Color): exported beside the colour (header bit 18), not as it
 	int dualMember = -1;
 	int layerMember = -1;   // the vertex output that is [[render_target_array_index]] (header bit 18; RDNA4_MTLC_TABLE_LAYER)
+	int viewportMember = -1;   // the vertex output that is [[viewport_array_index]] (header bit 29; RDNA4_MTLC_TABLE_VIEWPORT)
 	int pointSizeMember = -1;   // the vertex output that is [[point_size]] (header bit 30): exported to pos1.x
 	int depthMember = -1;   // the struct member that is the fragment's depth
 	for (unsigned k = 0; k < outputs->getNumOperands(); k++) {
@@ -3528,6 +3529,9 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		// own (the misc position export, PA_CL_VS_OUT_CNTL, slices in the colour block) when that shows.
 		else if (vertex && kind == "air.render_target_array_index")
 			layerMember = static_cast<int>(k);
+		// the viewport likewise: the host runs the draw once for each, with that viewport and scissor
+		else if (vertex && kind == "air.viewport_array_index")
+			viewportMember = static_cast<int>(k);
 		// ponytail: [[sample_mask]] only as "none": a pixel whose mask is 0 is discarded, the others write every sample (exact for one
 		// sample; vkQuake's ambient-occlusion pass on MSAA); the mask export (DB_SHADER_CONTROL.MASK_EXPORT_ENABLE, MRTZ) when that shows
 		else if (!vertex && kind == "air.sample_mask")
@@ -3920,10 +3924,13 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		b.SetInsertPoint(pos);
 		Value *r = callAir(b.CreateAdd(f->getArg(kVertexId), f->getArg(kFirstVertex)));
 		Value *p = r->getType()->isStructTy() ? b.CreateExtractValue(r, static_cast<unsigned>(position)) : r;
-		if (layerMember >= 0) {   // of another layer than the host's: outside the view (x, y, z = 2w)
-			Value *at = b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(RDNA4_MTLC_TABLE_LAYER)), PointerType::get(ctx, 4));
+		for (const auto &[member, slot] : {std::pair<int, uint32_t>{layerMember, RDNA4_MTLC_TABLE_LAYER}, {viewportMember, RDNA4_MTLC_TABLE_VIEWPORT}}) {
+			if (member < 0)
+				continue;
+			// of another layer or viewport than the host's: outside the view (x, y, z = 2w)
+			Value *at = b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(slot)), PointerType::get(ctx, 4));
 			Value *drawn = b.CreateAlignedLoad(b.getInt32Ty(), at, Align(4));
-			Value *mine = b.CreateAdd(b.CreateZExtOrTrunc(b.CreateExtractValue(r, static_cast<unsigned>(layerMember)), b.getInt32Ty()), b.getInt32(1));
+			Value *mine = b.CreateAdd(b.CreateZExtOrTrunc(b.CreateExtractValue(r, static_cast<unsigned>(member)), b.getInt32Ty()), b.getInt32(1));
 			Value *other = b.CreateAnd(b.CreateICmpNE(drawn, b.getInt32(0)), b.CreateICmpNE(drawn, mine));
 			Value *w = b.CreateExtractElement(p, 3), *away = b.CreateFMul(w, ConstantFP::get(b.getFloatTy(), 2.0));
 			Value *outside = b.CreateInsertElement(b.CreateVectorSplat(4, away), w, 3);
@@ -4145,7 +4152,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	const uint32_t head[8] = {0x58464752 /* "RGFX" */, vertex ? 1u : 2u, static_cast<uint32_t>(code.size()), regs[0], regs[1], regs[2], regs[3],
 	                          static_cast<uint32_t>(vars.size()) | writes << 20 | (attachment > 0 ? static_cast<uint32_t>(attachment) << 28 : 0) |
 	                          (noColour ? 1u << 31 : 0) | (f->hasFnAttribute("rdna4-levels") ? 1u << 16 : 0) | (dualMember >= 0 || layerMember >= 0 ? 1u << 18 : 0) |
-	                          (pointSizeMember >= 0 ? 1u << 30 : 0) | (depthMember >= 0 ? 1u << 19 : 0) |
+	                          (viewportMember >= 0 ? 1u << 29 : 0) | (pointSizeMember >= 0 ? 1u << 30 : 0) | (depthMember >= 0 ? 1u << 19 : 0) |
 	                          (written || writesTexture || readsFramebuffer ? 1u << 17 : 0)};
 	out.hsaco.assign(reinterpret_cast<const char *>(head), sizeof(head));
 	out.hsaco += code.str();
