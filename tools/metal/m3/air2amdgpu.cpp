@@ -3508,6 +3508,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	// blends with Source1Color): exported beside the colour (header bit 18), not as it
 	int dualMember = -1;
 	int layerMember = -1;   // the vertex output that is [[render_target_array_index]] (header bit 18; RDNA4_MTLC_TABLE_LAYER)
+	int pointSizeMember = -1;   // the vertex output that is [[point_size]] (header bit 30): exported to pos1.x
 	int depthMember = -1;   // the struct member that is the fragment's depth
 	for (unsigned k = 0; k < outputs->getNumOperands(); k++) {
 		const auto *o = cast<MDNode>(outputs->getOperand(k));
@@ -3517,7 +3518,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		else if (vertex && kind == "air.vertex_output")
 			vars.push_back({k, fnv(mdString(o, 1)), false, 0});
 		else if (vertex && kind == "air.point_size")
-			continue;   // only triangles are drawn: a point's size is not used
+			pointSizeMember = static_cast<int>(k);
 		// ponytail: clip distances dropped: what a user clip plane would cut is drawn (OpenMW's water reflection draws what is under the
 		// water too); the hardware's (POS1 export, PA_CL_VS_OUT_CNTL CLIP_DIST_ENA) when that shows
 		else if (vertex && kind == "air.clip_distance")
@@ -3928,7 +3929,13 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			Value *outside = b.CreateInsertElement(b.CreateVectorSplat(4, away), w, 3);
 			p = b.CreateSelect(other, outside, p);
 		}
-		exportF32(12, p, false);   // pos0
+		if (pointSizeMember >= 0) {   // pos1.x: a point's diameter in pixels
+			Value *size = b.CreateFPExt(b.CreateExtractValue(r, static_cast<unsigned>(pointSizeMember)), b.getFloatTy());
+			exportF32(12, p, false, false);
+			exportF32(13, b.CreateInsertElement(ConstantAggregateZero::get(v4f32), size, uint64_t(0)), false);
+		} else {
+			exportF32(12, p, false);   // pos0
+		}
 		std::vector<Value *> values;
 		for (const Var &v : vars)
 			values.push_back(toVec4(b.CreateExtractValue(r, v.index)));
@@ -4137,7 +4144,8 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		return "explicit LODs with textures through handles: their levels have no T#s";
 	const uint32_t head[8] = {0x58464752 /* "RGFX" */, vertex ? 1u : 2u, static_cast<uint32_t>(code.size()), regs[0], regs[1], regs[2], regs[3],
 	                          static_cast<uint32_t>(vars.size()) | writes << 20 | (attachment > 0 ? static_cast<uint32_t>(attachment) << 28 : 0) |
-	                          (noColour ? 1u << 31 : 0) | (f->hasFnAttribute("rdna4-levels") ? 1u << 16 : 0) | (dualMember >= 0 || layerMember >= 0 ? 1u << 18 : 0) | (depthMember >= 0 ? 1u << 19 : 0) |
+	                          (noColour ? 1u << 31 : 0) | (f->hasFnAttribute("rdna4-levels") ? 1u << 16 : 0) | (dualMember >= 0 || layerMember >= 0 ? 1u << 18 : 0) |
+	                          (pointSizeMember >= 0 ? 1u << 30 : 0) | (depthMember >= 0 ? 1u << 19 : 0) |
 	                          (written || writesTexture || readsFramebuffer ? 1u << 17 : 0)};
 	out.hsaco.assign(reinterpret_cast<const char *>(head), sizeof(head));
 	out.hsaco += code.str();

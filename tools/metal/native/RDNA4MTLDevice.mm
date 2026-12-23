@@ -7207,8 +7207,9 @@ static BOOL integerFormat(MTLPixelFormat f)
 		if (_blob[k].length < 4 * kHead || h[0] != kRgfxMagic || h[1] != (uint32_t)k + 1 || h[2] > room[k] || (h[7] & 0xffff) > 16 ||
 		    4ull * kHead + h[2] + 8ull * (h[7] & 0xffff) > _blob[k].length)
 			return rdna4Error([NSString stringWithFormat:@"%@: not a %s shader that fits its slot", fn[k].name, k ? "fragment" : "vertex"], 0);
-		// (several attachments: the PV host's choice; bit 17 writes memory, 18 dual source (vertex: picks its layer), 19 depth)
-		if (h[7] & 0x7fff0000u & ~(k ? 0x7fff0000u : 0x00070000u))
+		// (several attachments: the PV host's choice; bit 17 writes memory, 18 dual source (vertex: picks its layer), 19 depth; the vertex
+		// stage's 30: exports a point's size)
+		if (h[7] & 0x7fff0000u & ~(k ? 0x7fff0000u : 0x40070000u))
 			return rdna4Error([NSString stringWithFormat:@"%@: attributes 0x%x not supported yet", fn[k].name, h[7]], 0);
 	}
 	const uint32_t *vs = (const uint32_t *)_blob[0].bytes, *ps = (const uint32_t *)_blob[1].bytes;
@@ -8653,7 +8654,7 @@ template <typename T> struct StepPool {
 - (void)bound:(RDNA4Draw *)d pipeline:(RDNA4MTLRenderPipeline *)p indices:(id<MTLBuffer>)ib offset:(NSUInteger)io type:(MTLIndexType)it
 {
 	uint32_t a, m;
-	if (![p positionFrom:&a matrix:&m] || !d->count || d->count > 256 || d->instances != 1)
+	if (![p positionFrom:&a matrix:&m] || !d->count || d->count > 256 || d->instances != 1 || !d->type)   // (a point reaches past its vertex)
 		return;
 	const uint32_t *rec = p.attributes + 4 * a, bi = rec[2] & 0xff, kind = rec[2] >> 8 & 15, comps = rec[2] >> 12 & 7;
 	if (kind || comps < 2 || comps > 4 || (rec[2] >> 16 & 0xff) != MTLVertexStepFunctionPerVertex || bi >= kTableBuffers)
@@ -14304,6 +14305,15 @@ enum { kCopyLayouts = 2 * kSlots };
 		PUT(0xc0006900u | ins << 16), PUT(0x199);
 		for (uint32_t k = 0; k < ins; k++)
 			PUT(p.inputCntl[k]);
+	}
+	// A vertex shader that exports [[point_size]] (pos1.x): SPI_SHADER_POS_FORMAT with pos1 whatever is drawn; for points PA_CL_VS_OUT_CNTL
+	// VS_OUT_MISC_VEC_ENA and USE_VTX_POINT_SIZE (its other bits as the stream's) and PA_SU_POINT_MINMAX open (halves in 1/16 pixels). A point
+	// of a shader without one is the stream's one pixel.
+	if (vs[7] >> 30 & 1) {
+		PUT(0xc0016900u), PUT(0x193), PUT(0x44);
+		PUT(0xc0016900u), PUT(0x206), PUT(0x60000000u | 1u << 21 | (d->type ? 0 : 1u << 16));
+		if (!d->type)
+			PUT(0xc0016900u), PUT(0x281), PUT(0x40000000u);
 	}
 	PUT(0xc0016900u), PUT(0x191), PUT(p.sprite ? 0x86bu : 0x869u);   // SPI_INTERP_CONTROL_0
 	const uint32_t seqState = m;   // the state above, the dynamic part below (the tables' addresses, the draw)
