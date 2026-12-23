@@ -1,6 +1,7 @@
 // bc-texture-probe: every BC format sampled by the card, against a decoder on the CPU (test/ref/bc.h; issue 135). Random blocks in 22x14
 // textures of 4 levels (the last ones smaller than a block), in by replaceRegion:, by a blit from a buffer (whole, and one block into the
-// middle), by a copy from another texture; as arrays and cubes; read by a kernel texel by texel, and back as blocks. BC4 and BC5 signed and
+// middle), by a copy from another texture; as arrays and cubes; sampled by a draw texel by
+// texel (an array's or cube's level through a view of it), and back as blocks. BC4 and BC5 signed and
 // BC6H by blocks whose values are known. Exit 1 on a wrong texel.
 //
 //   clang++ -std=c++17 -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -Itest/ref -framework Metal -framework Foundation
@@ -16,7 +17,7 @@
 static int bad, checked;
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
-static id<MTLComputePipelineState> reads[2];   // of a 2D texture, of an array
+static id<MTLRenderPipelineState> reads[2];   // of a 2D texture, of an array
 
 enum { W = 22, H = 14, LEVELS = 4 };
 
@@ -36,15 +37,26 @@ static void run(void (^encode)(id<MTLCommandBuffer>)) {
 static std::vector<float> texels(id<MTLTexture> t, NSUInteger level, NSUInteger slice) {
 	const NSUInteger w = side(t.width, level), h = side(t.height, level);
 	id<MTLBuffer> out = [device newBufferWithLength:w * h * 16 options:MTLResourceStorageModeShared];
-	const std::array<uint32_t, 3> at = { uint32_t(level), uint32_t(slice), uint32_t(w) };
+	const bool array = t.textureType == MTLTextureType2DArray;
+	const std::array<uint32_t, 2> at = { array ? 0 : uint32_t(level), uint32_t(slice) };
+	if (array)
+		t = [t newTextureViewWithPixelFormat:t.pixelFormat textureType:t.textureType levels:NSMakeRange(level, 1) slices:NSMakeRange(0, t.arrayLength)];
+	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA32Float width:w height:h mipmapped:NO];
+	d.usage = MTLTextureUsageRenderTarget, d.storageMode = MTLStorageModePrivate;
+	id<MTLTexture> target = [device newTextureWithDescriptor:d];
 	run(^(id<MTLCommandBuffer> cb) {
-		id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
-		[e setComputePipelineState:reads[t.textureType == MTLTextureType2DArray ? 1 : 0]];
-		[e setTexture:t atIndex:0];
-		[e setBuffer:out offset:0 atIndex:0];
-		[e setBytes:at.data() length:sizeof at atIndex:1];
-		[e dispatchThreads:MTLSizeMake(w, h, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
+		MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor new];
+		pass.colorAttachments[0].texture = target, pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+		id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:pass];
+		[e setRenderPipelineState:reads[array]];
+		[e setFragmentTexture:t atIndex:0];
+		[e setFragmentBytes:at.data() length:sizeof at atIndex:0];
+		[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 		[e endEncoding];
+		id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+		[b copyFromTexture:target sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1) toBuffer:out
+		    destinationOffset:0 destinationBytesPerRow:w * 16 destinationBytesPerImage:0];
+		[b endEncoding];
 	});
 	const float *f = (const float *)out.contents;
 	return std::vector<float>(f, f + w * h * 4);
@@ -195,17 +207,22 @@ int main() {
 		device = MTLCreateSystemDefaultDevice(), queue = [device newCommandQueue];
 		NSError *err = nil;
 		id<MTLLibrary> lib = [device newLibraryWithSource:
-		    @"#include <metal_stdlib>\nusing namespace metal;\n"
-		     "kernel void r2(texture2d<float> t [[texture(0)]], device float4 *o [[buffer(0)]], constant uint *at [[buffer(1)]], uint2 p [[thread_position_in_grid]])"
-		     " { o[p.y * at[2] + p.x] = t.read(p, at[0]); }\n"
-		     "kernel void ra(texture2d_array<float> t [[texture(0)]], device float4 *o [[buffer(0)]], constant uint *at [[buffer(1)]], uint2 p [[thread_position_in_grid]])"
-		     " { o[p.y * at[2] + p.x] = t.read(p, at[1], at[0]); }" options:nil error:&err];
+		    @"#include <metal_stdlib>\nusing namespace metal;\nconstexpr sampler s(filter::nearest, mip_filter::nearest);\n"
+		     "vertex float4 v(uint i [[vertex_id]]) { return float4(i == 1 ? 3 : -1, i == 2 ? 3 : -1, 0, 1); }\n"
+		     "fragment float4 r2(float4 p [[position]], texture2d<float> t [[texture(0)]], constant uint *at [[buffer(0)]])"
+		     " { return t.sample(s, p.xy / float2(t.get_width(at[0]), t.get_height(at[0])), level(at[0])); }\n"
+		     "fragment float4 ra(float4 p [[position]], texture2d_array<float> t [[texture(0)]], constant uint *at [[buffer(0)]])"
+		     " { return t.read(uint2(p.xy), at[1]); }" options:nil error:&err];
 		NSString *names[] = { @"r2", @"ra" };
-		for (int i = 0; i < 2; i++)
-			if (!(reads[i] = lib ? [device newComputePipelineStateWithFunction:[lib newFunctionWithName:names[i]] error:&err] : nil)) {
+		MTLRenderPipelineDescriptor *pipeline = [MTLRenderPipelineDescriptor new];
+		pipeline.vertexFunction = [lib newFunctionWithName:@"v"], pipeline.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float;
+		for (int i = 0; i < 2; i++) {
+			pipeline.fragmentFunction = [lib newFunctionWithName:names[i]];
+			if (!(reads[i] = lib ? [device newRenderPipelineStateWithDescriptor:pipeline error:&err] : nil)) {
 				printf("not run: %s\n", err.localizedDescription.UTF8String);
 				return 2;
 			}
+		}
 		printf("%s, supportsBCTextureCompression %d\n", device.name.UTF8String, device.supportsBCTextureCompression);
 		for (NSUInteger f : { 130, 131, 132, 133, 134, 135, 140, 142, 152, 153 })
 			@autoreleasepool { format(MTLPixelFormat(f)); }
