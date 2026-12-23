@@ -1239,6 +1239,10 @@ static std::string legalize(Function &k) {
 		std::string texName = name.str();
 		if (const size_t i16 = texName.find("_2d.i16."); i16 != std::string::npos)
 			texName.erase(i16 + 3, 4);
+		// coherent(device) textures: Metal 3.2 memory_coherence_device (.device_coherent) as the plain access;
+		// a release fence at agent scope orders the writes.
+		if (const size_t coh = texName.find(".device_coherent"); coh != std::string::npos)
+			texName.erase(coh, strlen(".device_coherent"));
 		const StringRef tex = texName;
 		// (an integer texture's sample too: the hardware gives the stored integers as they are, filtering off; Geekbench 7's path tracer
 		// samples a uint sky)
@@ -1796,6 +1800,29 @@ static std::string legalize(Function &k) {
 			// CoreImage's 4:2:0 kernels (ci_writeTG_420_*) were not translated without it.
 			const bool device = cast<ConstantInt>(c->getArgOperand(0))->getZExtValue() & 1;
 			b.CreateFence(AtomicOrdering::AcquireRelease, ctx.getOrInsertSyncScopeID(device ? "agent" : "wavefront"));
+		} else if (name == "atomic.fence") {
+			// atomic_thread_fence(mem_flags, order, scope): flags 1 device, 2 threadgroup, 4 texture; order 0 relaxed (none),
+			// else sequentially consistent; scope 1 threadgroup, 2 device, 4 SIMD group.
+			auto *order = dyn_cast<ConstantInt>(c->getArgOperand(1)), *scope = dyn_cast<ConstantInt>(c->getArgOperand(2));
+			if (!order || !scope)
+				return f->getName().str() + " with a run-time order or scope is not supported yet";
+			if (order->getZExtValue()) {
+				const char *id = scope->getZExtValue() == 1 ? "workgroup" : scope->getZExtValue() == 4 ? "wavefront" : "agent";
+				b.CreateFence(AtomicOrdering::SequentiallyConsistent, ctx.getOrInsertSyncScopeID(id));
+			}
+		} else if (name.starts_with("store.device_coherent.") || name.starts_with("load.device_coherent.")) {
+			// coherent(device) buffer access (Metal 3.2): volatile, which the AMDGPU backend sends past the caches (sc0 sc1).
+			const bool store = name.starts_with("store.");
+			Value *ptr = c->getArgOperand(store ? 1 : 0);
+			const MaybeAlign given = c->getParamAlign(store ? 1 : 0);
+			if (store) {
+				StoreInst *st = b.CreateAlignedStore(c->getArgOperand(0), ptr, given ? *given : Align(4));
+				st->setVolatile(true);
+			} else {
+				LoadInst *ld = b.CreateAlignedLoad(c->getType(), ptr, given ? *given : Align(4));
+				ld->setVolatile(true);
+				r = ld;
+			}
 		} else if (name.starts_with("convert.")) {   // convert.<to kind>.<to type>.<from kind>.<from type>; kinds f, s, u
 			SmallVector<StringRef, 5> k;
 			name.split(k, '.');
