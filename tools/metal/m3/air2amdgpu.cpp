@@ -2261,6 +2261,7 @@ static void ldsRowShare(Function &k, FunctionAnalysisManager &fam) {
 	UniformityInfo &ui = fam.getResult<UniformityInfoAnalysis>(k);
 	struct Share { StoreInst *store; SmallVector<std::pair<LoadInst *, unsigned>, 16> reads; };
 	SmallVector<Share, 2> shares;
+	SmallVector<Share, 2> columns;   // arrays of halves read down their columns: `reads` are (load, row)
 	for (GlobalVariable &g : k.getParent()->globals()) {
 		if (g.getAddressSpace() != 3)
 			continue;
@@ -2317,6 +2318,20 @@ static void ldsRowShare(Function &k, FunctionAnalysisManager &fam) {
 			return e == x || (u && !isItem(u->getValue(), Intrinsic::amdgcn_workitem_id_y) && !isItem(u->getValue(), Intrinsic::amdgcn_workitem_id_z) &&
 			                  ui.isDivergentAtDef(u->getValue()));
 		});
+		if (Share column{st, {}}; elem == 2 && k.getParent()->getDataLayout().getTypeAllocSize(g.getValueType()) % 64 == 0) {
+			const SCEV *lane = se.getMulExpr(se.getConstant(x->getType(), elem), x);
+			for (LoadInst *l : loads) {
+				auto *c = dyn_cast<SCEVConstant>(se.getMinusSCEV(offset(l->getPointerOperand()), lane));
+				const int64_t o = c ? c->getAPInt().getSExtValue() : -1;
+				if (o < 0 || o % 32)
+					break;
+				column.reads.push_back({l, static_cast<unsigned>(o / 32)});
+			}
+			if (column.reads.size() == loads.size()) {
+				columns.push_back(column);
+				continue;
+			}
+		}
 		Share share{st, {}};
 		for (LoadInst *l : loads) {
 			auto *c = dyn_cast<SCEVConstant>(se.getMinusSCEV(offset(l->getPointerOperand()), rest));
@@ -2353,21 +2368,79 @@ static void ldsRowShare(Function &k, FunctionAnalysisManager &fam) {
 			phi->addIncoming(&i, body);
 			phi->addIncoming(map[&i], shared);
 		}
+		// Halves, with a column array beside the row shares: two products an instruction (V_DOT2_F32_F16, the same additions in the same
+		// order) and one LDS load for both. Rows 2j and 2j + 1 of the column array share words, element (row, x) in word (row / 2, x),
+		// and a lane shares its row value and its neighbour's in one word. A tiled f16 GEMM waits for its LDS loads (1.9 of its 2.4 ms,
+		// 2026-12-22).
+		Type *i32 = b.getInt32Ty(), *half2 = FixedVectorType::get(b.getHalfTy(), 2);
+		auto dpp = [&](Value *word, unsigned control) {
+			return b.CreateIntrinsic(Intrinsic::amdgcn_update_dpp, {i32}, {PoisonValue::get(i32), word, b.getInt32(control), b.getInt32(0xf), b.getInt32(0xf), b.getTrue()});
+		};
+		// each read of `share` in the copy made half (n & 1) of pair(n / 2), which is built where the first of its reads was
+		auto readPairs = [&](Share &share, function_ref<Value *(unsigned)> pair) {
+			std::map<unsigned, Value *> made;
+			for (Instruction &i : make_early_inc_range(*shared)) {
+				auto read = find_if(share.reads, [&](auto &r) { return map.lookup(r.first) == &i; });
+				if (read == share.reads.end())
+					continue;
+				b.SetInsertPoint(&i);
+				Value *&two = made[read->second / 2];
+				if (!two)
+					two = pair(read->second / 2);
+				i.replaceAllUsesWith(b.CreateExtractElement(two, read->second & 1));
+				i.eraseFromParent();
+			}
+		};
+		bool pairs = false;
+		for (Share &column : columns) {
+			if (column.store->getParent() != body || !column.store->getValueOperand()->getType()->isHalfTy() ||
+			    none_of(here, [](Share *share) { return share->store->getValueOperand()->getType()->isHalfTy(); }))
+				continue;
+			pairs = true;
+			auto *st = cast<StoreInst>(map[column.store]);
+			auto *array = cast<GlobalVariable>(getUnderlyingObject(st->getPointerOperand()));
+			b.SetInsertPoint(st);
+			Value *at = b.CreateLShr(b.CreateSub(b.CreatePtrToInt(st->getPointerOperand(), i32), b.CreatePtrToInt(array, i32)), 1);   // row * 16 + x
+			Value *to = b.CreateOr(b.CreateOr(b.CreateShl(b.CreateLShr(at, 5), 6), b.CreateShl(b.CreateAnd(at, 15), 2)), b.CreateAnd(b.CreateLShr(at, 3), 2));
+			st->setOperand(StoreInst::getPointerOperandIndex(), b.CreateInBoundsGEP(b.getInt8Ty(), array, to));
+			readPairs(column, [&](unsigned j) {
+				return b.CreateAlignedLoad(half2, b.CreateInBoundsGEP(i32, array, b.CreateAdd(itemX, b.getInt32(j * 16))), Align(4));
+			});
+		}
 		for (Share *share : here) {
 			Value *stored = share->store->getValueOperand();
 			if (Value *m = map.lookup(stored))
 				stored = m;
-			for (auto [l, lane] : share->reads) {
-				auto *copy = cast<LoadInst>(map[l]);
-				b.SetInsertPoint(copy);
-				Type *t = copy->getType(), *bits = b.getIntNTy(t->getPrimitiveSizeInBits());
-				Value *word = b.CreateZExtOrBitCast(b.CreateBitCast(stored, bits), b.getInt32Ty());
-				Value *dpp = b.CreateIntrinsic(Intrinsic::amdgcn_update_dpp, {b.getInt32Ty()},
-				                               {PoisonValue::get(b.getInt32Ty()), word, b.getInt32(0x150 + lane), b.getInt32(0xf), b.getInt32(0xf), b.getTrue()});
-				copy->replaceAllUsesWith(b.CreateBitCast(b.CreateTruncOrBitCast(dpp, bits), t));
-				copy->eraseFromParent();
+			auto *st = cast<Instruction>(map[share->store]);
+			Type *t = stored->getType(), *bits = b.getIntNTy(t->getPrimitiveSizeInBits());
+			if (pairs && t->isHalfTy()) {
+				b.SetInsertPoint(st);
+				Value *word = b.CreateZExt(b.CreateBitCast(stored, bits), i32);
+				word = b.CreateOr(word, b.CreateShl(dpp(word, 0xb1), 16));   // its neighbour's (a quad's [1, 0, 3, 2]) above it: read of even lanes
+				readPairs(*share, [&](unsigned j) { return b.CreateBitCast(dpp(word, 0x150 + 2 * j), half2); });
+				// first in its products: a DPP share folds into the dot product's first operand alone (the instruction is not commutable
+				// for LLVM)
+				auto shareOf = [](Value *v) {
+					Value *two;
+					return match(v, m_FPExt(m_ExtractElt(m_Value(two), m_Value()))) && match(two, m_BitCast(m_Intrinsic<Intrinsic::amdgcn_update_dpp>()));
+				};
+				for (Instruction &i : *shared) {
+					auto *ii = dyn_cast<IntrinsicInst>(&i);
+					const bool product = i.getOpcode() == Instruction::FMul ||
+					                     (ii && (ii->getIntrinsicID() == Intrinsic::fmuladd || ii->getIntrinsicID() == Intrinsic::fma));
+					if (product && shareOf(i.getOperand(1)) && !shareOf(i.getOperand(0)))
+						i.getOperandUse(0).swap(i.getOperandUse(1));
+				}
+			} else {
+				for (auto [l, lane] : share->reads) {
+					auto *copy = cast<LoadInst>(map[l]);
+					b.SetInsertPoint(copy);
+					Value *word = b.CreateZExtOrBitCast(b.CreateBitCast(stored, bits), i32);
+					copy->replaceAllUsesWith(b.CreateBitCast(b.CreateTruncOrBitCast(dpp(word, 0x150 + lane), bits), t));
+					copy->eraseFromParent();
+				}
 			}
-			cast<Instruction>(map[share->store])->eraseFromParent();   // (nothing in the shared copy reads it)
+			st->eraseFromParent();   // (nothing in the shared copy reads it)
 		}
 	}
 	if (!shares.empty())
@@ -2502,10 +2575,10 @@ static bool waveOf32(const Function &k) {
 	for (const Instruction &i : instructions(k)) {
 		if (auto *f = dyn_cast<FenceInst>(&i); f && f->getSyncScopeID() == wavefront)
 			return true;
-		// (ldsRowShare's own row shares of 16 lanes read the same in either wave)
-		if (auto *d = dyn_cast<IntrinsicInst>(&i); d && d->getIntrinsicID() == Intrinsic::amdgcn_update_dpp &&
-		                                           (cast<ConstantInt>(d->getArgOperand(2))->getZExtValue() & ~0xfull) == 0x150)
-			continue;
+		// (ldsRowShare's own row shares of 16 lanes, and a shuffle within a quad, DPP control below 0x100, read the same in either wave)
+		if (auto *d = dyn_cast<IntrinsicInst>(&i); d && d->getIntrinsicID() == Intrinsic::amdgcn_update_dpp)
+			if (const uint64_t ctrl = cast<ConstantInt>(d->getArgOperand(2))->getZExtValue(); ctrl < 0x100 || (ctrl & ~0xfull) == 0x150)
+				continue;
 		if (auto *c = dyn_cast<CallBase>(&i); c && c->getCalledFunction())
 			for (const StringRef p : prefixes)
 				if (c->getCalledFunction()->getName().starts_with(p))

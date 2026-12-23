@@ -41,8 +41,21 @@ otherwise). The newest version is on top. How versions and branches work is in `
   them, now run as V_WMMA (16x16x16) when A and B are half or bfloat; float inputs stay in shuffles, which the units do not take.
   MLX on the RX 9070 XT: 3072^3 float16 10.9 -> 21 TFLOP/s and bfloat16 11 -> 22, 4000^3 12 -> 19.5 for both, 4096^3 13.5 -> 15
   (memory-bound at that stride). `RDNA4_AIR2AMDGPU_WMMA=0` (with `RDNA4_SHADER_CACHE=0`) turns it off.
-- **Cheaper draws.** The driver keeps the memory of recorded draws for the next ones instead of giving it back to the system each time.
-  On a scaled 5120x2880 desktop vkQuake2's demo went from 155 to 192 fps, and 10,000 draws in a pass from 1.57 to 1.37 µs each.
+- **Cheaper draws.** The driver keeps the memory of recorded draws for the next ones instead of giving it back to the system each time,
+  calls its own accessors directly instead of through Objective-C's dispatch, fetches the next draw's memory ahead, and releases
+  finished draws after the command buffer has completed, not before. On a scaled 5120x2880 desktop vkQuake2's demo went from 155 to
+  206 fps, 10,000 draws in a pass from 1.57 to 0.87 µs each, and 1000 from 1.03 to 0.87.
+- **Plain float16 matrix kernels run 45 % faster.** A kernel that tiles two half matrices through threadgroup memory and multiplies them
+  element by element now keeps two rows of the second one side by side, reads both with one load and adds both products with one
+  instruction. A 2048x2048 product went from 6.8 to 9.8 TFLOP/s, with the same results bit for bit. Float32 stays at 6.8 to 7.1, where
+  the card is at its power limit.
+- **Small compute jobs finish sooner.** The kext looks for a finished job every microsecond for the first 20, instead of every 10, and
+  a command buffer of many small dispatches gives an idle card its first 16 while the rest are still being built. One 4 MiB copy in a
+  kernel takes 19 µs instead of 28, a hundred of them run at 2480 GB/s instead of 2390.
+- **A kernel no longer reads old data after a fill.** `fillBuffer` on a Private buffer that a kernel had just read left the old bytes in
+  the GPU's L2 cache, and the next kernel read those: all of them up to 1 MiB, most at 4 MiB. The card's copy engine writes past that
+  cache on RDNA4, and the driver assumed it did not. Found and measured by @LuisFellp (#114). `mtlprobe stalel2` checks fills,
+  uploads, copies and Managed buffers.
 - **Metal no longer claims tessellation.** The device answered YES to `supportsTessellation` although patch draws put nothing on
   screen; it now answers NO, so an app that asks can take its other path.
 - **HDCP encrypts the DisplayPort link (opt-in test, `rdna4-hdcp=1`).** HDCP 1.4 failed and HDCP 2.2 authenticated without

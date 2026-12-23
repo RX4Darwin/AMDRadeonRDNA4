@@ -2050,9 +2050,9 @@ static void bcDecode(MTLPixelFormat f, const uint8_t *b, uint8_t out[16][4])
 // The same, `bytesPerImage` between the images of a 3D texture (0: rows only, as above)
 - (NSError *)transferTarget:(MTLRegion)region bytes:(void *)bytes rowBytes:(NSUInteger)rowBytes bytesPerImage:(NSUInteger)bytesPerImage
                      upload:(BOOL)upload;
-@property (readonly) RDNA4ReadCopy *readCopy;     // a copy kept current for draws reading their own target
-@property (readonly) uint64_t spanBytes;          // from its first row's start to its last row's end
-@property (readonly) uint64_t identity;           // where its first row is, as wrote() counts: in its IOSurface, else its GPU address
+@property (readonly, direct) RDNA4ReadCopy *readCopy;     // a copy kept current for draws reading their own target
+@property (readonly, direct) uint64_t spanBytes;          // from its first row's start to its last row's end
+@property (readonly, direct) uint64_t identity;           // where its first row is, as wrote() counts: in its IOSurface, else its GPU address
 - (void)wroteAll;                                // all of its memory written (wrote())
 - (void)written:(uint64_t)lo to:(uint64_t)hi;    // identity addresses written (wrote()): where its copy is behind
 enum { kWrittenRanges = 8 };   // ranges kept apart (more: the two nearest merged); the menu bar's rows and the Dock's are two, not all between
@@ -2063,29 +2063,29 @@ enum { kWrittenRanges = 8 };   // ranges kept apart (more: the two nearest merge
 - (RDNA4MTLTexture *)level:(NSUInteger)level;   // level `level` as a texture of its own (kept): a render pass's attachment level
 - (RDNA4MTLTexture *)level:(NSUInteger)level slice:(NSUInteger)slice;   // the same of an array's or a cube's slice
 - (RDNA4MTLTexture *)depthLevel:(NSUInteger)level slice:(NSUInteger)slice;   // a depth cube's or array's image as a depth texture
-@property (readonly) BOOL shadowed;         // the GPU reads a copy of an IOSurface's pixels (refresh)
+@property (readonly, direct) BOOL shadowed;         // the GPU reads a copy of an IOSurface's pixels (refresh)
 - (const uint8_t *)surfaceRow:(NSUInteger)y;   // a shadowed texture's row y in its IOSurface (the CPU's view of the pixels)
-@property (readonly) NSUInteger surfaceRowBytes;
-@property (readonly) BOOL onSurface;        // an IOSurface's
-@property (readonly) RDNA4Held *held;        // its IOSurface's pixels the GPU uses are in VRAM (rdna4-nativeheld=1)
-@property (readonly) BOOL hasCustomSwizzle; // non-identity channel swizzle descriptor
+@property (readonly, direct) NSUInteger surfaceRowBytes;
+@property (readonly, direct) BOOL onSurface;        // an IOSurface's
+@property (readonly, direct) RDNA4Held *held;        // its IOSurface's pixels the GPU uses are in VRAM (rdna4-nativeheld=1)
+@property (readonly, direct) BOOL hasCustomSwizzle; // non-identity channel swizzle descriptor
 - (void)holdAsDrawable;                     // (an app) a CAMetalLayer drawable's: drawn in VRAM, read there by WindowServer (appHeld)
 - (void)heldRows:(uint32_t)y0 to:(uint32_t)y1 width:(uint32_t)x1;   // (work queue) rows drawn into its held copy (columns up to x1)
 // A view of a buffer's memory (newLinearTextureWithDescriptor:): rows `bpr` apart from `offset`.
 - (instancetype)initWithBuffer:(RDNA4MTLBuffer *)buffer descriptor:(MTLTextureDescriptor *)descriptor offset:(NSUInteger)offset
                    bytesPerRow:(NSUInteger)bpr;
-@property (readonly) BOOL isDepth;        // Depth32Float, Stencil8 or both in VRAM, 64KB_2D (as the PV host's buffers), for the depth block only
-@property (readonly) BOOL sampleable;     // shaders may read it: a colour texture, or a depth texture's depth (not a Stencil8 one)
-@property (readonly) uint64_t depthBytes;    // a depth texture's depth (Depth32Float) from gpuBase, 0: none
-@property (readonly) uint64_t stencilBytes;  // its stencil (Stencil8) after the depth, 0: none
-@property (readonly) uint32_t samples;       // 2 or 4: a multisampled texture's samples, in VRAM, 64KB_2D (as the PV host's msaaSurface); else 1
-@property (readonly) uint64_t gpuBase;    // the first row's GPU address (page aligned)
-@property (readonly) NSUInteger rowBytes; // a multiple of 256
-@property (readonly) NSUInteger slicePitch; // a 3D texture's or an array's bytes from one image to the next (their rows 256-aligned)
-@property (readonly) uint32_t bpp;        // bytes a pixel
-@property (readonly) uint32_t gfxFormat;  // the image format of its T#s
-@property (readonly) uint8_t *bytes;      // a colour texture's first pixel (the CPU's view)
-@property (readonly) RDNA4MTLBuffer *memory;   // a colour texture's pixels
+@property (readonly, direct) BOOL isDepth;        // Depth32Float, Stencil8 or both in VRAM, 64KB_2D (as the PV host's buffers), for the depth block only
+@property (readonly, direct) BOOL sampleable;     // shaders may read it: a colour texture, or a depth texture's depth (not a Stencil8 one)
+@property (readonly, direct) uint64_t depthBytes;    // a depth texture's depth (Depth32Float) from gpuBase, 0: none
+@property (readonly, direct) uint64_t stencilBytes;  // its stencil (Stencil8) after the depth, 0: none
+@property (readonly, direct) uint32_t samples;       // 2 or 4: a multisampled texture's samples, in VRAM, 64KB_2D (as the PV host's msaaSurface); else 1
+@property (readonly, direct) uint64_t gpuBase;    // the first row's GPU address (page aligned)
+@property (readonly, direct) NSUInteger rowBytes; // a multiple of 256
+@property (readonly, direct) NSUInteger slicePitch; // a 3D texture's or an array's bytes from one image to the next (their rows 256-aligned)
+@property (readonly, direct) uint32_t bpp;        // bytes a pixel
+@property (readonly, direct) uint32_t gfxFormat;  // the image format of its T#s
+@property (readonly, direct) uint8_t *bytes;      // a colour texture's first pixel (the CPU's view)
+@property (readonly, direct) RDNA4MTLBuffer *memory;   // a colour texture's pixels
 @end
 
 static inline void markVramBufferGpuDirty(id resource)
@@ -5820,33 +5820,33 @@ enum { kRgfxMagic = 0x58464752u, kHead = 8, kTxrd = 0x44525854u, kTxwr = 0x52575
 
 @interface RDNA4MTLRenderPipeline : NSObject <MTLRenderPipelineState>
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLRenderPipelineDescriptor *)descriptor error:(NSError **)error;
-@property (readonly) const uint32_t *vs, *ps;   // the RGFX blobs
-@property (readonly) BOOL broken;                // a shader did not translate: draws with it are left out
-@property (readonly) uint32_t scratchBytes;      // the most scratch a lane of either stage uses (its blob's SCRT record), 0: none or not said
-@property (readonly) const uint32_t *fragmentWrites;   // TXWR slot masks in the retained fragment blob, NULL when absent
-- (uint32_t)texturesOf:(int)stage;               // bit n: the stage's shader uses texture n (its blob's TXRD record)
+@property (readonly, direct) const uint32_t *vs, *ps;   // the RGFX blobs
+@property (readonly, direct) BOOL broken;                // a shader did not translate: draws with it are left out
+@property (readonly, direct) uint32_t scratchBytes;      // the most scratch a lane of either stage uses (its blob's SCRT record), 0: none or not said
+@property (readonly, direct) const uint32_t *fragmentWrites;   // TXWR slot masks in the retained fragment blob, NULL when absent
+- (uint32_t)texturesOf:(int)stage __attribute__((objc_direct));               // bit n: the stage's shader uses texture n (its blob's TXRD record)
 // its vertex shader's position is the float4x4 in vertex buffer `buffer` times attribute `attribute` (its blob's POSM record)
-- (BOOL)positionFrom:(uint32_t *)attribute matrix:(uint32_t *)buffer;
-@property (readonly) NSString *names;            // "vertex / fragment" (the trace)
+- (BOOL)positionFrom:(uint32_t *)attribute matrix:(uint32_t *)buffer __attribute__((objc_direct));
+@property (readonly, direct) NSString *names;            // "vertex / fragment" (the trace)
 - (NSString *)argumentsOf:(int)stage;            // its arguments as the translator lists them (its ARGR record), nil: none
 @property BOOL described;                         // its first draw was logged
-@property (readonly) uint32_t outs, ins;        // values the vertex function writes, the fragment function reads
-@property (readonly) const uint32_t *inputCntl; // SPI_PS_INPUT_CNTL_0 .. ins - 1
-@property (readonly) BOOL sprite;               // a fragment input is the point's coordinate
-@property (readonly) BOOL openGLClip;           // openGLModeEnabled (Apple's OpenGL renderer): clip space depth -w..w, not Metal's 0..w
-@property (readonly) BOOL exportsNothing;       // the fragment code has no export instruction (drawn as a shader without a colour)
+@property (readonly, direct) uint32_t outs, ins;        // values the vertex function writes, the fragment function reads
+@property (readonly, direct) const uint32_t *inputCntl; // SPI_PS_INPUT_CNTL_0 .. ins - 1
+@property (readonly, direct) BOOL sprite;               // a fragment input is the point's coordinate
+@property (readonly, direct) BOOL openGLClip;           // openGLModeEnabled (Apple's OpenGL renderer): clip space depth -w..w, not Metal's 0..w
+@property (readonly, direct) BOOL exportsNothing;       // the fragment code has no export instruction (drawn as a shader without a colour)
 // the colour attachments (0..n-1, as bits) the fragment code exports to their own targets (its blob's MRTS record); 0: to target 0 only
-@property (readonly) uint32_t mrtExports;
-@property (readonly) uint32_t halfExports;      // bit n: the code's colour export n is four halves, not floats (pvdraw.hpp colourExport)
-@property (readonly) BOOL alphaToCoverage;      // alphaToCoverageEnabled: fragments of alpha below 0.5 discarded (RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE)
-@property (readonly) uint64_t code;             // GPU address of the VS
-@property (readonly) uint64_t psCode;           // of the PS (after the VS's code and padding)
-@property (readonly) MTLPixelFormat format;     // colour attachment 0's
-- (const uint32_t *)blendOf:(NSUInteger)attachment;   // its blend state as the PV host reads it (pvdraw.hpp readBlendStates): [2] on,
+@property (readonly, direct) uint32_t mrtExports;
+@property (readonly, direct) uint32_t halfExports;      // bit n: the code's colour export n is four halves, not floats (pvdraw.hpp colourExport)
+@property (readonly, direct) BOOL alphaToCoverage;      // alphaToCoverageEnabled: fragments of alpha below 0.5 discarded (RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE)
+@property (readonly, direct) uint64_t code;             // GPU address of the VS
+@property (readonly, direct) uint64_t psCode;           // of the PS (after the VS's code and padding)
+@property (readonly, direct) MTLPixelFormat format;     // colour attachment 0's
+- (const uint32_t *)blendOf:(NSUInteger)attachment __attribute__((objc_direct));   // its blend state as the PV host reads it (pvdraw.hpp readBlendStates): [2] on,
                                                     // [3-5] colour's source, destination factor, operation, [6-8] alpha's, [9] write mask
-- (MTLPixelFormat)formatOf:(NSUInteger)attachment;
-@property (readonly) uint32_t dynamicAttributes;   // by attribute location, not buffer index
-@property (readonly) const uint32_t *attributes;    // the vertex descriptor as the vertex stage's records (RDNA4_MTLC_TABLE_ATTRIBUTES), 16 x 4
+- (MTLPixelFormat)formatOf:(NSUInteger)attachment __attribute__((objc_direct));
+@property (readonly, direct) uint32_t dynamicAttributes;   // by attribute location, not buffer index
+@property (readonly, direct) const uint32_t *attributes;    // the vertex descriptor as the vertex stage's records (RDNA4_MTLC_TABLE_ATTRIBUTES), 16 x 4
 @end
 
 // One draw as recorded: everything the device needs to run it.
@@ -6020,7 +6020,7 @@ static uint32_t readCopyMargin(void)
 - (NSError *)gpuBarrier:(const RDNA4Copy *)copies count:(uint32_t)count fresh:(BOOL)fresh;   // fresh: the caches invalidated before the copies
 - (NSError *)gpuBarrier:(const RDNA4Copy *)copies count:(uint32_t)count fresh:(BOOL)fresh flushAfter:(BOOL)flushAfter;
 // The same, every copy's source in memory of the CPU's (an upload): its DMA reads the source past the L2, so no L2 line of what the CPU
-// wrote can be stale, and the L2's lines of the destinations stay.
+// wrote can be stale and the L2 is not invalidated before the copies.
 - (NSError *)gpuBarrier:(const RDNA4Copy *)copies count:(uint32_t)count fresh:(BOOL)fresh flushAfter:(BOOL)flushAfter uploads:(BOOL)uploads;
 // A kernel on the gfx ring behind the draws before it, not waited for (GL apps, or RDNA4_RINGDISPATCH=1)
 - (BOOL)canDispatchOnRing:(const rdna4_program_t *)k;
@@ -7924,6 +7924,7 @@ struct DrawReads {   // inline for most draws (a vector's growth was up to three
 // few draws fill (2026-12-21).
 struct DrawStep {
 	RDNA4Draw d;
+	const DrawStep *next = nullptr;   // the draw recorded after it by the same encoder (alive while this one runs: both are the command buffer's)
 	DrawReads reads;
 	std::vector<uint32_t> levels;
 	DrawStep()
@@ -7935,35 +7936,47 @@ struct DrawStep {
 };
 
 // The recorded draws' memory, kept for the next ones, the last freed first: 10,000 draws of 3.6 KB made and freed a command buffer had
-// malloc give the pages back and fault them in again. At most kSteps (15 MB) kept.
+// malloc give the pages back and fault them in again. Draws are recorded on one thread while another gives finished ones back: those go
+// onto a list of their own without a lock, which the recording side takes whole when its own is empty. At most 2 x kSteps (60 MB) kept.
 template <typename T> struct StepPool {
 	using value_type = T;
 	StepPool() = default;
 	template <typename U> StepPool(const StepPool<U> &) {}
 	template <typename U> bool operator==(const StepPool<U> &) const { return true; }
 	template <typename U> bool operator!=(const StepPool<U> &) const { return false; }
-	enum { kSteps = 4096 };
-	static inline os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
-	static inline void *first = nullptr;   // each free block's first word: the next
-	static inline uint32_t kept = 0;
+	enum { kSteps = 8192 };
+	struct Free { Free *next; };
+	static inline os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;   // of `ours`
+	static inline Free *ours = nullptr;
+	alignas(128) static inline std::atomic<Free *> returned { nullptr };
+	static inline std::atomic<uint32_t> returnedCount { 0 };
 	T *allocate(size_t n)
 	{
+		if (n != 1)
+			return std::allocator<T>().allocate(n);
 		os_unfair_lock_lock(&lock);
-		void *at = n == 1 ? first : nullptr;
-		if (at)
-			first = *(void **)at, kept--;
+		if (!ours && returned.load(std::memory_order_relaxed)) {
+			returnedCount.store(0, std::memory_order_relaxed);
+			ours = returned.exchange(nullptr, std::memory_order_acquire);
+		}
+		Free *at = ours;
+		if (at) {
+			ours = at->next;
+			for (size_t line = 0; ours && line < sizeof(T); line += 64)   // (the next draw's, by then in the cache)
+				__builtin_prefetch((char *)ours + line, 1);
+		}
 		os_unfair_lock_unlock(&lock);
-		return at ? (T *)at : std::allocator<T>().allocate(n);
+		return at ? (T *)at : std::allocator<T>().allocate(1);
 	}
 	void deallocate(T *at, size_t n)
 	{
-		os_unfair_lock_lock(&lock);
-		const bool keep = n == 1 && kept < kSteps;
-		if (keep)
-			*(void **)at = first, first = at, kept++;
-		os_unfair_lock_unlock(&lock);
-		if (!keep)
+		if (n != 1 || returnedCount.fetch_add(1, std::memory_order_relaxed) >= kSteps) {
 			std::allocator<T>().deallocate(at, n);
+			return;
+		}
+		Free *f = (Free *)at;
+		f->next = returned.load(std::memory_order_relaxed);
+		while (!returned.compare_exchange_weak(f->next, f, std::memory_order_release, std::memory_order_relaxed)) {}
 	}
 };
 
@@ -7974,6 +7987,7 @@ template <typename T> struct StepPool {
 	// whose vertex shader writes [[render_target_array_index]] draws once into each layer (RDNA4_MTLC_TABLE_LAYER)
 	RDNA4MTLTexture *_layered[8];
 	NSUInteger _layeredLevel[8], _layerCount;
+	DrawStep *_lastStep;   // its last recorded draw (for DrawStep::next only)
 	RDNA4MTLRenderPipeline *_pipeline;
 	uint64_t _addresses[2][kTableBuffers];
 	uint32_t _vertexStrides[kTableBuffers];
@@ -8484,6 +8498,9 @@ template <typename T> struct StepPool {
 		// One allocation: kept in a command buffer's store of 16-step blocks (53 KB each, outside malloc's small zone) instead, OpenMW ran
 		// 8 % slower (2026-12-03).
 		const std::shared_ptr<DrawStep> step = std::allocate_shared<DrawStep>(StepPool<DrawStep>());
+		if (_lastStep)
+			_lastStep->next = step.get();
+		_lastStep = step.get();
 		RDNA4Draw &d = step->d;
 		const uint32_t *pipelineVs = _pipeline ? _pipeline.vs : nullptr, *pipelinePs = _pipeline ? _pipeline.ps : nullptr;
 		d.type = (uint32_t)type, d.start = (uint32_t)start, d.count = (uint32_t)count, d.instances = (uint32_t)instances;
@@ -8690,6 +8707,12 @@ template <typename T> struct StepPool {
 			// draw's own target, read as a texture (Core Animation's backdrops), is read from a copy the card makes (the PV host's staged copy);
 			// read in place while drawn, WindowServer's first native frames hung the gfx ring (2026-11-20).
 			RDNA4Draw &dd = step->d;   // (run once: changed in place)
+			if (const char *next = (const char *)step->next) {   // (recorded thousands of draws ago: out of the cache by now)
+				for (size_t line = 0; line < offsetof(RDNA4Draw, textures) + 64; line += 64)
+					__builtin_prefetch(next + line);
+				for (size_t line = offsetof(RDNA4Draw, samplers); line < sizeof(DrawStep); line += 64)
+					__builtin_prefetch(next + line);
+			}
 			static const BOOL tinyScissor = getenv("RDNA4_TINYSCISSOR") != nullptr;   // (diagnostic) a pixel a draw: what the card's shading costs
 			if (tinyScissor)
 				dd.scissor[2] = dd.scissor[3] = dd.covered[2] = dd.covered[3] = 1;
@@ -9972,6 +9995,21 @@ static BOOL drawnBeforeScheduled(void)
 	return on;
 }
 
+// Many recorded draws released on a queue of their own: 10,000 took 0.45 ms, which the command buffer's completion waited for.
+static void letGoLater(NSMutableArray<RDNA4Op> *__strong &ops)
+{
+	enum { kMany = 256 };
+	static dispatch_queue_t queue = dispatch_queue_create("org.rdna4.letgo", DISPATCH_QUEUE_SERIAL);
+	const NSUInteger count = ops.count;
+	void *last = (void *)CFBridgingRetain(ops);
+
+	ops = nil;
+	if (count >= kMany)
+		dispatch_async_f(queue, last, [](void *array) { CFRelease(array); });
+	else if (last)
+		CFRelease(last);
+}
+
 @implementation RDNA4MTLCommandBuffer {
 	RDNA4MTLCommandQueue *_queue;
 	NSMutableArray<RDNA4Op> *_ops;
@@ -9994,6 +10032,7 @@ static BOOL drawnBeforeScheduled(void)
 	NSMutableDictionary *_userDictionary;
 	CFMutableSetRef _holds;   // (hold:) what its encoders bound, kept until it has run (letGo)
 	os_unfair_lock _holdsLock;   // (encoders of it on several threads)
+	__unsafe_unretained id _usedRecent[64];   // (uses:) the same, marked as used by this command buffer
 	__unsafe_unretained id _holdRecent[64];   // (hold:) what it took last, by pointer: set once taken, so a match is in _holds
 	id<MTLBuffer> _chunk;   // set*Bytes data (stage:)
 	uint8_t *_chunkCpu;     // its contents (-contents retains and autoreleases the buffer: a set*Bytes call each)
@@ -10061,6 +10100,7 @@ static BOOL drawnBeforeScheduled(void)
 	CFMutableSetRef holds = _holds;
 	_holds = NULL;
 	memset(_holdRecent, 0, sizeof _holdRecent);
+	memset(_usedRecent, 0, sizeof _usedRecent);
 	os_unfair_lock_unlock(&_holdsLock);
 	if (holds)
 		CFRelease(holds);
@@ -10293,12 +10333,21 @@ static RDNA4Op leftOutIfFails(RDNA4Op op)
 	[_queue reserve:self];
 }
 - (void)waitUntilScheduled { if (_status >= MTLCommandBufferStatusCommitted) dispatch_group_wait(_scheduledGroup, DISPATCH_TIME_FOREVER); }
-- (void)uses:(id<MTLResource>)resource
+- (void)uses:(__unsafe_unretained id<MTLResource>)resource
 {
+	if (!resource)
+		return;
+	// marked by this command buffer already, while it held it (so not another at a freed one's address): a weak store and its locks a draw
+	const uintptr_t recent = ((uintptr_t)(__bridge const void *)resource >> 4) & 63;
+	const BOOL held = _holdRecent[recent] == resource;
+	if (held && _usedRecent[recent] == resource)
+		return;
 	if ([(id)resource isKindOfClass:[RDNA4MTLTexture class]])
 		[(RDNA4MTLTexture *)resource usedBy:self];
 	else if ([(id)resource isKindOfClass:[RDNA4MTLBuffer class]])
 		[(RDNA4MTLBuffer *)resource usedBy:self];
+	if (held)
+		_usedRecent[recent] = resource;
 }
 
 - (void)writesTo:(id<MTLTexture>)texture
@@ -10737,7 +10786,8 @@ static int64_t earlyBacklog(void)
 			RTRACE(60, @"command buffer %@: %lu steps, %lu draws, %lu drawables%@%@", self.label ?: @"-", (unsigned long)self->_ops.count,
 			       (unsigned long)self->_draws.count, (unsigned long)self->_drawables.count, self->_error ? @": " : @"",
 			       self->_error.localizedDescription ?: @"");
-			[self->_ops removeAllObjects];
+			letGoLater(self->_ops);
+			self->_ops = nil;
 			for (id<MTLDrawable> d in self->_drawables)
 				[d present];
 			[self->_drawables removeAllObjects];
@@ -11993,6 +12043,7 @@ RDNA4_ANSWER_MISSING
 	BOOL _gpuIdleSynced;                 // YES when all prior work on gfx ring ended with an idleBarrier (no redundant leading idleBarrier needed)
 	std::atomic<bool> _l2CleanForCompute;
 	std::atomic<uint64_t> _l2InvGen;
+	uint32_t _clRunDispatches;   // the open compute run's dispatches so far
 	uint32_t _clPackOff;                 // next 64-byte-aligned kernarg offset in _batchFirst + _batchCount - 1 when _clComputeRun
 	uint64_t _clProgGpu;                 // last compute state in the current packed run
 	uint32_t _clRsrc1, _clRsrc2, _clLds, _clTmpring, _clSize[3];
@@ -12464,6 +12515,8 @@ static const uint32_t kCodeSlab = 4u << 20, kCodeGrain = 256;   // the hardware'
 - (NSError *)takeSlot:(uint32_t *)slot
 {
 	*slot = _slot++ % kSlots;
+	for (uint32_t at = kMiscUsedFrom, next = _slot % kSlots; at < kMiscUsedTo; at += 64)   // the next draw's tables: 512 slots are more than the cache holds
+		__builtin_prefetch(_miscCpu + (uint64_t)next * kMiscBytes + at, 1);
 	NSError *why = _batchCount && (!*slot || _batchCount >= kBatchSlots) ? [self flushBatch] : nil;
 	if (why)
 		return why;
@@ -12721,8 +12774,8 @@ static void padSlot(uint32_t *page, uint32_t n)
 }
 
 // An IB of its own in the next slot, as the PV host's rowsOnCard: its idle barrier (RELEASE_MEM of a new sequence number with the colour
-// caches flushed and the L2 written back, end of pipe: after every draw before; WAIT_REG_MEM for it), then DMA_DATA through the L2 (CP_SYNC
-// on the last: the CP goes on once it is copied); the next draw's ACQUIRE_MEM invalidates the shader caches. Waiting instead for the last
+// caches flushed and the L2 written back, end of pipe: after every draw before; WAIT_REG_MEM for it), then DMA_DATA (CP_SYNC on
+// the last: the CP goes on once it is copied) and an ACQUIRE_MEM, as the DMA writes past the L2. Waiting instead for the last
 // draw's own stream fence word hung the ring within seconds (2026-11-20, cause not found). On the CPU (a drain, then 33 MB a 4K target), it
 // was most of WindowServer's frame time.
 - (NSError *)gpuBarrier:(const RDNA4Copy *)copies count:(uint32_t)count
@@ -12749,9 +12802,8 @@ static void padSlot(uint32_t *page, uint32_t n)
 		return rdna4Error(@"a copy or fill on the card without the device's gfx buffers", 0);
 	static uint32_t ib[RDNA4_TRIRUN_PAGE / 4];
 	uint32_t n = ((_lastFence || _batchCount) && !_gpuIdleSynced) ? [self idleBarrier:ib] : 0;
-	// An upload's source is the CPU's memory, read past the L2 (SRC_SEL 0): no L2 line of it can be stale, so the L2's lines of the
-	// destinations stay (the DMA writes through it), and only the shader caches are invalidated after the copies (below). A whole-L2 flush
-	// a batch instead cost 600-1200 of Geekbench 7's Managed uploads a subtest (2026-12-12). RDNA4_UPLOAD_SRC_HOST=0: as before.
+	// An upload's source is the CPU's memory, read past the L2 (SRC_SEL 0): no L2 line of it can be stale, so the L2 is not invalidated
+	// before the copies, only after them (below). RDNA4_UPLOAD_SRC_HOST=0: before them too.
 	static const char *const srcHostEnv = getenv("RDNA4_UPLOAD_SRC_HOST");
 	const bool srcHost = uploads && !(srcHostEnv && srcHostEnv[0] && !atoi(srcHostEnv));
 	if (fresh && count) {   // ACQUIRE_MEM as a draw run's first: what the CPU wrote since is not read from stale L2 lines
@@ -12781,13 +12833,16 @@ static void padSlot(uint32_t *page, uint32_t n)
 		n += 7;
 		at += len;
 	}
-	if (count && !flushAfter) {
+	if (count) {
+		// The shader caches and the L2 invalidated: the CP's DMA writes past the L2 on GFX12 (DST_SEL 3 means the MALL, Mesa's
+		// cp_dma_use_L2 is false), so a line of the destination that a kernel had read stayed, and the next kernel read the old bytes
+		// (a fill after a read, issue 114). The compute run after this does not invalidate again.
 		if (n + 8 > sizeof ib / 4 - 1)
 			return rdna4Error([NSString stringWithFormat:@"%u copies on the card: no room for post-DMA cache invalidation", count], 0);
-		// Invalidate shader L0/L1/GL1 (GLI/GLM/GLK/GLV/GL1) after CP_DMA writes through L2 so subsequent draws/dispatches do not read stale L1 lines.
-		const uint32_t postAcquire[8] = { 0xc0065800u, 0, 0xffffffffu, 0x00ffffffu, 0, 0, 0x0000000au, 0x000003b1u };
+		const uint32_t postAcquire[8] = { 0xc0065800u, 0, 0xffffffffu, 0x00ffffffu, 0, 0, 0x0000000au, 0x0000c3b1u };
 		memcpy(ib + n, postAcquire, sizeof postAcquire);
 		n += 8;
+		[self noteComputeL2Invalidated];
 	}
 	if (flushAfter && count) {
 		if (n + 15 > sizeof ib / 4 - 1)
@@ -13198,6 +13253,11 @@ enum { kCopyLayouts = 2 * kSlots };
 		_clLds = lds;
 		_clTmpring = curTmpring;
 		_clSize[0] = size[0], _clSize[1] = size[1], _clSize[2] = size[2];
+		// The card has nothing to do: these to it now, the rest while it runs them. (All of a command buffer's 100 small dispatches were
+		// built before the first was submitted, 50 us in which the card stood still.)
+		enum { kKickAt = 16 };
+		if (++_clRunDispatches == kKickAt && _fencePassed.load() >= _lastFence)
+			return [self flushBatch];
 		return nil;
 	}
 	uint32_t slot = 0;
@@ -13294,6 +13354,7 @@ enum { kCopyLayouts = 2 * kSlots };
 		else if (!clCont)
 			_clRunInvalidatedL2 = NO;
 		_clPackOff = 0x100 + (uint32_t)alignedKa;
+		_clRunDispatches = clCont ? _clRunDispatches + 1 : 1;
 		_clProgGpu = k->gpu;
 		_clRsrc1 = (uint32_t)k->rsrc1;
 		_clRsrc2 = rsrc2;
