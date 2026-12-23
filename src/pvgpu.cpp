@@ -7089,7 +7089,7 @@ void RDNA4PvHost::runDraw(uint32_t task, uint32_t target, uint32_t pipeline, con
 		{0x69, 0x207, 0x00000244u},                                        // PA_SU_SC_MODE_CNTL: the template's, without PROVOKING_VTX_LAST (Metal's is the first); FACE: clockwise is the front (Metal's default winding; only front_facing reads it, nothing is culled)
 		{0x69, 0x1e0, blend[2] ? first.control : 0},                       // CB_BLEND0_CONTROL
 		{0x69, 0x1d8, dualSource ? 0u : blend[2] ? first.opt : 0x06000600u},   // SX_MRT0_BLEND_OPT: else BLEND_DISABLED; NONE for dual source
-		{0x69, 0x216, dualSource ? 0x00cc0011u : 0x00cc0010u},             // CB_COLOR_CONTROL: the template's (ROP3 copy, MODE normal), DISABLE_DUAL_QUAD
+		{0x69, 0x216, colourControl(dualSource || (blend[2] && blendsOneQuad(cbInfo)))},   // CB_COLOR_CONTROL
 		{0x69, 0x214, noColour ? 0 : split ? mask & 7 : mask},             // CB_TARGET_MASK
 		{0x69, 0x195, noColour ? 0u : dualSource ? 0x99u : 9u},            // SPI_SHADER_COL_FORMAT: 32_ABGR (both sources), or none
 		{0x69, 0x215, dualSource ? 0xffu : 0xfu},                          // CB_SHADER_MASK: the exports' channels (ac_get_cb_shader_mask), both sources'

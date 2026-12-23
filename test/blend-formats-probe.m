@@ -1,6 +1,6 @@
 // blend-formats-probe: blending into each colour format, every pixel checked. Two solid quads over a cleared target, the second blended
-// over the first. RG8Unorm kept a wrong value in every odd column on an RX 9070 XT (issue 136, 2026-12-22): even and odd columns are
-// counted apart. RG8Unorm wrong with RG8Snorm right points at the target's blend clamp; both wrong, at the 32-bit shader export.
+// over the first. On an RX 9070 XT, R8 and RG8 (Unorm and Snorm) got their neighbour's blue and alpha in every odd column (issue 136,
+// 2026-12-22; pvdraw.hpp blendsOneQuad): even and odd columns are counted apart. "above 1" wrong in both is the target's blend clamp.
 // Exit 1 when a case is wrong.
 //
 //   clang -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -framework Metal -framework Foundation test/blend-formats-probe.m -o blend-formats-probe

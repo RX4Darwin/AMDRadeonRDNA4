@@ -148,6 +148,10 @@ int main() {
 			const uint32_t info = colourInfo(f, false), type = info >> 8 & 7;   // NUMBER_TYPE: 0 UNORM, 1 SNORM, 4 UINT, 5 SINT, 6 SRGB, 7 FLOAT
 			CHECK((info >> 15 & 1) == (type < 2 || type == 6) && (info >> 16 & 1) == (type == 4 || type == 5));
 		}
+		// one quad at a time: 8 and 8_8 blended, no other format (issue 136: R8 and RG8, Unorm and Snorm, wrong; the 12 others right)
+		for (uint32_t f : targets)
+			CHECK(blendsOneQuad(colourInfo(f, false)) == (f == 10 || f == 12 || f == 13 || f == 30 || f == 32));
+		CHECK(colourControl(false) == 0x00cc0010u && colourControl(true) == 0x00cc0011u);
 		CHECK(colourInfo(103, false) == 0x0003040bu && colourInfo(104, true) == 0x0003050bu);   // RG32Uint, RG32Sint: 32_32, BLEND_BYPASS
 		CHECK(colourInfo(63, false) == 0x00030405u);   // RG16Uint: 16_16 UINT, BLEND_BYPASS
 		{   // signed normalized: clamped to [-1, 1] and rounded, two's complement; 8 NUMBER_SNORM formats (a shader pack's normals)

@@ -13591,6 +13591,7 @@ enum { kCopyLayouts = 2 * kSlots };
 	const bool split = blend[2] && rgbPass.control != alphaPass.control && (mask & 7) && (mask & 8);
 	const BlendPass &first = mask & 7 ? rgbPass : alphaPass;
 	// The other targets' write masks (CB_TARGET_MASK's bits, of both passes) and blending, each as the first's
+	bool oneQuad = blend[2] && blendsOneQuad(colourInfo((uint32_t)t.pixelFormat, isBgra(t.pixelFormat)));   // any target's: one register for all
 	uint32_t besideMask = 0, besideAlpha = 0, control[8] = {}, opt[8] = {}, alphaControl[8] = {}, alphaOpt[8] = {};
 	for (uint32_t k = 1; k < exports; k++) {
 		opt[k] = 0x06000600u;
@@ -13602,8 +13603,10 @@ enum { kCopyLayouts = 2 * kSlots };
 		const bool two = b[2] && rgb.control != alpha.control && (m & 7) && (m & 8);
 		const BlendPass &one = m & 7 ? rgb : alpha;
 		besideMask |= (two ? m & 7 : m) << 4 * k;
-		if (b[2])
+		if (b[2]) {
 			control[k] = one.control, opt[k] = one.opt;
+			oneQuad |= blendsOneQuad(colourInfo((uint32_t)other[k].pixelFormat, isBgra(other[k].pixelFormat)));
+		}
 		if (two)
 			besideAlpha |= (m & 8) << 4 * k, alphaControl[k] = alpha.control, alphaOpt[k] = alpha.opt;
 	}
@@ -13637,7 +13640,7 @@ enum { kCopyLayouts = 2 * kSlots };
 		{ 0x69, 0x207, 0x00000240u | (d->openGLClip ? d->faceCull : 4u) | (d->provokingLast ? 1u << 19 : 0) },   // PA_SU_SC_MODE_CNTL: clockwise front, or an OpenGL draw's winding and culled faces; PROVOKING_VTX_LAST
 		{ 0x69, 0x1e0, blend[2] ? first.control : 0 },                   // CB_BLEND0_CONTROL
 		{ 0x69, 0x1d8, dualSource ? 0u : blend[2] ? first.opt : 0x06000600u },   // SX_MRT0_BLEND_OPT: else BLEND_DISABLED; NONE for dual source
-		{ 0x69, 0x216, dualSource ? 0x00cc0011u : 0x00cc0010u },         // CB_COLOR_CONTROL: ROP3 copy, MODE normal; DISABLE_DUAL_QUAD
+		{ 0x69, 0x216, colourControl(dualSource || oneQuad) },           // CB_COLOR_CONTROL
 		{ 0x69, 0x214, noColour ? 0u : (split ? mask & 7 : mask) | besideMask },   // CB_TARGET_MASK
 		// SPI_SHADER_COL_FORMAT: 32_ABGR (both sources, or every target the code exports to)
 		{ 0x69, 0x195, exports > 1 ? 0x99999999u >> (32 - 4 * exports) : noColour ? 0u : dualSource ? 0x99u : 9u },

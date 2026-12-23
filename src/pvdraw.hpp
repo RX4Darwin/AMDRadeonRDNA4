@@ -97,6 +97,19 @@ static inline uint32_t colourInfo(uint32_t format, bool swap) {
 	}
 }
 
+// Whether a draw blending into a target of this CB_COLOR0_INFO needs DISABLE_DUAL_QUAD. Two quads at a time (RB+) take 8 and 8_8 blended only
+// from 16-bit exports with SX_PS_DOWNCONVERT set (Mesa's ac_choose_spi_color_formats: "required values for RB+"); from our 32_ABGR the
+// odd column of each pair got its neighbour's blue and alpha (issue 136, RX 9070 XT). ponytail: one quad at a time for these; 16-bit
+// exports from the translator, as Mesa, when their fill rate matters (they would speed up 8_8_8_8 too).
+static inline bool blendsOneQuad(uint32_t info) {
+	return (info & 31) == 1 || (info & 31) == 3;   // COLOR_8, COLOR_8_8
+}
+
+// CB_COLOR_CONTROL: ROP3 copy, MODE normal, DISABLE_DUAL_QUAD
+static inline uint32_t colourControl(bool oneQuad) {
+	return 0x00cc0010u | (oneQuad ? 1u : 0u);
+}
+
 // A double (its bits) as a whole number of magnitude below 2^30; false if it has a fraction or is larger (no floating point in the kernel).
 static inline bool wholeDouble(uint64_t bits, int64_t &out) {
 	out = 0;

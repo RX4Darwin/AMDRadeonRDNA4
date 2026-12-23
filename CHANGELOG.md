@@ -10,9 +10,12 @@ otherwise). The newest version is on top. How versions and branches work is in `
   card read memory that was gone and never came back. One Mixxx launch hung so. Both are now kept until the work is done. Found by
   @jclsn (#45); the gap is in releases since 0.5.6 too. `test/blit-lifetime-probe.m` checks it; not run on a card yet.
 - **Blending into one- and two-channel, 10-bit and 16-bit textures clamps colours as Metal asks.** The card's blend clamp was left off
-  for R8, RG8, RGB10A2, BGR10A2 and RGBA16 unorm targets, so a shader's colour above 1 was blended unclamped. This may also be why
-  blending into RG8 went wrong in every odd column (#136, reported by @seabasslegend), which is not confirmed.
-  `test/blend-formats-probe.m` checks 16 formats; not run on a card yet.
+  for R8, RG8, RGB10A2, BGR10A2 and RGBA16 unorm targets, so a shader's colour above 1 was blended unclamped. @seabasslegend's
+  RX 9070 XT blends them right with this.
+- **Blending into R8 and RG8 textures no longer goes wrong in every odd column (#136, found by @seabasslegend).** The card blends two
+  2x2 blocks at a time, which for these formats needs 16-bit colours from the shader; the driver sends 32-bit ones, and each odd
+  column got its neighbour's blue and alpha. Such draws now go one block at a time. It may be behind the stripes in GarageBand and
+  Disk Utility. `test/blend-formats-probe.m` checks 16 formats; not run on a card yet.
 - **100 and 120 Hz for an LG UltraGear+ at 3440x1440 (#132).** Request timings for its two fast DisplayPort modes in the boot
   display's table; 0.5.10 refused both. The reporter ran 120 Hz with the same timings on a build of their own. Host-tested only.
 - **Metal kernels that reread large Shared buffers run about ten times faster.** Shared memory is the Mac's, so a kernel that goes
