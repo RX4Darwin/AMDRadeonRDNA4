@@ -2912,7 +2912,9 @@ static uint64_t shaderScratch(ArrayRef<char> object) {
 //            as prim, the other outputs to the attribute ring, output n in slot n (buffer_store_b128 at index = thread in the subgroup,
 //            offset 16 n, soffset = gs_attr_offset << 9, scope device; the ring's descriptor from the literals 0xc01a0001-3, which the
 //            host patches, as nggcol.s and Mesa's ac_nir_store_parameters_to_attr_ring). So far: vertex_id, instance_id, buffers.
-//   fragment amdgpu_ps exporting render target 0 as four floats (SPI_SHADER_COL_FORMAT 32_ABGR), s0-s1 the table, PrimMask in s2;
+//   fragment amdgpu_ps exporting render target 0 as four floats (SPI_SHADER_COL_FORMAT 32_ABGR), or as four halves (FP16_ABGR) when the host
+//            sets bit 0 of the literal RDNA4_MTLC_HALF_EXPORTS in the code (bit n: export n; untouched, all as floats), s0-s1 the table,
+//            PrimMask in s2;
 //            buffers, textures, samplers, the position, the point coordinate and inputs, input n from hardware input n: interpolated at the centre (centroid
 //            too, single-sample targets only so far), with or without perspective (ds_param_load + v_interp_p10/p2, as pscol.s), or flat (ds_param_load and quad lane 0,
 //            the provoking vertex's value, as ACO's emit_interp_mov_instr).
@@ -3464,6 +3466,28 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			c[k] = b.CreateExtractElement(v4, k);
 		b.CreateIntrinsic(Intrinsic::amdgcn_exp, {f32}, {b.getInt32(target), b.getInt32(15), c[0], c[1], c[2], c[3], b.getInt1(done), b.getInt1(vm)});
 	};
+	auto literal = [&](uint32_t marker) {   // s_mov_b32 with the marker as its literal, for the host to patch
+		InlineAsm *mov = InlineAsm::get(FunctionType::get(i32, false), "s_mov_b32 $0, " + std::to_string(marker), "=s", true);
+		return b.CreateCall(mov);
+	};
+	// A colour: as halves, packed two to a word (cut short, as Mesa's), when the host's literal says so for this target, else as floats. The
+	// card blends 8 and 8_8 targets right only from halves (issue 136), and takes a target of 32 bits a pixel or less faster from them.
+	Value *halves = nullptr;
+	auto exportColour = [&](unsigned target, Value *v4, bool last) {
+		BasicBlock *asHalves = BasicBlock::Create(ctx, "halves", f), *asFloats = BasicBlock::Create(ctx, "floats", f), *after = BasicBlock::Create(ctx, "exported", f);
+		halves = halves ?: literal(RDNA4_MTLC_HALF_EXPORTS);
+		b.CreateCondBr(b.CreateICmpNE(b.CreateAnd(halves, 1u << target), b.getInt32(0)), asHalves, asFloats);
+		b.SetInsertPoint(asHalves);
+		Value *two[2], *undef = PoisonValue::get(f32);
+		for (unsigned k = 0; k < 2; k++)
+			two[k] = b.CreateBitCast(b.CreateIntrinsic(Intrinsic::amdgcn_cvt_pkrtz, {}, {b.CreateExtractElement(v4, 2 * k), b.CreateExtractElement(v4, 2 * k + 1)}), f32);
+		b.CreateIntrinsic(Intrinsic::amdgcn_exp, {f32}, {b.getInt32(target), b.getInt32(3), two[0], two[1], undef, undef, b.getInt1(last), b.getInt1(last)});
+		b.CreateBr(after);
+		b.SetInsertPoint(asFloats);
+		exportF32(target, v4, last, last);
+		b.CreateBr(after);
+		b.SetInsertPoint(after);
+	};
 	if (vertex) {
 		b.CreateIntrinsic(Intrinsic::amdgcn_init_exec, {}, {b.getInt64(-1)});
 		Value *lane = b.CreateIntrinsic(Intrinsic::amdgcn_mbcnt_lo, {}, {b.getInt32(-1), b.getInt32(0)});
@@ -3508,10 +3532,6 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			BasicBlock *store = BasicBlock::Create(ctx, "store", f, done);
 			b.CreateCondBr(b.CreateICmpULT(lane, b.CreateAnd(b.CreateAdd(vertices, b.getInt32(7)), b.getInt32(~7u))), store, done);
 			b.SetInsertPoint(store);
-			auto literal = [&](uint32_t marker) {   // s_mov_b32 with the marker as its literal, for the host to patch
-				InlineAsm *mov = InlineAsm::get(FunctionType::get(i32, false), "s_mov_b32 $0, " + std::to_string(marker), "=s", true);
-				return b.CreateCall(mov);
-			};
 			Value *rsrc = PoisonValue::get(FixedVectorType::get(i32, 4));
 			Value *dw[4] = {literal(0xc01a0001u), literal(0xc01a0002u), literal(0xc01a0003u), b.getInt32(0x0043ffac)};   // dword3 as nggcol.s
 			for (unsigned k = 0; k < 4; k++)
@@ -3595,9 +3615,9 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			} else if (together) {   // mrt0 .. mrtn-1; done and the valid mask on the last only
 				const unsigned targets = __builtin_popcount(together);
 				for (unsigned n = 0; n < targets; n++)
-					exportF32(n, n ? toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(memberOf[n]))) : out, n + 1 == targets, n + 1 == targets);
+					exportColour(n, n ? toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(memberOf[n]))) : out, n + 1 == targets);
 			} else {
-				exportF32(0, out, true);   // mrt0: as four floats (half widened; missing components 0, alpha 1)
+				exportColour(0, out, true);   // mrt0 (missing components 0, alpha 1)
 			}
 		}
 	}

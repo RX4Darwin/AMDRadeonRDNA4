@@ -70,12 +70,12 @@ static inline uint32_t doubleAsHalf(uint64_t bits) {
 static inline uint32_t colourInfo(uint32_t format, bool swap) {
 	switch (format) {
 	case 115: return 0x0002070cu;   // RGBA16Float
-	case 110: return 0x0002000cu;   // RGBA16Unorm
+	case 110: return 0x0002800cu;   // RGBA16Unorm: BLEND_CLAMP (0x8000), as Mesa's for every normalized format (issue 136)
 	case 65: return 0x00020705u;    // RG16Float
-	case 10: return 0x00020001u;    // R8Unorm
+	case 10: return 0x00028001u;    // R8Unorm
 	case 25: return 0x00020702u;    // R16Float
-	case 90: return 0x00020009u;    // RGB10A2Unorm
-	case 94: return 0x00020809u;    // BGR10A2Unorm: 2_10_10_10, COMP_SWAP ALT (WindowServer's display surfaces on the native device)
+	case 90: return 0x00028009u;    // RGB10A2Unorm
+	case 94: return 0x00028809u;    // BGR10A2Unorm: 2_10_10_10, COMP_SWAP ALT (WindowServer's display surfaces on the native device)
 	case 103: return 0x0003040bu;   // RG32Uint: 32_32 UINT, BLEND_BYPASS as Mesa's for integers (WindowServer's brim_init_lpf, Tahoe)
 	case 104: return 0x0003050bu;   // RG32Sint
 	case 63: return 0x00030405u;    // RG16Uint: 16_16 UINT, BLEND_BYPASS (WindowServer's brim_init_lpf at 4K, Tahoe)
@@ -86,14 +86,36 @@ static inline uint32_t colourInfo(uint32_t format, bool swap) {
 	case 105: return 0x0002070bu;   // RG32Float: 32_32 float
 	case 125: return 0x0002070eu;   // RGBA32Float: 32_32_32_32 float
 	case 92: return 0x00020706u;    // RG11B10Float: 10_11_11 float
-	case 30: return 0x00020003u;    // RG8Unorm: 8_8 unorm
-	case 12: return 0x00028101u;    // R8Snorm: 8, NUMBER_SNORM (1), BLEND_CLAMP as Mesa's for normalized ones
+	case 30: return 0x00028003u;    // RG8Unorm: 8_8 unorm
+	case 12: return 0x00028101u;    // R8Snorm: 8, NUMBER_SNORM (1)
 	case 32: return 0x00028103u;    // RG8Snorm
 	case 72: return 0x0002810au;    // RGBA8Snorm
 	case 22: return 0x00028102u;    // R16Snorm
 	case 62: return 0x00028105u;    // RG16Snorm
 	case 112: return 0x0002810cu;   // RGBA16Snorm
 	default: return (swap ? 0x0002880au : 0x0002800au) | (format == 71 || format == 81 ? 6u << 8 : 0u);
+	}
+}
+
+// How a colour target of this CB_COLOR0_INFO takes the fragment shader's colour, by Mesa's rules (ac_choose_spi_color_formats, "required
+// values for RB+", and ac_set_sx_downconvert_state_for_mrt): as four floats, or as four halves with the SX's conversion for the format. From
+// floats, a blended 8 or 8_8 target got the blue and alpha of its neighbour in every odd column (issue 136, RX 9070 XT). Integers,
+// normalized 16-bit and 32-bit formats stay floats: halves do not hold them.
+struct ColourExport {
+	bool halves;                      // SPI_SHADER_COL_FORMAT FP16_ABGR (4), else 32_ABGR (9)
+	uint32_t downconvert, epsilon;    // the target's fields of SX_PS_DOWNCONVERT and SX_BLEND_OPT_EPSILON
+};
+static inline ColourExport colourExport(uint32_t info) {
+	const uint32_t format = info & 31, type = info >> 8 & 7;   // NUMBER_TYPE: 4 UINT, 5 SINT, 6 SRGB, 7 FLOAT
+	if (type == 4 || type == 5)
+		return {false, 0, 0};
+	switch (format) {
+	case 1: case 3: case 10: return {true, 5, type == 6 ? 0u : 6u};       // 8, 8_8, 8_8_8_8
+	case 9: return {true, 4, 2};                                         // 2_10_10_10
+	case 6: return {true, 3, 0};                                         // 10_11_11
+	case 2: case 5: return {type == 7, type == 7 ? 9u : 0u, 0};          // 16, 16_16
+	case 12: return {type == 7, 0, 0};                                   // 16_16_16_16
+	default: return {false, 0, 0};
 	}
 }
 

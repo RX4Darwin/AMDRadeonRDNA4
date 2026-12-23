@@ -8,7 +8,16 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **A texture let go of right after a blit no longer hangs the card.** Mip levels made on the card, and rows copied from a buffer into
   a texture in the Mac's memory, were recorded by address only: when the app freed the texture (or the buffer) before they ran, the
   card read memory that was gone and never came back. One Mixxx launch hung so. Both are now kept until the work is done. Found by
-  @jclsn (#45); the gap is in releases since 0.5.6 too. `test/blit-lifetime-probe.m` checks it; not run on a card yet.
+  @jclsn (#45); the gap is in releases since 0.5.6 too. `test/blit-lifetime-probe.m` checks it: on an RX 9070 XT 0 of 4 were gone, 3 before.
+- **Blending into one- and two-channel, 10-bit and 16-bit textures clamps colours as Metal asks.** The card's blend clamp was left off
+  for R8, RG8, RGB10A2, BGR10A2 and RGBA16 unorm targets, so a shader's colour above 1 was blended unclamped. @seabasslegend's
+  RX 9070 XT blends them right with this.
+- **Blending into R8 and RG8 textures no longer goes wrong in every odd column (#136, found by @seabasslegend).** The card blends these
+  formats right only when the shader hands it 16-bit colours; the driver handed it 32-bit ones, and each odd column got its neighbour's
+  blue and alpha. Shaders now give 16-bit colours to every target that takes them. It may be behind the stripes in GarageBand and Disk
+  Utility. `test/blend-formats-probe.m` checks 16 formats: 0 of 80 cases wrong on an RX 9070 XT, 18 before.
+- **Blending is about twice as fast.** The same change: blended full-screen quads into RGBA8, BGRA8, RGB10A2, RG11B10 and RGBA16Float
+  targets fill 98 Gpixel/s on an RX 9070 XT, 51 before. Opaque ones are as fast as they were.
 - **100 and 120 Hz for an LG UltraGear+ at 3440x1440 (#132).** Request timings for its two fast DisplayPort modes in the boot
   display's table; 0.5.10 refused both. The reporter ran 120 Hz with the same timings on a build of their own. Host-tested only.
 - **Metal kernels that reread large Shared buffers run about ten times faster.** Shared memory is the Mac's, so a kernel that goes
