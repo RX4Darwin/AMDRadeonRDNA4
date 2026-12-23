@@ -35,6 +35,13 @@ otherwise). The newest version is on top. How versions and branches work is in `
   buffers give them back. Signed BC4 and BC5 and BC6H work too, as do arrays, cubes and 3D textures of BC, and
   `supportsBCTextureCompression` answers YES. `test/bc-texture-probe.mm` checks every format against a decoder: 527 of 527
   on an RX 9070 XT and on an Apple GPU. The game itself was not run. Reported and traced by @LuisFellp.
+- **More of Metal's integer functions, and coherent memory (#140, by @shaderforge).** Kernels with `addsat`, `subsat`, `hadd`, `rhadd`,
+  `madhi` or `madsat`, bit fields of any integer width, or `coherent(device)` buffers and textures were refused; MoltenVK makes such
+  kernels. `test/int-ops-probe.m` checks them against exact arithmetic: 0 of 148 wrong on an RX 9070 XT, 128 before.
+- **MoltenVK 1.4 no longer crashes when it makes a device (#141, by @shaderforge).** It reads the error of calls that worked, and the driver
+  left there what had been in memory; it is now nil, as Apple's drivers leave it. The driver's part is checked on an RX 9070 XT, MoltenVK
+  1.4 itself was run by the reporter.
+- **Looking up an OpenCL program's memory for reuse is much cheaper (#138, by @shaderforge):** 1.4 us instead of 305 us a call with 1 GiB in use.
 - **Many small compute jobs in a row run about a quarter faster.** Two costs of every dispatch are gone. Its arguments were read from the
   Mac's memory, a trip over PCIe before its first wave could start; the card's command processor now puts them into the card's memory
   while the dispatch before is still running (`RDNA4_ARGSONCARD=0` for the old way). And every wave of every kernel began with about 150
