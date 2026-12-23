@@ -579,9 +579,9 @@ static Value *matrixMark(IRBuilder<> &b, CallInst *c) {
 
 // The marked multiply-accumulates of an optimised kernel on gfx12's matrix units: V_WMMA_F32_16X16X16_F16 / _BF16 does D = A x B + C on
 // 16x16 matrices of a whole wave of 32 (RDNA4 ISA 7.12), here two by two tiles of 8x8 and two steps of depth at a time. For a GEMM's shape
-// only (MLX's steel kernels): a block that loops onto itself, whose multiplies are every row tile with every column tile, A and B
-// widened from half or bfloat (the units take no float), the sums kept in the loop's phis. False, nothing changed that counts, for
-// anything else.
+// only (MLX's steel kernels, ggml's mul_mm): the last block of a loop (which may be all of it; ggml unpacks its weights in blocks before),
+// whose multiplies are every row tile with every column tile, A and B widened from half or bfloat (the units take no float), the sums kept
+// in the loop's phis. False, nothing changed that counts, for anything else.
 //
 // The matrices change layout on the way. Metal's: lane bits 4..0 = r2 c2 r1 r0 c1, the lane's two elements c0. The units number rows,
 // columns and depth freely as long as A, B and C agree, so the numbering is the one with the fewest moves:
@@ -593,9 +593,13 @@ static bool matrixUnitsLoop(ArrayRef<CallInst *> marks) {
 	BasicBlock *loop = marks[0]->getParent();
 	Function &k = *loop->getParent();
 	auto *br = dyn_cast<BranchInst>(loop->getTerminator());
-	if (!br || !br->isConditional() || (br->getSuccessor(0) == loop) == (br->getSuccessor(1) == loop))
+	BasicBlock *head = nullptr;   // the loop's first block, where the sums' phis are
+	for (CallInst *c : marks)
+		if (auto *phi = dyn_cast<PHINode>(c->getArgOperand(2)); phi && !head)
+			head = phi->getParent();
+	if (!br || !br->isConditional() || !head || (br->getSuccessor(0) == head) == (br->getSuccessor(1) == head))
 		return false;
-	BasicBlock *exit = br->getSuccessor(br->getSuccessor(0) == loop);
+	BasicBlock *exit = br->getSuccessor(br->getSuccessor(0) == head);
 
 	// The chains: a sum's multiplies in order, each one's C the result of the one before.
 	struct Chain { SmallVector<Value *, 4> a, b; PHINode *in = nullptr, *out = nullptr; };
@@ -605,7 +609,7 @@ static bool matrixUnitsLoop(ArrayRef<CallInst *> marks) {
 		auto *phi = dyn_cast<PHINode>(c->getArgOperand(2));
 		if (!phi)
 			continue;
-		if (phi->getParent() != loop || !phi->hasOneUse())
+		if (phi->getParent() != head || !phi->hasOneUse())
 			return false;
 		Chain ch;
 		ch.in = phi;
@@ -617,7 +621,7 @@ static bool matrixUnitsLoop(ArrayRef<CallInst *> marks) {
 					at = next;
 					continue;
 				}
-			if (phi->getIncomingValueForBlock(loop) != at || any_of(at->users(), [&](User *u) { return u != phi && cast<Instruction>(u)->getParent() == loop; }))
+			if (phi->getIncomingValueForBlock(loop) != at || any_of(at->users(), [&](User *u) { return u != phi && is_contained({loop, head}, cast<Instruction>(u)->getParent()); }))
 				return false;
 			// out of the loop through one phi of its exit: made here where only the loop leads there (an unrolled loop's rest follows it)
 			for (User *u : at->users())
