@@ -8,7 +8,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **The login screen comes up to 11 seconds sooner (#137, reported by @LuisFellp).** Two waits at boot are gone. The driver asked the
   card's power controller to keep the graphics block on before that controller had its firmware, and waited 6 s for answers that
   could not come. It also slept 5 s before starting the card, which was meant for a desktop that did not need the driver yet;
-  WindowServer waits for it now. It starts as soon as NVRAM can be read, after 5 s at the latest. Not run on a card yet.
+  WindowServer waits for it now. It starts as soon as NVRAM can be read, after 5 s at the latest.
+  On an RX 9070 XT the card was ready 20.8 s after boot, 30.5 s before; restarts only, not a cold start.
 - **A texture let go of right after a blit no longer hangs the card.** Mip levels made on the card, and rows copied from a buffer into
   a texture in the Mac's memory, were recorded by address only: when the app freed the texture (or the buffer) before they ran, the
   card read memory that was gone and never came back. One Mixxx launch hung so. Both are now kept until the work is done. Found by
@@ -26,13 +27,14 @@ otherwise). The newest version is on top. How versions and branches work is in `
   sizes where Apple's library mostly, but not always, puts them, and read every picture from the start of the bitstream buffer, also
   one that lay further on. A decoder hit by the first lost its first picture and then every eighth. Both are now read from where the
   library says. A picture that still cannot be decoded repeats the one before it, and the log says which check failed. Read from
-  Apple's code and tested on the host only, not yet on a card. Reported by @LuisFellp.
+  Apple's code. On an RX 9070 XT ten clips decode bit for bit as in software, also two at a time, and the reporter's video plays from its
+  first second; the fault itself never showed on that card. Reported by @LuisFellp.
 - **Block-compressed textures stay compressed, in the card's memory (#135).** BC1 to BC5 and BC7 textures were decoded on the CPU and
   kept as RGBA8 in the Mac's memory, 4 to 8 times their size. A Unity 6 game (Banquet for Fools) ran into the 6 GiB one app may use
   there and never finished loading. The card now samples the blocks itself, uploads copy them as they are, and `getBytes` and blits to
   buffers give them back. Signed BC4 and BC5 and BC6H work too, as do arrays, cubes and 3D textures of BC, and
-  `supportsBCTextureCompression` answers YES. `test/bc-texture-probe.mm` checks every format against a decoder; it passes on an Apple
-  GPU and has not run on an RX 9070 yet. Reported and traced by @LuisFellp.
+  `supportsBCTextureCompression` answers YES. `test/bc-texture-probe.mm` checks every format against a decoder: 527 of 527
+  on an RX 9070 XT and on an Apple GPU. The game itself was not run. Reported and traced by @LuisFellp.
 - **100 and 120 Hz for an LG UltraGear+ at 3440x1440 (#132).** Request timings for its two fast DisplayPort modes in the boot
   display's table; 0.5.10 refused both. The reporter ran 120 Hz with the same timings on a build of their own. Host-tested only.
 - **Metal kernels that reread large Shared buffers run about ten times faster.** Shared memory is the Mac's, so a kernel that goes

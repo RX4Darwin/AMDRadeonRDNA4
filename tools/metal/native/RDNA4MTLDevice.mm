@@ -2022,7 +2022,7 @@ enum { kWrittenRanges = 8 };   // ranges kept apart (more: the two nearest merge
 @property (readonly, direct) uint64_t depthBytes;    // a depth texture's depth (Depth32Float) from gpuBase, 0: none
 @property (readonly, direct) uint64_t stencilBytes;  // its stencil (Stencil8) after the depth, 0: none
 @property (readonly, direct) uint32_t samples;       // 2 or 4: a multisampled texture's samples, in VRAM, 64KB_2D (as the PV host's msaaSurface); else 1
-@property (readonly, direct) uint64_t gpuBase;    // the first row's GPU address (page aligned)
+@property (readonly) uint64_t gpuBase;    // the first row's GPU address (page aligned); a method, as memory: test/'s probes ask by name
 @property (readonly, direct) NSUInteger rowBytes; // a multiple of 256
 @property (readonly, direct) NSUInteger slicePitch; // a 3D texture's or an array's bytes from one image to the next (their rows 256-aligned)
 @property (readonly, direct) uint32_t bpp;        // bytes a unit: a pixel, of a BC format a block
@@ -2035,7 +2035,7 @@ enum { kWrittenRanges = 8 };   // ranges kept apart (more: the two nearest merge
 - (void)get:(MTLRegion)r level:(NSUInteger)level slice:(NSUInteger)slice bytes:(void *)bytes rowBytes:(NSUInteger)bpr imageBytes:(NSUInteger)bpi;
 @property (readonly, direct) uint32_t gfxFormat;  // the image format of its T#s
 @property (readonly, direct) uint8_t *bytes;      // a colour texture's first pixel (the CPU's view)
-@property (readonly, direct) RDNA4MTLBuffer *memory;   // a colour texture's pixels
+@property (readonly) RDNA4MTLBuffer *memory;   // a colour texture's pixels
 @end
 
 static inline void markVramBufferGpuDirty(id resource)
