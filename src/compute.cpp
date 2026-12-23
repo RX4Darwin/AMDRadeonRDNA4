@@ -1988,6 +1988,10 @@ void RDNA4Compute::gfxOffArm() {
 
 void RDNA4Compute::noteClientWork(bool compute) {
 	clientWork.note(compute, mach_absolute_time());
+	// The compute profile now, not at the next 100 ms tick: until then the clock rises slowly, and short jobs were over by then (100 copies
+	// of 4 MiB after a pause: 2250 GB/s, 3230 with the profile, 2026-12-23). Always on, it costs a light 3D load some watts.
+	if (compute && !smuWorkloadMode && !(smuWorkloadApplied & 1u << kWorkloadPplibComputeBit) && gfxOffTimer)
+		thread_call_enter(gfxOffTimer);
 }
 
 bool RDNA4Compute::smuWorkloadSet(uint32_t mask, const char *why) {
