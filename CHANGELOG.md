@@ -35,6 +35,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
   buffers give them back. Signed BC4 and BC5 and BC6H work too, as do arrays, cubes and 3D textures of BC, and
   `supportsBCTextureCompression` answers YES. `test/bc-texture-probe.mm` checks every format against a decoder: 527 of 527
   on an RX 9070 XT and on an Apple GPU. The game itself was not run. Reported and traced by @LuisFellp.
+- **MLX's half-precision matrix multiplies run up to five times faster on the card.** The translator recognises MLX's own kernels for
+  float16 and bfloat16 by name and arguments and puts ours in their place (`tools/metal/m3/gemmlib.c`): bigger blocks on the matrix
+  units, half the barriers, and the next step fetched while this one is multiplied. A 4096^3 product takes 1.05 ms on an RX 9070 XT,
+  130 TFLOP/s, with all of it in the card's memory. Every layout and odd size is checked exactly (`test/gemmlib-probe.c`, 200 products;
+  MLX's own, 96 of 96). `RDNA4_AIR2AMDGPU_GEMMLIB=0` (with `RDNA4_SHADER_CACHE=0`) turns it off.
 - **Mipmaps work everywhere.** The driver described a texture to the card with its first level only. A distant surface was sampled from
   the full-size level and shimmered, `read` of a smaller level gave zeros, and a kernel's or a texture array's `sample` at a level gave
   level 0; only a draw's `sample` of a plain 2D texture at a level it named was right. Levels are now laid out as the card's own mip

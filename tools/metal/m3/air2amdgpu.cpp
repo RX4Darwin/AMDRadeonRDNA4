@@ -63,6 +63,7 @@
 #include "llvm/Transforms/Utils/Cloning.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
+#include "gemmlib.h"   // kGemmlib: gemmlib.c, the same way
 #include "rtlib.h"   // kRtlib: rtlib.c as gfx1201 bitcode (build.sh)
 #include <array>
 #include <grp.h>
@@ -3932,6 +3933,81 @@ static std::string linkFunctions(Module &m, const std::vector<LinkEntry> &linked
 	return "";
 }
 
+// A GEMM of MLX's that gemmlib.c does better, by its name (steel_gemm_fused_<nt><nt>_<type>_<type>_bm.._bn.._bk.._wm2_wn2_has_batch_..):
+// `air`'s body replaced with a call of gemmlib.c's. False, nothing changed, for any other function, one with batch dimensions of its own,
+// or one whose arguments are not those of the MLX that gemmlib.c was written for (0.29 to 0.32; its parameters' sizes too).
+// RDNA4_AIR2AMDGPU_GEMMLIB=0: never.
+static bool knownGemm(Module &m, Function *air, StringRef name, const MDNode *args) {
+	static const char *const env = getenv("RDNA4_AIR2AMDGPU_GEMMLIB");
+	StringRef rest = name;
+	if ((env && !strcmp(env, "0")) || !rest.consume_front("steel_gemm_fused_") || rest.size() < 3)
+		return false;
+	const bool ta = rest[0] == 't', tb = rest[1] == 't';
+	rest = rest.drop_front(2);
+	const bool bf16 = rest.starts_with("_bfloat16_bfloat16_");
+	if (!rest.consume_front(bf16 ? "_bfloat16_bfloat16_" : "_float16_float16_"))
+		return false;
+	const char *entry = rest.starts_with("bm64_bn64_bk16_wm2_wn2_") ? "rdna4_gemm16_64" : rest.starts_with("bm32_bn32_bk16_wm2_wn2_") ? "rdna4_gemm16_32" : nullptr;
+	if (!entry || !rest.contains("_has_batch_n_"))
+		return false;
+
+	// The arguments by what they are
+	Argument *buffers[8] = {}, *lane = nullptr, *wave = nullptr, *group = nullptr;
+	for (const MDOperand &op : args->operands()) {
+		const auto *a = cast<MDNode>(op);
+		const unsigned index = static_cast<unsigned>(mdInt(a, 0));
+		const std::string kind = mdString(a, 1);
+		if (index >= air->arg_size())
+			return false;
+		Argument *arg = air->getArg(index);
+		if (kind == "air.thread_index_in_simdgroup")
+			lane = arg;
+		else if (kind == "air.simdgroup_index_in_threadgroup")
+			wave = arg;
+		else if (kind == "air.threadgroup_position_in_grid")
+			group = arg;
+		if (kind != "air.buffer")
+			continue;
+		int at = -1;
+		int64_t bytes = 0;
+		for (unsigned k = 2; k + 1 < a->getNumOperands(); k++) {
+			if (mdString(a, k) == "air.location_index")
+				at = static_cast<int>(mdInt(a, k + 1));
+			else if (mdString(a, k) == "air.arg_type_size")
+				bytes = mdInt(a, k + 1);
+		}
+		if (at < 0 || at > 7 || (at == 4 && bytes != 72) || (at == 5 && bytes != 24))   // GEMMParams, GEMMAddMMParams
+			return false;
+		buffers[at] = arg;
+	}
+	const bool add = buffers[2] && buffers[5];
+	Type *i32 = Type::getInt32Ty(m.getContext());
+	if (!buffers[0] || !buffers[1] || !buffers[3] || !buffers[4] || buffers[6] || (buffers[2] && !add) || !lane || !wave || !group ||
+	    lane->getType() != i32 || wave->getType() != i32 || group->getType() != FixedVectorType::get(i32, 3))
+		return false;
+
+	SMDiagnostic diag;
+	std::unique_ptr<Module> lib = parseIR(MemoryBufferRef(StringRef(reinterpret_cast<const char *>(kGemmlib), sizeof(kGemmlib)), "gemmlib"), diag, m.getContext());
+	if (!lib)
+		return false;
+	air->deleteBody();
+	air->setLinkage(GlobalValue::ExternalLinkage);
+	IRBuilder<> b(BasicBlock::Create(m.getContext(), "", air));
+	PointerType *global = PointerType::get(m.getContext(), 1);
+	SmallVector<Value *, 14> call;
+	for (unsigned k : {0u, 1u, 2u, 3u, 4u, 5u})
+		call.push_back(!buffers[k] ? static_cast<Value *>(ConstantPointerNull::get(global)) : b.CreateAddrSpaceCast(buffers[k], global));
+	for (unsigned k = 0; k < 3; k++)
+		call.push_back(b.CreateExtractElement(group, k));
+	call.append({lane, wave, b.getInt32(ta), b.getInt32(tb), b.getInt32(bf16)});
+	Function *f = Function::Create(cast<Function>(lib->getFunction(entry))->getFunctionType(), GlobalValue::ExternalLinkage, entry, m);
+	b.CreateCall(f, call);
+	b.CreateRetVoid();
+	lib->setTargetTriple(m.getTargetTriple());
+	lib->setDataLayout(m.getDataLayout());
+	return !Linker::linkModules(m, std::move(lib), Linker::LinkOnlyNeeded);
+}
+
 // The kernel `fname` of `input` (AIR bitcode, or a metallib holding it, or a container of linked functions) as a code object; the reason
 // when it cannot be translated.
 static std::string translate(StringRef input, StringRef requested, Kernel &out) {
@@ -4066,6 +4142,7 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 		params.push_back(Type::getInt32Ty(ctx));
 	params.push_back(Type::getInt64Ty(ctx));   // the texture and sampler table
 	const std::string name = air->getName().str();
+	const bool known = knownGemm(*m, air, requested, args);
 	air->setName(name + ".air");
 	air->setLinkage(GlobalValue::InternalLinkage);
 	air->addFnAttr(Attribute::AlwaysInline);
@@ -4074,7 +4151,7 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 	Function *kernel = Function::Create(FunctionType::get(Type::getVoidTy(ctx), params, false), GlobalValue::ExternalLinkage, name.substr(0, 63),
 	                                    m.get());
 	kernel->setCallingConv(CallingConv::AMDGPU_KERNEL);
-	kernel->addFnAttr("amdgpu-flat-work-group-size", "1,1024");
+	kernel->addFnAttr("amdgpu-flat-work-group-size", known ? "128,128" : "1,1024");   // (128: all 256 registers for each wave)
 	kernel->addFnAttr("rdna4-size-x-arg", std::to_string(nBuffers));   // threads_per_threadgroup.x (ldsRowShare)
 	const char *wavesEnv = getenv("RDNA4_AIR2AMDGPU_WAVES");
 	if (wavesEnv && wavesEnv[0] && strcmp(wavesEnv, "0"))
