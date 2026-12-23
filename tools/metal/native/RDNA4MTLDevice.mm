@@ -11386,6 +11386,7 @@ static_assert(0x400 + RDNA4_MTLC_TABLE_LAYER + 4 <= kMiscUsedTo && 0x800 + RDNA4
 // waitUntilScheduled, and the apps that ask it about their surfaces at each swap behind that: Mixxx drew 41 frames a second, not 60,
 // 2026-11-29.)
 enum { kSlots = 512, kBatchSlots = 128 };
+enum { kArgsStep = 256, kArgsBytes = 1 << 20 };   // (whole L2 lines of 128 bytes: a line read by one dispatch holds nothing of the next one's)
 
 // A fence: nothing to wait for, a command buffer's steps run in order on the device's one work queue (VectorKit makes one: Maps,
 // 2026-11-20). Encoders' updateFence: / waitForFence: are answered by RDNA4_ANSWER_MISSING (nothing).
@@ -12394,6 +12395,9 @@ RDNA4_ANSWER_MISSING
 	std::atomic<bool> _l2CleanForCompute;
 	std::atomic<uint64_t> _l2InvGen;
 	uint32_t _clRunDispatches;   // the open compute run's dispatches so far
+	rdna4_buffer_t _clArgs;              // (VRAM) a ring of chained dispatches' kernargs, kArgsStep apart, written by the CP; made by the first
+	uint32_t _clArgsAt;
+	uint32_t _clFlushSlot, _clFlushTail; // where the page ends in a chained dispatch's CS_PARTIAL_FLUSH, for the next one to take back
 	uint32_t _clPackOff;                 // next 64-byte-aligned kernarg offset in _batchFirst + _batchCount - 1 when _clComputeRun
 	uint64_t _clProgGpu;                 // last compute state in the current packed run
 	uint32_t _clRsrc1, _clRsrc2, _clLds, _clTmpring, _clSize[3];
@@ -12536,7 +12540,7 @@ static void abortStack(int sig)
 	vramPoolPurge(&_gpu);
 	clImportCachePurge(&_gpu);
 	drainImportedFree();
-	rdna4_buffer_t *gfx[5] = { &_rings, &_spare, &_misc, &_ib, &_idle };
+	rdna4_buffer_t *gfx[6] = { &_rings, &_spare, &_misc, &_ib, &_idle, &_clArgs };
 	for (int i = 0; i < 4; i++)
 		if (gfx[i]->handle)
 			rdna4_free(&_gpu, gfx[i]);
@@ -13533,20 +13537,49 @@ enum { kCopyLayouts = 2 * kSlots };
 	const BOOL inClCandidate = !job.outBytes && !_overlapRun && (gClPrograms.load() || !isWindowServer()) && clChainOn;
 	[self payFence];
 	if (inClCandidate && _clComputeRun && _batchCount > 0 && !drawTimeOn() &&
-	    _batchTail + 66 <= RDNA4_TRIRUN_PAGE / 4 && _clPackOff + alignedKa <= kMiscBytes) {
+	    _batchTail + 66 + 4 + kArgsStep / 4 <= RDNA4_TRIRUN_PAGE / 4 && _clPackOff + alignedKa <= kMiscBytes) {
 		const uint32_t tailSlot = _tailSlot;
-		uint8_t *kernarg = _miscCpu + (uint64_t)tailSlot * kMiscBytes + _clPackOff;
-		if (_clPackOff + kernargBytes > kMiscTables)
-			_levelsReady[tailSlot] = false;
-		memset(kernarg, 0, kernargBytes);
-		memcpy(kernarg, args, argsLength);
-		const uint64_t kernargGpu = _misc.gpu + (uint64_t)tailSlot * kMiscBytes + _clPackOff;
+		uint32_t *const page = (uint32_t *)(_ibCpu + (uint64_t)tailSlot * RDNA4_TRIRUN_PAGE);
+		// After a dispatch it has to wait for: the kernargs into the card's memory by the CP, and the registers, while that one runs, then
+		// the wait and the dispatch. Read from the Mac's memory, they cost each dispatch's first wave a trip over PCIe.
+		const BOOL waits = !_clConcurrentOpen && _clFlushSlot == tailSlot && _clFlushTail == _batchTail;
+		static const BOOL argsOnCard = rdna4EnvOn("RDNA4_ARGSONCARD");
+		const BOOL onCard = argsOnCard && waits && kernargBytes <= kArgsStep && (_clArgs.handle || !rdna4_alloc(&_gpu, kArgsBytes, &_clArgs));
+		// The CP writes past the L2, which may hold what was at the address before: invalidated each time the ring starts again
+		const BOOL again = onCard && _clArgsAt == 0;
+		uint64_t kernargGpu = 0;
+		if (onCard) {
+			kernargGpu = _clArgs.gpu + _clArgsAt;
+			_clArgsAt = (_clArgsAt + kArgsStep) % kArgsBytes;
+		} else {
+			uint8_t *kernarg = _miscCpu + (uint64_t)tailSlot * kMiscBytes + _clPackOff;
+			if (_clPackOff + kernargBytes > kMiscTables)
+				_levelsReady[tailSlot] = false;
+			memset(kernarg, 0, kernargBytes);
+			memcpy(kernarg, args, argsLength);
+			kernargGpu = _misc.gpu + (uint64_t)tailSlot * kMiscBytes + _clPackOff;
+			_clPackOff += (uint32_t)alignedKa;
+		}
 		const BOOL sameProg = _clProgGpu == k->gpu && _clRsrc1 == (uint32_t)k->rsrc1 && _clRsrc2 == rsrc2 && _clLds == lds;
-		const BOOL needL2Inv = !vramOnly && !_clRunInvalidatedL2;
+		const BOOL needL2Inv = again || (!vramOnly && !_clRunInvalidatedL2);
 		if (!vramOnly)
 			_clRunTouchedHost = YES;
-		uint32_t ib[64], n = 0;
-		if (!(_clConcurrentOpen && concurrent) || needL2Inv) {
+		uint32_t ib[66 + 4 + kArgsStep / 4], n = 0;
+		auto writeArgs = [&] {
+			const uint32_t dwords = (uint32_t)(kernargBytes + 3) / 4;
+			ib[n++] = Pm4::header(Pm4::OpWriteData, 2 + dwords);
+			ib[n++] = Pm4::kWriteDstMemory | Pm4::kWriteConfirm;
+			ib[n++] = (uint32_t)kernargGpu, ib[n++] = (uint32_t)(kernargGpu >> 32);
+			memset(ib + n, 0, dwords * 4);
+			memcpy(ib + n, args, argsLength);
+			n += dwords;
+		};
+		const BOOL ahead = onCard && !again && curTmpring == _clTmpring;   // (scratch: not moved under a dispatch that may use it)
+		if (ahead) {
+			_batchTail -= 2;   // the flush, back in below
+			writeArgs();
+		}
+		auto barrier = [&] {
 			if (_clConcurrentOpen) {
 				ib[n++] = Pm4::header(Pm4::OpEventWrite, 0);
 				ib[n++] = 7u | 4u << 8;
@@ -13561,6 +13594,12 @@ enum { kCopyLayouts = 2 * kSlots };
 				[self noteComputeL2Invalidated];
 				_clRunInvalidatedL2 = YES;
 			}
+		};
+		if (!ahead) {
+			if (onCard)
+				writeArgs();
+			if (!(_clConcurrentOpen && concurrent) || needL2Inv)
+				barrier();
 		}
 		auto sh = [&](uint32_t reg, std::initializer_list<uint32_t> v) {
 			ib[n++] = 0xc0007600u | (uint32_t)v.size() << 16;
@@ -13582,6 +13621,10 @@ enum { kCopyLayouts = 2 * kSlots };
 			sh(0x207, { size[0], size[1], size[2] });                                                         // COMPUTE_NUM_THREAD_X, Y, Z
 		if ((k->rsrc2 >> 1) & 0x1f)
 			sh(0x240, { (uint32_t)kernargGpu, (uint32_t)(kernargGpu >> 32) });                               // COMPUTE_USER_DATA_0, 1
+		if (ahead) {
+			ib[n++] = Pm4::header(Pm4::OpEventWrite, 0), ib[n++] = 7u | 4u << 8;   // CS_PARTIAL_FLUSH
+			barrier();
+		}
 		ib[n++] = 0xc0031502u;   // DISPATCH_DIRECT, SHADER_TYPE compute
 		ib[n++] = groups[0], ib[n++] = groups[1], ib[n++] = groups[2];
 		ib[n++] = 1u | 1u << 2 | (k->properties & 1u << 10 ? 1u << 15 : 0u);   // COMPUTE_SHADER_EN, FORCE_START_AT_000, CS_W32_EN
@@ -13591,12 +13634,11 @@ enum { kCopyLayouts = 2 * kSlots };
 			ib[n++] = Pm4::header(Pm4::OpEventWrite, 0), ib[n++] = 7u | 4u << 8;   // EVENT_WRITE: CS_PARTIAL_FLUSH, EVENT_INDEX 4
 			_clConcurrentOpen = NO;
 		}
-		uint32_t *page = (uint32_t *)(_ibCpu + (uint64_t)tailSlot * RDNA4_TRIRUN_PAGE);
 		memcpy(page + _batchTail, ib, n * 4);
 		_batchTail += n;
 		padSlot(page, _batchTail);
 		__sync_synchronize();
-		_clPackOff += (uint32_t)alignedKa;
+		_clFlushSlot = tailSlot, _clFlushTail = concurrent ? 0 : _batchTail;
 		_clProgGpu = k->gpu;
 		_clRsrc1 = (uint32_t)k->rsrc1;
 		_clRsrc2 = rsrc2;
@@ -13726,6 +13768,7 @@ enum { kCopyLayouts = 2 * kSlots };
 	_batchHasCompute = YES;
 	_slotKind[slot] = drawTimeOn() ? kSlotDispatch : 0;
 	[self queueSlot:slot dwords:n];   // (_lastSlot stays the last draw's: its stream fence is what drainGfx checks)
+	_clFlushSlot = slot, _clFlushTail = inClChain && !concurrent ? n : 0;
 	if (!inClChain && !inRun)
 		_gpuIdleSynced = YES;
 	_slotPipe[slot] = nil;   // (no stream fence of its own: the batch's fence is what drainGfx waits for)

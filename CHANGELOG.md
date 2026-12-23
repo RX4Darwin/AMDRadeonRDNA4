@@ -35,6 +35,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
   buffers give them back. Signed BC4 and BC5 and BC6H work too, as do arrays, cubes and 3D textures of BC, and
   `supportsBCTextureCompression` answers YES. `test/bc-texture-probe.mm` checks every format against a decoder: 527 of 527
   on an RX 9070 XT and on an Apple GPU. The game itself was not run. Reported and traced by @LuisFellp.
+- **Many small compute jobs in a row run about a quarter faster.** Two costs of every dispatch are gone. Its arguments were read from the
+  Mac's memory, a trip over PCIe before its first wave could start; the card's command processor now puts them into the card's memory
+  while the dispatch before is still running (`RDNA4_ARGSONCARD=0` for the old way). And every wave of every kernel began with about 150
+  instructions that undo a rearrangement only grids of more than 65535 groups in Y or Z need; the others now jump over them. 100 copies
+  of 4 MiB one after the other: 3200 GB/s on an RX 9070 XT, 2500 before. `test/huge-grid-probe.m` checks grids on both sides of the limit.
 - **Events in the middle of a command buffer are kept to.** A command buffer that hands a value to the CPU (or another queue) and waits for
   the answer before going on, as MLX's do, had all its waits put before its work and all its signals after it: each side waited for
   the other for a second, and the card then went on with what the CPU had not written yet. The work before such a wait now runs, its
