@@ -471,6 +471,18 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 	return fp ? b.CreateFPCast(x, t) : b.CreateIntCast(x, t, false);
 }
 
+// An integer operand as the type `t` (its element type, splatted for a vector): bit-field offsets and counts may be of any integer width
+// in SPIR-V (SPIRV-Cross keeps them), and the shifts and compares below need the value's own type.
+static Value *sameIntType(IRBuilder<> &b, Value *v, Type *t)
+{
+	Type *et = t->getScalarType();
+	if (v->getType()->getScalarType() != et)
+		v = b.CreateZExtOrTrunc(v, v->getType()->isVectorTy() ? static_cast<Type *>(VectorType::get(et, cast<VectorType>(v->getType())->getElementCount())) : et);
+	if (t->isVectorTy() && !v->getType()->isVectorTy())
+		v = b.CreateVectorSplat(cast<FixedVectorType>(t)->getNumElements(), v);
+	return v;
+}
+
 // simdgroup_matrix_8x8_multiply_accumulate(A, B, C) = A x B + C, 8x8 matrices spread over the 32 lanes of a SIMD group: a lane's <64 x T>
 // holds its own two elements at 0 and 1 (thread_elements), row fm and columns fn, fn + 1 with fm = 4 b4 + 2 b2 + b1, fn = 4 b3 + 2 b0 for
 // lane bits b4..b0 (Apple's layout, as MLX's steel/gemm/mma.h reads it). Each lane gathers its row of A (4 lanes) and its two columns of
@@ -1239,7 +1251,8 @@ static std::string legalize(Function &k) {
 		{"sin", Intrinsic::sin}, {"cos", Intrinsic::cos}, {"fabs", Intrinsic::fabs}, {"floor", Intrinsic::floor}, {"ceil", Intrinsic::ceil},
 		{"trunc", Intrinsic::trunc}, {"rint", Intrinsic::rint}, {"round", Intrinsic::round}, {"fmax", Intrinsic::maxnum},
 		{"fmin", Intrinsic::minnum}, {"fma", Intrinsic::fma}, {"popcount", Intrinsic::ctpop}, {"min.s", Intrinsic::smin},
-		{"min.u", Intrinsic::umin}, {"max.s", Intrinsic::smax}, {"max.u", Intrinsic::umax}, {"reverse_bits", Intrinsic::bitreverse}};
+		{"min.u", Intrinsic::umin}, {"max.s", Intrinsic::smax}, {"max.u", Intrinsic::umax}, {"reverse_bits", Intrinsic::bitreverse},
+		{"add_sat.s", Intrinsic::sadd_sat}, {"add_sat.u", Intrinsic::uadd_sat}, {"sub_sat.s", Intrinsic::ssub_sat}, {"sub_sat.u", Intrinsic::usub_sat}};
 	static const std::map<std::string, std::pair<Intrinsic::ID, Intrinsic::ID>> clampOps = {   // clamp: its max and min
 		{"clamp", {Intrinsic::maxnum, Intrinsic::minnum}}, {"clamp.s", {Intrinsic::smax, Intrinsic::smin}}, {"clamp.u", {Intrinsic::umax, Intrinsic::umin}}};
 	static const std::map<std::string, AtomicRMWInst::BinOp> rmw = {
@@ -1365,6 +1378,10 @@ static std::string legalize(Function &k) {
 		std::string texName = name.str();
 		if (const size_t i16 = texName.find("_2d.i16."); i16 != std::string::npos)
 			texName.erase(i16 + 3, 4);
+		// coherent(device) textures: Metal 3.2 memory_coherence_device (.device_coherent) as the plain access;
+		// a release fence at agent scope orders the writes.
+		if (const size_t coh = texName.find(".device_coherent"); coh != std::string::npos)
+			texName.erase(coh, strlen(".device_coherent"));
 		const StringRef tex = texName;
 		// (an integer texture's sample too: the hardware gives the stored integers as they are, filtering off; Geekbench 7's path tracer
 		// samples a uint sky)
@@ -1906,7 +1923,14 @@ static std::string legalize(Function &k) {
 		} else if (name == "atomic.fence" || name.starts_with("load.system_coherent.") || name.starts_with("store.system_coherent.")) {
 			// MLX's fences between the CPU and the card (fence.metal): coherent(system) memory, atomic at the system's scope
 			if (name == "atomic.fence") {
-				b.CreateFence(AtomicOrdering::SequentiallyConsistent, SyncScope::System);
+				// (mem_flags, order, scope): order 0 relaxed, nothing to do; scope 1 threadgroup, 2 device, 4 SIMD group, else the system's
+				const auto *order = dyn_cast<ConstantInt>(c->getArgOperand(1)), *scope = dyn_cast<ConstantInt>(c->getArgOperand(2));
+				const uint64_t of = scope ? scope->getZExtValue() : 0;
+				if (!order || order->getZExtValue())
+					b.CreateFence(AtomicOrdering::SequentiallyConsistent, of == 1   ? ctx.getOrInsertSyncScopeID("workgroup")
+					                                                      : of == 2 ? ctx.getOrInsertSyncScopeID("agent")
+					                                                      : of == 4 ? ctx.getOrInsertSyncScopeID("wavefront")
+					                                                                : static_cast<SyncScope::ID>(SyncScope::System));
 			} else if (name.starts_with("load.")) {
 				LoadInst *l = b.CreateAlignedLoad(c->getType(), c->getArgOperand(0), Align(c->getType()->getPrimitiveSizeInBits() / 8), true);
 				l->setAtomic(AtomicOrdering::SequentiallyConsistent, SyncScope::System);
@@ -1949,6 +1973,19 @@ static std::string legalize(Function &k) {
 			// CoreImage's 4:2:0 kernels (ci_writeTG_420_*) were not translated without it.
 			const bool device = cast<ConstantInt>(c->getArgOperand(0))->getZExtValue() & 1;
 			b.CreateFence(AtomicOrdering::AcquireRelease, ctx.getOrInsertSyncScopeID(device ? "agent" : "wavefront"));
+		} else if (name.starts_with("store.device_coherent.") || name.starts_with("load.device_coherent.")) {
+			// coherent(device) buffer access (Metal 3.2): volatile, which the AMDGPU backend sends past the caches (sc0 sc1).
+			const bool store = name.starts_with("store.");
+			Value *ptr = c->getArgOperand(store ? 1 : 0);
+			const MaybeAlign given = c->getParamAlign(store ? 1 : 0);
+			if (store) {
+				StoreInst *st = b.CreateAlignedStore(c->getArgOperand(0), ptr, given ? *given : Align(4));
+				st->setVolatile(true);
+			} else {
+				LoadInst *ld = b.CreateAlignedLoad(c->getType(), ptr, given ? *given : Align(4));
+				ld->setVolatile(true);
+				r = ld;
+			}
 		} else if (name.starts_with("convert.")) {   // convert.<to kind>.<to type>.<from kind>.<from type>; kinds f, s, u
 			SmallVector<StringRef, 5> k;
 			name.split(k, '.');
@@ -2020,7 +2057,7 @@ static std::string legalize(Function &k) {
 		} else if (op == "extract_bits.u" || op == "extract_bits.s") {   // (x, offset, bits): bits 0 -> 0 (SPIRV-Cross's MSL, FSR 3)
 			// the field shifted to the top, then down to bit 0 (sign-filled for .s); shifts of the full width are poison: selects
 			Type *t = c->getType();
-			Value *x = c->getArgOperand(0), *off = c->getArgOperand(1), *bits = c->getArgOperand(2);
+			Value *x = c->getArgOperand(0), *off = sameIntType(b, c->getArgOperand(1), t), *bits = sameIntType(b, c->getArgOperand(2), t);
 			Value *width = ConstantInt::get(t, t->getScalarSizeInBits()), *zero = ConstantInt::get(t, 0);
 			auto shift = [&](Value *n) { return b.CreateSelect(b.CreateICmpUGE(n, width), zero, n); };
 			Value *top = b.CreateShl(x, shift(b.CreateSub(b.CreateSub(width, off), bits)));
@@ -2029,7 +2066,7 @@ static std::string legalize(Function &k) {
 			r = b.CreateSelect(b.CreateICmpEQ(bits, zero), zero, field);
 		} else if (op == "insert_bits.u" || op == "insert_bits.s") {   // (base, insert, offset, bits): bits 0 -> base
 			Type *t = c->getType();
-			Value *base = c->getArgOperand(0), *ins = c->getArgOperand(1), *off = c->getArgOperand(2), *bits = c->getArgOperand(3);
+			Value *base = c->getArgOperand(0), *ins = c->getArgOperand(1), *off = sameIntType(b, c->getArgOperand(2), t), *bits = sameIntType(b, c->getArgOperand(3), t);
 			Value *width = ConstantInt::get(t, t->getScalarSizeInBits()), *zero = ConstantInt::get(t, 0);
 			Value *ones = b.CreateLShr(Constant::getAllOnesValue(t), b.CreateSelect(b.CreateICmpEQ(bits, zero), zero, b.CreateSub(width, bits)));
 			Value *mask = b.CreateSelect(b.CreateICmpEQ(bits, zero), zero, b.CreateShl(ones, off));
@@ -2113,6 +2150,46 @@ static std::string legalize(Function &k) {
 			Value *a = isSigned ? b.CreateSExt(c->getArgOperand(0), wide) : b.CreateZExt(c->getArgOperand(0), wide);
 			Value *v = isSigned ? b.CreateSExt(c->getArgOperand(1), wide) : b.CreateZExt(c->getArgOperand(1), wide);
 			r = b.CreateTrunc(b.CreateLShr(b.CreateMul(a, v), ConstantInt::get(wide, bits)), t);
+		} else if (op == "hadd.u" || op == "hadd.s" || op == "rhadd.u" || op == "rhadd.s") {   // (x + y [+ 1]) >> 1 without the carry out
+			Type *t = c->getType();
+			const unsigned bits = t->getScalarSizeInBits();
+			Type *wideScalar = b.getIntNTy(bits + 1);
+			Type *wide = t->isVectorTy()
+			    ? static_cast<Type *>(FixedVectorType::get(wideScalar, cast<FixedVectorType>(t)->getNumElements()))
+			    : wideScalar;
+			const bool isSigned = op.ends_with(".s");
+			Value *a = isSigned ? b.CreateSExt(c->getArgOperand(0), wide) : b.CreateZExt(c->getArgOperand(0), wide);
+			Value *v = isSigned ? b.CreateSExt(c->getArgOperand(1), wide) : b.CreateZExt(c->getArgOperand(1), wide);
+			Value *sum = b.CreateAdd(a, v);
+			if (op.starts_with("rhadd"))
+				sum = b.CreateAdd(sum, ConstantInt::get(wide, 1));
+			r = b.CreateTrunc(isSigned ? b.CreateAShr(sum, ConstantInt::get(wide, 1)) : b.CreateLShr(sum, ConstantInt::get(wide, 1)), t);
+		} else if (op == "mad_hi.u" || op == "mad_hi.s") {   // mul_hi(x, y) + z
+			Type *t = c->getType();
+			const unsigned bits = t->getScalarSizeInBits();
+			Type *wideScalar = b.getIntNTy(bits * 2);
+			Type *wide = t->isVectorTy()
+			    ? static_cast<Type *>(FixedVectorType::get(wideScalar, cast<FixedVectorType>(t)->getNumElements()))
+			    : wideScalar;
+			const bool isSigned = op == "mad_hi.s";
+			Value *a = isSigned ? b.CreateSExt(c->getArgOperand(0), wide) : b.CreateZExt(c->getArgOperand(0), wide);
+			Value *v = isSigned ? b.CreateSExt(c->getArgOperand(1), wide) : b.CreateZExt(c->getArgOperand(1), wide);
+			r = b.CreateAdd(b.CreateTrunc(b.CreateLShr(b.CreateMul(a, v), ConstantInt::get(wide, bits)), t), c->getArgOperand(2));
+		} else if (op == "mad_sat.u" || op == "mad_sat.s") {   // x * y + z, saturated (the product and the sum in twice the width)
+			Type *t = c->getType();
+			const unsigned bits = t->getScalarSizeInBits();
+			Type *wideScalar = b.getIntNTy(bits * 2);
+			Type *wide = t->isVectorTy()
+			    ? static_cast<Type *>(FixedVectorType::get(wideScalar, cast<FixedVectorType>(t)->getNumElements()))
+			    : wideScalar;
+			const bool isSigned = op == "mad_sat.s";
+			auto ext = [&](Value *x) { return isSigned ? b.CreateSExt(x, wide) : b.CreateZExt(x, wide); };
+			Value *full = b.CreateAdd(b.CreateMul(ext(c->getArgOperand(0)), ext(c->getArgOperand(1))), ext(c->getArgOperand(2)));
+			APInt lo = isSigned ? APInt::getSignedMinValue(bits) : APInt::getZero(bits), hi = isSigned ? APInt::getSignedMaxValue(bits) : APInt::getMaxValue(bits);
+			Value *loW = ConstantInt::get(wide, isSigned ? lo.sext(bits * 2) : lo.zext(bits * 2));
+			Value *hiW = ConstantInt::get(wide, isSigned ? hi.sext(bits * 2) : hi.zext(bits * 2));
+			Value *lt = isSigned ? b.CreateICmpSLT(full, loW) : b.CreateICmpULT(full, loW), *gt = isSigned ? b.CreateICmpSGT(full, hiW) : b.CreateICmpUGT(full, hiW);
+			r = b.CreateTrunc(b.CreateSelect(gt, hiW, b.CreateSelect(lt, loW, full)), t);
 		} else if (op == "sign") {   // 1, -1 or 0 (NaN: 0)
 			Value *x = c->getArgOperand(0), *zero = ConstantFP::get(c->getType(), 0.0);
 			r = b.CreateSelect(b.CreateFCmpOGT(x, zero), ConstantFP::get(c->getType(), 1.0),
