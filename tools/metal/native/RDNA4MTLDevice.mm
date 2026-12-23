@@ -5837,6 +5837,7 @@ enum { kRgfxMagic = 0x58464752u, kHead = 8, kTxrd = 0x44525854u, kTxwr = 0x52575
 @property (readonly) BOOL exportsNothing;       // the fragment code has no export instruction (drawn as a shader without a colour)
 // the colour attachments (0..n-1, as bits) the fragment code exports to their own targets (its blob's MRTS record); 0: to target 0 only
 @property (readonly) uint32_t mrtExports;
+@property (readonly) uint32_t halfExports;      // bit n: the code's colour export n is four halves, not floats (pvdraw.hpp colourExport)
 @property (readonly) BOOL alphaToCoverage;      // alphaToCoverageEnabled: fragments of alpha below 0.5 discarded (RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE)
 @property (readonly) uint64_t code;             // GPU address of the VS
 @property (readonly) uint64_t psCode;           // of the PS (after the VS's code and padding)
@@ -7023,6 +7024,17 @@ static BOOL integerFormat(MTLPixelFormat f)
 		        : code[i] == 0xc01a0002u ? (uint32_t)((rings >> 32) & 0xffff) | 0xc0000000u | 16u * _outs << 16
 		        : code[i] == 0xc01a0003u ? (uint32_t)RDNA4_TRICOL(kColAttrRingBytes)
 		                                 : code[i];
+	// The colours as halves where the targets take them so. A function that exports one of several attachments (the draw's) does it one way
+	// for all of them: halves when each takes them. A translation from before RDNA4_MTLC_HALF_EXPORTS has no such literal: floats.
+	uint32_t halves = 0, floats = 0;
+	for (uint32_t k = 0; k < 8; k++)
+		if (_formats[k] != MTLPixelFormatInvalid)
+			(colourExport(colourInfo((uint32_t)_formats[k], isBgra(_formats[k]))).halves ? halves : floats) |= 1u << k;
+	if (!_mrtExports)
+		halves = halves && !floats;
+	for (uint32_t i = _psAt / 4; i < (_psAt + ps[2]) / 4; i++)
+		if (code[i] == RDNA4_MTLC_HALF_EXPORTS)
+			code[i] |= halves, _halfExports = halves;
 	kern_return_t kr = KERN_SUCCESS;
 	_code = [_device placeCode:code bytes:_codeBytes error:&kr];
 	return kr ? rdna4Error(@"the shaders' code buffer", kr) : nil;
@@ -13591,10 +13603,20 @@ enum { kCopyLayouts = 2 * kSlots };
 	const bool split = blend[2] && rgbPass.control != alphaPass.control && (mask & 7) && (mask & 8);
 	const BlendPass &first = mask & 7 ? rgbPass : alphaPass;
 	// The other targets' write masks (CB_TARGET_MASK's bits, of both passes) and blending, each as the first's
-	bool oneQuad = blend[2] && blendsOneQuad(colourInfo((uint32_t)t.pixelFormat, isBgra(t.pixelFormat)));   // any target's: one register for all
+	const uint32_t info = colourInfo((uint32_t)t.pixelFormat, isBgra(t.pixelFormat));
+	// How each target takes its colour (pvdraw.hpp colourExport): SPI_SHADER_COL_FORMAT, SX_PS_DOWNCONVERT and SX_BLEND_OPT_EPSILON
+	uint32_t exportFormat = 0, downconvert = 0, epsilon = 0;
+	auto exportsTo = [&](uint32_t k, uint32_t info) {
+		const bool halves = p.halfExports >> k & 1;
+		const ColourExport e = colourExport(info);
+		exportFormat |= (halves ? 4u : 9u) << 4 * k;
+		downconvert |= (halves ? e.downconvert : 0) << 4 * k, epsilon |= (halves ? e.epsilon : 0) << 4 * k;
+	};
+	exportsTo(0, info);
 	uint32_t besideMask = 0, besideAlpha = 0, control[8] = {}, opt[8] = {}, alphaControl[8] = {}, alphaOpt[8] = {};
 	for (uint32_t k = 1; k < exports; k++) {
 		opt[k] = 0x06000600u;
+		exportsTo(k, other[k] ? colourInfo((uint32_t)other[k].pixelFormat, isBgra(other[k].pixelFormat)) : 0);
 		if (!other[k])
 			continue;
 		const uint32_t *b = [p blendOf:k];
@@ -13603,10 +13625,8 @@ enum { kCopyLayouts = 2 * kSlots };
 		const bool two = b[2] && rgb.control != alpha.control && (m & 7) && (m & 8);
 		const BlendPass &one = m & 7 ? rgb : alpha;
 		besideMask |= (two ? m & 7 : m) << 4 * k;
-		if (b[2]) {
+		if (b[2])
 			control[k] = one.control, opt[k] = one.opt;
-			oneQuad |= blendsOneQuad(colourInfo((uint32_t)other[k].pixelFormat, isBgra(other[k].pixelFormat)));
-		}
 		if (two)
 			besideAlpha |= (m & 8) << 4 * k, alphaControl[k] = alpha.control, alphaOpt[k] = alpha.opt;
 	}
@@ -13630,7 +13650,7 @@ enum { kCopyLayouts = 2 * kSlots };
 		{ 0x76, 0x0a, ps[3] }, { 0x76, 0x0b, (ps[4] & ~0x3003eu) | 2u << 1 },
 		{ 0x69, 0x197, ps[5] }, { 0x69, 0x198, ps[6] },                   // SPI_PS_INPUT_ENA, SPI_PS_INPUT_ADDR
 		{ 0x69, 0x31e, (pitch - 1) << 16 | (height - 1) },               // CB_COLOR0_ATTRIB2: MIP0_WIDTH (the pitch), MIP0_HEIGHT
-		{ 0x69, 0x3b0, colourInfo((uint32_t)t.pixelFormat, isBgra(t.pixelFormat)) },   // CB_COLOR0_INFO
+		{ 0x69, 0x3b0, info },                                           // CB_COLOR0_INFO
 		{ 0x69, 0x82, (width - 1) | (height - 1) << 16 },                // PA_SC_WINDOW_SCISSOR_BR (inclusive)
 		{ 0x69, 0x94, sx | sy << 16 }, { 0x69, 0x95, (sx2 - 1) | (sy2 - 1) << 16 },   // PA_SC_VPORT_SCISSOR_0_TL, _BR: the scissor, BR inclusive
 		{ 0x69, 0x10f, floatBits(v[2] / 2) }, { 0x69, 0x110, floatBits(v[0] + v[2] / 2) },    // PA_CL_VPORT_XSCALE, XOFFSET
@@ -13640,10 +13660,11 @@ enum { kCopyLayouts = 2 * kSlots };
 		{ 0x69, 0x207, 0x00000240u | (d->openGLClip ? d->faceCull : 4u) | (d->provokingLast ? 1u << 19 : 0) },   // PA_SU_SC_MODE_CNTL: clockwise front, or an OpenGL draw's winding and culled faces; PROVOKING_VTX_LAST
 		{ 0x69, 0x1e0, blend[2] ? first.control : 0 },                   // CB_BLEND0_CONTROL
 		{ 0x69, 0x1d8, dualSource ? 0u : blend[2] ? first.opt : 0x06000600u },   // SX_MRT0_BLEND_OPT: else BLEND_DISABLED; NONE for dual source
-		{ 0x69, 0x216, colourControl(dualSource || oneQuad) },           // CB_COLOR_CONTROL
+		{ 0x69, 0x216, dualSource ? 0x00cc0011u : 0x00cc0010u },         // CB_COLOR_CONTROL: ROP3 copy, MODE normal; DISABLE_DUAL_QUAD
 		{ 0x69, 0x214, noColour ? 0u : (split ? mask & 7 : mask) | besideMask },   // CB_TARGET_MASK
-		// SPI_SHADER_COL_FORMAT: 32_ABGR (both sources, or every target the code exports to)
-		{ 0x69, 0x195, exports > 1 ? 0x99999999u >> (32 - 4 * exports) : noColour ? 0u : dualSource ? 0x99u : 9u },
+		// SPI_SHADER_COL_FORMAT: every target the code exports to, FP16_ABGR or 32_ABGR (both sources of dual-source blending 32_ABGR)
+		{ 0x69, 0x195, noColour && exports == 1 ? 0u : dualSource ? 0x99u : exportFormat },
+		{ 0x69, 0x1d5, downconvert }, { 0x69, 0x1d6, epsilon },          // SX_PS_DOWNCONVERT, SX_BLEND_OPT_EPSILON
 		{ 0x69, 0x215, exports > 1 ? 0xffffffffu >> (32 - 4 * exports) : dualSource ? 0xffu : 0xfu },   // CB_SHADER_MASK: the exports' channels
 		// DB_SHADER_CONTROL; with the shader's depth Z_EXPORT_ENABLE and LATE_Z (Z_ORDER 0); SPI_SHADER_Z_FORMAT 32_R for it, else ZERO
 		{ 0x69, 0x1b, depthOut ? (dbShader & ~0x30u) | 1u : dbShader },

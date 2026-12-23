@@ -97,17 +97,26 @@ static inline uint32_t colourInfo(uint32_t format, bool swap) {
 	}
 }
 
-// Whether a draw blending into a target of this CB_COLOR0_INFO needs DISABLE_DUAL_QUAD. Two quads at a time (RB+) take 8 and 8_8 blended only
-// from 16-bit exports with SX_PS_DOWNCONVERT set (Mesa's ac_choose_spi_color_formats: "required values for RB+"); from our 32_ABGR the
-// odd column of each pair got its neighbour's blue and alpha (issue 136, RX 9070 XT). ponytail: one quad at a time for these; 16-bit
-// exports from the translator, as Mesa, when their fill rate matters (they would speed up 8_8_8_8 too).
-static inline bool blendsOneQuad(uint32_t info) {
-	return (info & 31) == 1 || (info & 31) == 3;   // COLOR_8, COLOR_8_8
-}
-
-// CB_COLOR_CONTROL: ROP3 copy, MODE normal, DISABLE_DUAL_QUAD
-static inline uint32_t colourControl(bool oneQuad) {
-	return 0x00cc0010u | (oneQuad ? 1u : 0u);
+// How a colour target of this CB_COLOR0_INFO takes the fragment shader's colour, by Mesa's rules (ac_choose_spi_color_formats, "required
+// values for RB+", and ac_set_sx_downconvert_state_for_mrt): as four floats, or as four halves with the SX's conversion for the format. From
+// floats, a blended 8 or 8_8 target got the blue and alpha of its neighbour in every odd column (issue 136, RX 9070 XT). Integers,
+// normalized 16-bit and 32-bit formats stay floats: halves do not hold them.
+struct ColourExport {
+	bool halves;                      // SPI_SHADER_COL_FORMAT FP16_ABGR (4), else 32_ABGR (9)
+	uint32_t downconvert, epsilon;    // the target's fields of SX_PS_DOWNCONVERT and SX_BLEND_OPT_EPSILON
+};
+static inline ColourExport colourExport(uint32_t info) {
+	const uint32_t format = info & 31, type = info >> 8 & 7;   // NUMBER_TYPE: 4 UINT, 5 SINT, 6 SRGB, 7 FLOAT
+	if (type == 4 || type == 5)
+		return {false, 0, 0};
+	switch (format) {
+	case 1: case 3: case 10: return {true, 5, type == 6 ? 0u : 6u};       // 8, 8_8, 8_8_8_8
+	case 9: return {true, 4, 2};                                         // 2_10_10_10
+	case 6: return {true, 3, 0};                                         // 10_11_11
+	case 2: case 5: return {type == 7, type == 7 ? 9u : 0u, 0};          // 16, 16_16
+	case 12: return {type == 7, 0, 0};                                   // 16_16_16_16
+	default: return {false, 0, 0};
+	}
 }
 
 // A double (its bits) as a whole number of magnitude below 2^30; false if it has a fraction or is larger (no floating point in the kernel).
