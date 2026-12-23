@@ -2185,6 +2185,22 @@ static const TextureFormat *bcFormat(MTLPixelFormat f)
 	return nullptr;
 }
 
+// Packed 4:2:2 (yuvs, 2vuy: cameras, capture cards): 2 bytes a texel, the pitch in texels, sampled only. The card's formats are named the
+// other way round, measured: BG_RG_UNORM (86) reads the bytes as G0 R G1 B, GB_GR_UNORM (82) as R G0 B G1. So GBGR422 (Y0 Cb Y1 Cr, yuvs) is
+// 86 and BGRG422 (Cb Y0 Cr Y1, 2vuy) 82, both with red and blue swapped: a texel reads (Cr, Y, Cb), as Metal's.
+static BOOL is422(MTLPixelFormat f) { return f == MTLPixelFormatGBGR422 || f == MTLPixelFormatBGRG422; }
+
+// A format's T# format, DST_SEL and bytes a pixel, BC's aside: pvdraw.hpp's, and those only this driver has. nullptr: none.
+static const TextureFormat *colourFormat(MTLPixelFormat f)
+{
+	static const TextureFormat own[] = { { MTLPixelFormatGBGR422, 86, 6 | 5 << 3 | 4 << 6 | 1 << 9, 2 },
+		                                 { MTLPixelFormatBGRG422, 82, 6 | 5 << 3 | 4 << 6 | 1 << 9, 2 } };
+	for (const TextureFormat &e : own)
+		if (e.metal == (uint32_t)f)
+			return &e;
+	return textureFormat((uint32_t)f);
+}
+
 // A texture is laid out in units: texels, or for a BC format blocks of 4x4. How many `texels` take, a level's cut-off last block whole.
 static NSUInteger unitsOf(NSUInteger texels, NSUInteger block) { return (texels + block - 1) / block; }
 
@@ -3497,7 +3513,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	const size_t height = planar ? IOSurfaceGetHeightOfPlane(surface, plane) : IOSurfaceGetHeight(surface);
 	void *base = IOSurfaceGetBaseAddress(surface);
 	const NSUInteger offset = planar ? (uint8_t *)IOSurfaceGetBaseAddressOfPlane(surface, plane) - (uint8_t *)base : 0;
-	_fm = textureFormat((uint32_t)d.pixelFormat);
+	_fm = colourFormat(d.pixelFormat);
 	// AppleGVAHEVCEncoder views 1080p NV12 plane 0 (1920x1080) as macroblock-aligned 480x1088 RGBA8Uint:
 	// allow padded height when the rows fit inside the IOSurface allocation.
 	const BOOL fitsAlloc = offset <= bytes && bpr && d.height <= (bytes - offset) / bpr;
@@ -3623,7 +3639,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 		_parent = t;
 		return self;
 	}
-	_fm = bcFormat(format) ?: textureFormat((uint32_t)format);
+	_fm = bcFormat(format) ?: colourFormat(format);
 	// Of an array or a cube: as one (its slices from slices.location), a 2D image of one slice, or a 3D identity/format-reinterpretation view.
 	const NSUInteger s = slices.location;
 	const BOOL threeD = t->_type == MTLTextureType3D && type == MTLTextureType3D && !l && !s;
@@ -3690,7 +3706,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 {
 	static NSMapTable<NSString *, RDNA4MTLTexture *> *shadowed;   // surface:plane -> its first texture, while it lives
 	NSString *key = surface ? [NSString stringWithFormat:@"%u:%lu", IOSurfaceGetID(surface), (unsigned long)plane] : nil;
-	const TextureFormat *fm = textureFormat((uint32_t)d.pixelFormat);
+	const TextureFormat *fm = colourFormat(d.pixelFormat);
 	const BOOL plain = key && fm && d.textureType == MTLTextureType2D && d.sampleCount <= 1 && d.mipmapLevelCount <= 1 &&
 	                   !(isWindowServer() && IOSurfaceGetPlaneCount(surface) > 0);
 	@synchronized([RDNA4MTLTexture class]) {
@@ -3851,7 +3867,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	[buffer neverCopied];
 	if (!(self = [super init]))
 		return nil;
-	_fm = textureFormat((uint32_t)d.pixelFormat);
+	_fm = colourFormat(d.pixelFormat);
 	// 2D, or a texture buffer (GL's buffer textures through Apple's GL-on-Metal renderer: Sublime Text's) as a 2D row; a row wider than a
 	// T# holds (16384 texels, Sublime's 24576 RGBA32Float) as rows of 16384, as the translator reads it (air2amdgpu read_texture_buffer_1d)
 	const BOOL row = d.textureType == MTLTextureTypeTextureBuffer && d.height == 1;
@@ -3937,7 +3953,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 		return nil;
 	const TextureFormat *const bc = bcFormat(d.pixelFormat);
 	const NSUInteger block = bc ? 4 : 1;
-	_fm = bc ?: textureFormat((uint32_t)d.pixelFormat);
+	_fm = bc ?: colourFormat(d.pixelFormat);
 	// rows: a 1D texture's one, a 1D array's one a layer (CoreDisplay's combined gamma LUT: R32Float, 8192 wide), their T#s typed so
 	const BOOL oneD = (d.textureType == MTLTextureType1D || (d.textureType == MTLTextureType1DArray && d.arrayLength >= 1 && d.arrayLength <= 2048)) &&
 	                  d.height == 1;
@@ -3957,6 +3973,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	const BOOL msaa = d.textureType == MTLTextureType2DMultisample && (d.sampleCount == 2 || d.sampleCount == 4) && d.mipmapLevelCount == 1 &&
 	                  _fm && (_fm->bpp == 1 || _fm->bpp == 2 || _fm->bpp == 4 || _fm->bpp == 8) && device.gpu;
 	if ((!twoD && !threeD && !msaa && !(oneD && d.mipmapLevelCount == 1) && !(slices && slices <= 2048)) || (d.sampleCount != 1 && !msaa) || !_fm || !d.width || !d.height ||
+	    (is422(d.pixelFormat) && (!twoD || d.mipmapLevelCount > 1)) ||
 	    d.width > 16384 || d.height > 16384) {
 		rdna4Error([NSString stringWithFormat:@"a texture of type %lu, format %lu, %lux%lu, %lu layers, %lu levels, %lu samples: only 2D and 1D of "
 		                                      @"pvdraw.hpp's formats with one level and one sample so far (arrays and cubes too)", (unsigned long)d.textureType,
@@ -15364,7 +15381,7 @@ RDNA4_ANSWER_MISSING
 
 - (MTLSizeAndAlign)heapTextureSizeAndAlignWithDescriptor:(MTLTextureDescriptor *)d
 {
-	const TextureFormat *bc = bcFormat(d.pixelFormat), *fm = bc ?: textureFormat((uint32_t)d.pixelFormat);
+	const TextureFormat *bc = bcFormat(d.pixelFormat), *fm = bc ?: colourFormat(d.pixelFormat);
 	const NSUInteger block = bc ? 4 : 1, row = (unitsOf(d.width, block) * (fm ? fm->bpp : 4) + 255) & ~(NSUInteger)255;
 	return (MTLSizeAndAlign){ .size = row * unitsOf(d.height, block) * MAX(d.depth, (NSUInteger)1) * MAX(d.arrayLength, (NSUInteger)1) * 2, .align = 256 };
 }
