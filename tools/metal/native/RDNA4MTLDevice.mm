@@ -8761,18 +8761,19 @@ template <typename T> struct StepPool {
 		// a level of it (Core Animation's blurs draw each mip level from the one before): that level as a texture of its own
 		if ([(id)a.texture isKindOfClass:[RDNA4MTLTexture class]])
 			[(RDNA4MTLTexture *)a.texture moveToVram:a.loadAction != MTLLoadActionClear];
-		RDNA4MTLTexture *t = _targets[i] = [(RDNA4MTLTexture *)a.texture level:a.level slice:a.slice];
+		const BOOL volume = a.texture.textureType == MTLTextureType3D;   // (its planes are its slices, in a layered pass too)
+		RDNA4MTLTexture *t = _targets[i] = [(RDNA4MTLTexture *)a.texture level:a.level slice:volume ? a.depthPlane : a.slice];
 		if (!t)
 			continue;
 		[commandBuffer hold:t];   // (the draws capture it unretained)
 		NSMutableArray<RDNA4MTLTexture *> *layers = [NSMutableArray arrayWithObject:t];   // what a clear clears: a layered pass's every layer
 		const BOOL cube = a.texture.textureType == MTLTextureTypeCube || a.texture.textureType == MTLTextureTypeCubeArray;
-		const NSUInteger slices = a.texture.arrayLength * (cube ? 6 : 1);
+		const NSUInteger slices = a.texture.arrayLength * (cube ? 6 : volume ? MAX(a.texture.depth >> a.level, (NSUInteger)1) : 1);
 		if (pass.renderTargetArrayLength > 1 && slices > 1) {
 			_layered[i] = (RDNA4MTLTexture *)a.texture, _layeredLevel[i] = a.level, _layerCount = pass.renderTargetArrayLength;
-			_layerBase[i] = a.slice;
-			for (NSUInteger l = 1; l < _layerCount && a.slice + l < slices; l++)
-				if (RDNA4MTLTexture *layer = [_layered[i] level:a.level slice:a.slice + l]) {
+			_layerBase[i] = volume ? a.depthPlane : a.slice;
+			for (NSUInteger l = 1; l < _layerCount && _layerBase[i] + l < slices; l++)
+				if (RDNA4MTLTexture *layer = [_layered[i] level:a.level slice:_layerBase[i] + l]) {
 					[layers addObject:layer];
 					[commandBuffer hold:layer];
 				}
@@ -8780,7 +8781,8 @@ template <typename T> struct StepPool {
 		first = first ?: t;
 		_store[i] = a.storeAction;
 		if (t.samples > 1 && [(id)a.resolveTexture isKindOfClass:[RDNA4MTLTexture class]])
-			_resolveTo[i] = [(RDNA4MTLTexture *)a.resolveTexture level:a.resolveLevel slice:a.resolveSlice];
+			_resolveTo[i] = [(RDNA4MTLTexture *)a.resolveTexture level:a.resolveLevel
+			                                                       slice:a.resolveTexture.textureType == MTLTextureType3D ? a.resolveDepthPlane : a.resolveSlice];
 		const MTLClearColor c = a.clearColor;
 		// on the card, behind the draws before it (a step of its own drained them all and the CPU filled up to 33 MB: Core Animation clears
 		// about 9 targets a frame, 2026-11-20); the CPU's for what a 32-bit pattern cannot fill
