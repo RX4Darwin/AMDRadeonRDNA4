@@ -1,8 +1,9 @@
 // Buffers over the kext's largest (256 MiB), which the driver builds from pieces at GPU addresses that follow one another: new they are
 // zero, every word goes through a kernel, also bound past the first piece, blits and fills cross the joins, also beside holes in the
 // process's GPU addresses that do not hold them, with other buffers made and freed beside them and from several threads at once. Over
-// 2 GiB, or more than 4 GiB of them at once, is refused, and their memory goes with them. A texture whose memory is that large, and
-// newBufferWithBytesNoCopy: of that much (never a copy). Checked on the card.
+// maxBufferLength is refused, and so is more of them at once than the driver allows; their memory goes with them. A texture whose memory
+// is that large, and newBufferWithBytesNoCopy: of that much, of memory the caller may write and of a file it may only read (never a copy).
+// Checked on the card.
 //
 //   clang -fobjc-arc -O2 test/large-buffer-probe.m -framework Foundation -framework Metal -framework IOKit -o /tmp/large-buffer-probe
 //   RDNA4_TEST_DRIVER=<bundle>/Contents/MacOS/AMDRadeonRDNA4MTLDriver /tmp/large-buffer-probe
@@ -15,7 +16,9 @@
 #include <dlfcn.h>
 #include <mach/mach.h>
 #include <objc/runtime.h>
+#include <fcntl.h>
 #include <stdatomic.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -303,15 +306,25 @@ static void repeated(void)
 
 static void limits(void)
 {
-	check(shared((2ull << 30) + 4096) == nil, @"over 2 GiB: refused");
+	check(shared(device.maxBufferLength + 4096) == nil, @"over maxBufferLength: refused");
 	NSMutableArray *held = [NSMutableArray array];
-	for (int i = 0; i < 12; i++) {
-		id<MTLBuffer> a = managed(kAsked);
+	for (int i = 0; i < 32; i++) {
+		id<MTLBuffer> a = shared(kAsked);
 		if (!a)
 			break;
 		[held addObject:a];
 	}
-	check(held.count >= 3 && held.count <= 7, [NSString stringWithFormat:@"%lu held at once, then refused", (unsigned long)held.count]);
+	check(held.count >= 3 && held.count <= 22, [NSString stringWithFormat:@"%lu held at once, then refused", (unsigned long)held.count]);
+	// the caller's memory is not counted with them (a model file larger than the limit has to load)
+	const vm_size_t length = 300 << 20;
+	vm_address_t memory = 0;
+	if (vm_allocate(mach_task_self(), &memory, length, VM_FLAGS_ANYWHERE))
+		return check(false, @"memory for the caller");
+	@autoreleasepool {
+		id<MTLBuffer> b = [device newBufferWithBytesNoCopy:(void *)memory length:length options:MTLResourceStorageModeShared deallocator:nil];
+		check(b && b.contents == (void *)memory, @"300 MiB of the caller's memory beside them");
+	}
+	vm_deallocate(mach_task_self(), memory, length);
 }
 
 // a texture of 320 MiB in host memory, every texel read by a kernel
@@ -346,7 +359,7 @@ static void largeTexture(void)
 // newBufferWithBytesNoCopy: promises the caller's memory itself, which the GPU may write: a copy in its place would lose the writes
 static void noCopy(void)
 {
-	const vm_size_t length = 300 << 20;
+	const vm_size_t length = (600 << 20) + 4096;
 	vm_address_t memory = 0;
 	if (vm_allocate(mach_task_self(), &memory, length, VM_FLAGS_ANYWHERE)) {
 		check(false, @"memory for the caller");
@@ -354,10 +367,52 @@ static void noCopy(void)
 	}
 	@autoreleasepool {
 		id<MTLBuffer> b = [device newBufferWithBytesNoCopy:(void *)memory length:length options:MTLResourceStorageModeShared deallocator:nil];
-		check(!b || b.contents == (void *)memory,
-		      [NSString stringWithFormat:@"newBufferWithBytesNoCopy: of 300 MiB: the caller's memory or nothing (%s)", b ? "a buffer" : "nil"]);
+		id<MTLBuffer> small = shared(64 << 20);
+		check(b && b.contents == (void *)memory, @"newBufferWithBytesNoCopy: of 600 MiB: the caller's memory");
+		check(through(b, length - (64 << 20), small, 0, (64 << 20) / 4, 6), @"its end read by a kernel");
+		check(through(small, 0, b, (300 << 20) - (32 << 20), (64 << 20) / 4, 7), @"and written by one");
 	}
 	vm_deallocate(mach_task_self(), memory, length);
+}
+
+// A file mapped for reading only, as llama.cpp maps a model
+static void readOnlyFile(void)
+{
+	const size_t length = 700 << 20, words = length / 4;
+	char path[] = "/tmp/large-buffer-probe.XXXXXX";
+	const int fd = mkstemp(path);
+	uint32_t *w = fd >= 0 && !ftruncate(fd, length) ? mmap(NULL, length, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
+	unlink(path);
+	if (w == MAP_FAILED) {
+		check(false, @"a file to map");
+		return;
+	}
+	for (size_t i = 0; i < words; i++)
+		w[i] = (uint32_t)i * 2654435761u + 9;
+	munmap(w, length);
+	const uint32_t *r = mmap(NULL, length, PROT_READ, MAP_SHARED, fd, 0);
+	@autoreleasepool {
+		id<MTLBuffer> b = [device newBufferWithBytesNoCopy:(void *)r length:length options:MTLResourceStorageModeShared deallocator:nil];
+		id<MTLBuffer> out = shared(length);
+		check(b && b.contents == (void *)r, @"a file of 700 MiB mapped for reading: the caller's memory");
+		size_t bad = 0;
+		if (b && out) {
+			id<MTLCommandBuffer> cb = [queue commandBuffer];
+			id<MTLComputeCommandEncoder> e = [cb computeCommandEncoder];
+			[e setComputePipelineState:mix];
+			[e setBuffer:b offset:0 atIndex:0];
+			[e setBuffer:out offset:0 atIndex:1];
+			[e dispatchThreads:MTLSizeMake(words, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+			[e endEncoding];
+			finish(cb);
+			const uint32_t *o = out.contents;
+			for (size_t i = 0; i < words; i++)
+				bad += o[i] != (r[i] ^ 0x5a5a5a5au) + (uint32_t)i;
+		}
+		check(b && out && !bad, @"every word of it through a kernel");
+	}
+	munmap((void *)r, length);
+	close(fd);
 }
 
 static id<MTLComputePipelineState> pipeline(id<MTLLibrary> library, NSString *name)
@@ -415,6 +470,7 @@ int main(void)
 		}
 		@autoreleasepool { largeTexture(); }
 		@autoreleasepool { noCopy(); }
+		@autoreleasepool { readOnlyFile(); }
 		sleep(3);
 		const double now = footprintMB();
 		check(now < start + 400, [NSString stringWithFormat:@"memory returned (%.0f MB at the start, %.0f now)", start, now]);
