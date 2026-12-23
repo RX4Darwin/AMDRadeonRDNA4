@@ -3612,7 +3612,7 @@ IOReturn RDNA4Compute::rtLoad(const void *owner, task_t task, mach_vm_address_t 
 		r = kIOReturnUnsupported;
 	} else if (!heap.alloc(img.size + kCodePad, off)) {
 		why = "no room in the heap";
-		r = kIOReturnNoMemory;
+		r = kIOReturnNoResources;   // as for a full program table: the Metal driver then unloads its oldest pipelines and tries again
 	} else {
 		uint8_t *dst = poolCpu + off;
 		bzero(dst, static_cast<size_t>(img.size + kCodePad));
