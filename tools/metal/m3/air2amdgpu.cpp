@@ -416,6 +416,18 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 	return id == Intrinsic::not_intrinsic ? nullptr : b.CreateIntrinsic(id, {t}, {x, b.getInt32(0)});
 }
 
+// An integer operand as the type `t` (its element type, splatted for a vector): bit-field offsets and counts may be of any integer width
+// in SPIR-V (SPIRV-Cross keeps them), and the shifts and compares below need the value's own type.
+static Value *sameIntType(IRBuilder<> &b, Value *v, Type *t)
+{
+	Type *et = t->getScalarType();
+	if (v->getType()->getScalarType() != et)
+		v = b.CreateZExtOrTrunc(v, v->getType()->isVectorTy() ? static_cast<Type *>(VectorType::get(et, cast<VectorType>(v->getType())->getElementCount())) : et);
+	if (t->isVectorTy() && !v->getType()->isVectorTy())
+		v = b.CreateVectorSplat(cast<FixedVectorType>(t)->getNumElements(), v);
+	return v;
+}
+
 // simdgroup_matrix_8x8_multiply_accumulate(A, B, C) = A x B + C, 8x8 matrices spread over the 32 lanes of a SIMD group: a lane's <64 x T>
 // holds its own two elements at 0 and 1 (thread_elements), row fm and columns fn, fn + 1 with fm = 4 b4 + 2 b2 + b1, fn = 4 b3 + 2 b0 for
 // lane bits b4..b0 (Apple's layout, as MLX's steel/gemm/mma.h reads it). Each lane gathers its row of A (4 lanes) and its two columns of
@@ -1113,7 +1125,8 @@ static std::string legalize(Function &k) {
 		{"sin", Intrinsic::sin}, {"cos", Intrinsic::cos}, {"fabs", Intrinsic::fabs}, {"floor", Intrinsic::floor}, {"ceil", Intrinsic::ceil},
 		{"trunc", Intrinsic::trunc}, {"rint", Intrinsic::rint}, {"round", Intrinsic::round}, {"fmax", Intrinsic::maxnum},
 		{"fmin", Intrinsic::minnum}, {"fma", Intrinsic::fma}, {"popcount", Intrinsic::ctpop}, {"min.s", Intrinsic::smin},
-		{"min.u", Intrinsic::umin}, {"max.s", Intrinsic::smax}, {"max.u", Intrinsic::umax}, {"reverse_bits", Intrinsic::bitreverse}};
+		{"min.u", Intrinsic::umin}, {"max.s", Intrinsic::smax}, {"max.u", Intrinsic::umax}, {"reverse_bits", Intrinsic::bitreverse},
+		{"add_sat.s", Intrinsic::sadd_sat}, {"add_sat.u", Intrinsic::uadd_sat}, {"sub_sat.s", Intrinsic::ssub_sat}, {"sub_sat.u", Intrinsic::usub_sat}};
 	static const std::map<std::string, std::pair<Intrinsic::ID, Intrinsic::ID>> clampOps = {   // clamp: its max and min
 		{"clamp", {Intrinsic::maxnum, Intrinsic::minnum}}, {"clamp.s", {Intrinsic::smax, Intrinsic::smin}}, {"clamp.u", {Intrinsic::umax, Intrinsic::umin}}};
 	static const std::map<std::string, AtomicRMWInst::BinOp> rmw = {
@@ -1888,7 +1901,7 @@ static std::string legalize(Function &k) {
 		} else if (op == "extract_bits.u" || op == "extract_bits.s") {   // (x, offset, bits): bits 0 -> 0 (SPIRV-Cross's MSL, FSR 3)
 			// the field shifted to the top, then down to bit 0 (sign-filled for .s); shifts of the full width are poison: selects
 			Type *t = c->getType();
-			Value *x = c->getArgOperand(0), *off = c->getArgOperand(1), *bits = c->getArgOperand(2);
+			Value *x = c->getArgOperand(0), *off = sameIntType(b, c->getArgOperand(1), t), *bits = sameIntType(b, c->getArgOperand(2), t);
 			Value *width = ConstantInt::get(t, t->getScalarSizeInBits()), *zero = ConstantInt::get(t, 0);
 			auto shift = [&](Value *n) { return b.CreateSelect(b.CreateICmpUGE(n, width), zero, n); };
 			Value *top = b.CreateShl(x, shift(b.CreateSub(b.CreateSub(width, off), bits)));
@@ -1897,7 +1910,7 @@ static std::string legalize(Function &k) {
 			r = b.CreateSelect(b.CreateICmpEQ(bits, zero), zero, field);
 		} else if (op == "insert_bits.u" || op == "insert_bits.s") {   // (base, insert, offset, bits): bits 0 -> base
 			Type *t = c->getType();
-			Value *base = c->getArgOperand(0), *ins = c->getArgOperand(1), *off = c->getArgOperand(2), *bits = c->getArgOperand(3);
+			Value *base = c->getArgOperand(0), *ins = c->getArgOperand(1), *off = sameIntType(b, c->getArgOperand(2), t), *bits = sameIntType(b, c->getArgOperand(3), t);
 			Value *width = ConstantInt::get(t, t->getScalarSizeInBits()), *zero = ConstantInt::get(t, 0);
 			Value *ones = b.CreateLShr(Constant::getAllOnesValue(t), b.CreateSelect(b.CreateICmpEQ(bits, zero), zero, b.CreateSub(width, bits)));
 			Value *mask = b.CreateSelect(b.CreateICmpEQ(bits, zero), zero, b.CreateShl(ones, off));
@@ -1981,6 +1994,46 @@ static std::string legalize(Function &k) {
 			Value *a = isSigned ? b.CreateSExt(c->getArgOperand(0), wide) : b.CreateZExt(c->getArgOperand(0), wide);
 			Value *v = isSigned ? b.CreateSExt(c->getArgOperand(1), wide) : b.CreateZExt(c->getArgOperand(1), wide);
 			r = b.CreateTrunc(b.CreateLShr(b.CreateMul(a, v), ConstantInt::get(wide, bits)), t);
+		} else if (op == "hadd.u" || op == "hadd.s" || op == "rhadd.u" || op == "rhadd.s") {   // (x + y [+ 1]) >> 1 without the carry out
+			Type *t = c->getType();
+			const unsigned bits = t->getScalarSizeInBits();
+			Type *wideScalar = b.getIntNTy(bits + 1);
+			Type *wide = t->isVectorTy()
+			    ? static_cast<Type *>(FixedVectorType::get(wideScalar, cast<FixedVectorType>(t)->getNumElements()))
+			    : wideScalar;
+			const bool isSigned = op.ends_with(".s");
+			Value *a = isSigned ? b.CreateSExt(c->getArgOperand(0), wide) : b.CreateZExt(c->getArgOperand(0), wide);
+			Value *v = isSigned ? b.CreateSExt(c->getArgOperand(1), wide) : b.CreateZExt(c->getArgOperand(1), wide);
+			Value *sum = b.CreateAdd(a, v);
+			if (op.starts_with("rhadd"))
+				sum = b.CreateAdd(sum, ConstantInt::get(wide, 1));
+			r = b.CreateTrunc(isSigned ? b.CreateAShr(sum, ConstantInt::get(wide, 1)) : b.CreateLShr(sum, ConstantInt::get(wide, 1)), t);
+		} else if (op == "mad_hi.u" || op == "mad_hi.s") {   // mul_hi(x, y) + z
+			Type *t = c->getType();
+			const unsigned bits = t->getScalarSizeInBits();
+			Type *wideScalar = b.getIntNTy(bits * 2);
+			Type *wide = t->isVectorTy()
+			    ? static_cast<Type *>(FixedVectorType::get(wideScalar, cast<FixedVectorType>(t)->getNumElements()))
+			    : wideScalar;
+			const bool isSigned = op == "mad_hi.s";
+			Value *a = isSigned ? b.CreateSExt(c->getArgOperand(0), wide) : b.CreateZExt(c->getArgOperand(0), wide);
+			Value *v = isSigned ? b.CreateSExt(c->getArgOperand(1), wide) : b.CreateZExt(c->getArgOperand(1), wide);
+			r = b.CreateAdd(b.CreateTrunc(b.CreateLShr(b.CreateMul(a, v), ConstantInt::get(wide, bits)), t), c->getArgOperand(2));
+		} else if (op == "mad_sat.u" || op == "mad_sat.s") {   // x * y + z, saturated (the product and the sum in twice the width)
+			Type *t = c->getType();
+			const unsigned bits = t->getScalarSizeInBits();
+			Type *wideScalar = b.getIntNTy(bits * 2);
+			Type *wide = t->isVectorTy()
+			    ? static_cast<Type *>(FixedVectorType::get(wideScalar, cast<FixedVectorType>(t)->getNumElements()))
+			    : wideScalar;
+			const bool isSigned = op == "mad_sat.s";
+			auto ext = [&](Value *x) { return isSigned ? b.CreateSExt(x, wide) : b.CreateZExt(x, wide); };
+			Value *full = b.CreateAdd(b.CreateMul(ext(c->getArgOperand(0)), ext(c->getArgOperand(1))), ext(c->getArgOperand(2)));
+			APInt lo = isSigned ? APInt::getSignedMinValue(bits) : APInt::getZero(bits), hi = isSigned ? APInt::getSignedMaxValue(bits) : APInt::getMaxValue(bits);
+			Value *loW = ConstantInt::get(wide, isSigned ? lo.sext(bits * 2) : lo.zext(bits * 2));
+			Value *hiW = ConstantInt::get(wide, isSigned ? hi.sext(bits * 2) : hi.zext(bits * 2));
+			Value *lt = isSigned ? b.CreateICmpSLT(full, loW) : b.CreateICmpULT(full, loW), *gt = isSigned ? b.CreateICmpSGT(full, hiW) : b.CreateICmpUGT(full, hiW);
+			r = b.CreateTrunc(b.CreateSelect(gt, hiW, b.CreateSelect(lt, loW, full)), t);
 		} else if (op == "sign") {   // 1, -1 or 0 (NaN: 0)
 			Value *x = c->getArgOperand(0), *zero = ConstantFP::get(c->getType(), 0.0);
 			r = b.CreateSelect(b.CreateFCmpOGT(x, zero), ConstantFP::get(c->getType(), 1.0),
