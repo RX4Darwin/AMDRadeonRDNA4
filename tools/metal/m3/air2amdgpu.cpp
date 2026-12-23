@@ -46,6 +46,8 @@
 #include "llvm/Linker/Linker.h"
 #include "llvm/MC/TargetRegistry.h"
 #include "llvm/Object/ELFObjectFile.h"
+#include "llvm/Analysis/LoopInfo.h"
+#include "llvm/Transforms/Utils/LoopUtils.h"
 #include "llvm/Passes/PassBuilder.h"
 #include "llvm/Support/CommandLine.h"
 #include "llvm/Support/FileSystem.h"
@@ -805,6 +807,39 @@ static bool matrixUnitsLoop(ArrayRef<CallInst *> marks) {
 	for (CallInst *c : reverse(marks))
 		c->eraseFromParent();
 	return true;
+}
+
+// A short loop that fills or reads a local array of halves (or smaller) one element a turn (ggml's dequantize_q4_K: sixteen) is unrolled
+// whole, so every index is a constant and the array becomes registers. Unrolled in part, the array became a vector written at an index known
+// only at run time, which for such elements is a store to and a load from scratch memory. Arrays of 32-bit elements are left alone: the card
+// indexes registers of those, and whole loops of them only spilled (ggml's mul_mv_mma: up to 1 KiB a lane).
+static void unrollArrayLoops(Module &m, FunctionAnalysisManager &fam) {
+	auto small = [](Type *t) {   // an array of 8- or 16-bit numbers
+		while (t->isArrayTy() || (t->isStructTy() && t->getStructNumElements()))
+			t = t->isArrayTy() ? t->getArrayElementType() : t->getStructElementType(0);
+		const unsigned bits = t->getScalarSizeInBits();
+		return bits >= 8 && bits < 32;
+	};
+	for (Function &f : m) {
+		if (f.isDeclaration())
+			continue;
+		LoopInfo &li = fam.getResult<LoopAnalysis>(f);
+		ScalarEvolution &se = fam.getResult<ScalarEvolutionAnalysis>(f);
+		for (Loop *l : li.getLoopsInPreorder()) {
+			const unsigned turns = l->isInnermost() ? se.getSmallConstantTripCount(l) : 0;
+			if (turns < 2 || turns > 16)
+				continue;
+			const bool array = any_of(l->blocks(), [&](BasicBlock *bb) {
+				return any_of(*bb, [&](Instruction &i) {
+					auto *g = dyn_cast<GetElementPtrInst>(&i);
+					auto *a = g ? dyn_cast<AllocaInst>(getUnderlyingObject(g)) : nullptr;
+					return a && small(a->getAllocatedType()) && any_of(g->indices(), [&](Value *x) { return !l->isLoopInvariant(x); });
+				});
+			});
+			if (array)
+				addStringMetadataToLoop(l, "llvm.loop.unroll.full");
+		}
+	}
 }
 
 // An optimised kernel's marked multiplies: its loops on the matrix units where they fit, the rest as shuffles. False when none fitted.
@@ -3030,6 +3065,8 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 	pb.registerFunctionAnalyses(fam);
 	pb.registerLoopAnalyses(lam);
 	pb.crossRegisterProxies(lam, fam, cam, mam);
+	if (!pal)
+		unrollArrayLoops(m, fam);
 	pb.buildPerModuleDefaultPipeline(pal ? OptimizationLevel::O2 : OptimizationLevel::O3).run(m, mam);
 
 	// A local array read at an index known only at run time (a shader's table of colours) stays an alloca, reached through flat pointers
