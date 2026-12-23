@@ -59,6 +59,7 @@
 #include "llvm/Transforms/InstCombine/InstCombine.h"
 #include "llvm/Transforms/Scalar/EarlyCSE.h"
 #include "llvm/Transforms/Scalar/InferAddressSpaces.h"
+#include "llvm/Transforms/Scalar/LoopUnrollPass.h"
 #include "llvm/Transforms/Scalar/SROA.h"
 #include "llvm/Transforms/Utils/Cloning.h"
 #include <CoreFoundation/CoreFoundation.h>
@@ -366,8 +367,35 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 	auto ballot = [&](Value *cond) { return b.CreateIntrinsic(Intrinsic::amdgcn_ballot, {b.getInt32Ty()}, {cond}); };
 	const auto [what, sign] = op.drop_front(5).split('.');   // "sum" and "u", "max" and "", ...
 	const bool fp = t->isFloatingPointTy();
-	if (op == "quad_broadcast")   // lane `index` (0-3) of the caller's quad, lanes 4n .. 4n + 3 (MPS's AMD convolution kernels)
+	if (op.starts_with("quad_") && (what == "broadcast" || what == "shuffle"))   // lane `index` (0-3) of the caller's quad, lanes 4n .. 4n + 3 (MPS's AMD convolution kernels)
 		return shuffle(x, b.CreateOr(b.CreateAnd(lane, ~3u), b.CreateAnd(index(), 3)));
+	if (op.starts_with("quad_") && (what == "sum" || what == "product" || what == "min" || what == "max" || what == "and" || what == "or" || what == "xor")) {
+		// over the active ones of the quad's four lanes, each read by all four
+		const bool u = sign == "u";
+		Value *active = ballot(b.getTrue()), *quad = b.CreateAnd(lane, ~3u), *r = nullptr;
+		for (unsigned k = 0; k < 4; k++) {
+			Value *from = b.CreateOr(quad, k), *v = shuffle(x, from);
+			if (!v)
+				return nullptr;
+			const unsigned bits = t->getScalarSizeInBits();
+			Constant *none = what == "product" ? (fp ? ConstantFP::get(t, 1.0) : ConstantInt::get(t, 1))
+			                 : what == "min"   ? (fp ? ConstantFP::getInfinity(t) : ConstantInt::get(t, u ? APInt::getMaxValue(bits) : APInt::getSignedMaxValue(bits)))
+			                 : what == "max"   ? (fp ? ConstantFP::getInfinity(t, true) : ConstantInt::get(t, u ? APInt::getMinValue(bits) : APInt::getSignedMinValue(bits)))
+			                 : what == "and"   ? ConstantInt::getAllOnesValue(t) : Constant::getNullValue(t);
+			v = b.CreateSelect(b.CreateTrunc(b.CreateLShr(active, from), b.getInt1Ty()), v, none);
+			r = !r                  ? v
+			    : what == "sum"     ? (fp ? b.CreateFAdd(r, v) : b.CreateAdd(r, v))
+			    : what == "product" ? (fp ? b.CreateFMul(r, v) : b.CreateMul(r, v))
+			    : what == "min"     ? b.CreateBinaryIntrinsic(fp ? Intrinsic::minnum : u ? Intrinsic::umin : Intrinsic::smin, r, v)
+			    : what == "max"     ? b.CreateBinaryIntrinsic(fp ? Intrinsic::maxnum : u ? Intrinsic::umax : Intrinsic::smax, r, v)
+			    : what == "and"     ? b.CreateAnd(r, v) : what == "or" ? b.CreateOr(r, v) : b.CreateXor(r, v);
+		}
+		return r;
+	}
+	if (op.starts_with("quad_") && what != "shuffle_xor")   // (not a SIMD group's)
+		return nullptr;
+	if (what == "shuffle_rotate_up" || what == "shuffle_rotate_down")
+		return shuffle(x, b.CreateAnd(what.ends_with("up") ? b.CreateSub(lane, index()) : b.CreateAdd(lane, index()), 31));
 	if (what == "shuffle" || what == "broadcast")
 		return shuffle(x, index());
 	if (what == "shuffle_xor")
@@ -379,6 +407,20 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 		Value *v = shuffle(x, b.CreateAnd(from, 31));
 		return v ? b.CreateSelect(inside, v, x) : nullptr;
 	}
+	if (what == "shuffle_and_fill_up" || what == "shuffle_and_fill_down") {
+		// (data, filling, delta[, modulo: 32]): data shuffled within each `modulo` lanes, and past their edge the filling's lanes from the other
+		// end: one long row of data and filling, moved by delta
+		const bool up = what.ends_with("up");
+		Value *d = b.CreateZExtOrTrunc(c->getArgOperand(2), b.getInt32Ty());
+		Value *m = c->arg_size() > 3 ? b.CreateZExtOrTrunc(c->getArgOperand(3), b.getInt32Ty()) : b.getInt32(32);
+		Value *at = b.CreateURem(lane, m), *first = b.CreateSub(lane, at);
+		Value *to = up ? b.CreateSub(at, d) : b.CreateAdd(at, d);
+		Value *inside = up ? b.CreateICmpUGE(at, d) : b.CreateICmpULT(to, m);
+		Value *wrapped = b.CreateAdd(first, b.CreateSelect(inside, to, up ? b.CreateAdd(to, m) : b.CreateSub(to, m)));
+		wrapped = b.CreateAnd(wrapped, 31);
+		Value *own = shuffle(x, wrapped), *fill = shuffle(c->getArgOperand(1), wrapped);
+		return own && fill ? b.CreateSelect(inside, own, fill) : nullptr;
+	}
 	if (what == "ballot")
 		return b.CreateZExt(ballot(x), t);
 	if (what == "any")
@@ -389,19 +431,25 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 		return b.CreateICmpEQ(b.CreateBinaryIntrinsic(Intrinsic::cttz, ballot(b.getTrue()), b.getTrue()), lane);
 	if (what == "broadcast_first" && t->getPrimitiveSizeInBits() == 32)   // the lowest active lane's value
 		return b.CreateIntrinsic(Intrinsic::amdgcn_readfirstlane, {t}, {x});
-	if (what == "prefix_inclusive_sum" || what == "prefix_exclusive_sum") {
+	// All lanes' product: hardware and LLVM have none. The prefix product of the highest active lane, right as prefixes are.
+	const bool product = what == "product";
+	if (product || what == "prefix_inclusive_sum" || what == "prefix_exclusive_sum" || what == "prefix_inclusive_product" || what == "prefix_exclusive_product") {
+		const bool mul = what.ends_with("product");
 		Value *sum = x;
 		for (unsigned k = 1; k < 32; k <<= 1) {
 			Value *below = shuffle(sum, b.CreateAnd(b.CreateSub(lane, b.getInt32(k)), 31));
 			if (!below)
 				return nullptr;
-			Value *added = fp ? b.CreateFAdd(sum, below) : b.CreateAdd(sum, below);
+			Value *added = mul ? (fp ? b.CreateFMul(sum, below) : b.CreateMul(sum, below)) : fp ? b.CreateFAdd(sum, below) : b.CreateAdd(sum, below);
 			sum = b.CreateSelect(b.CreateICmpUGE(lane, b.getInt32(k)), added, sum);
 		}
-		if (what == "prefix_inclusive_sum")
+		if (product)
+			return shuffle(sum, b.CreateSub(b.getInt32(31), b.CreateBinaryIntrinsic(Intrinsic::ctlz, ballot(b.getTrue()), b.getTrue())));
+		if (what.starts_with("prefix_inclusive_"))
 			return sum;
+		Constant *first = !mul ? Constant::getNullValue(t) : fp ? ConstantFP::get(t, 1.0) : ConstantInt::get(t, 1);
 		Value *before = shuffle(sum, b.CreateAnd(b.CreateSub(lane, b.getInt32(1)), 31));
-		return b.CreateSelect(b.CreateICmpEQ(lane, b.getInt32(0)), Constant::getNullValue(t), before);
+		return b.CreateSelect(b.CreateICmpEQ(lane, b.getInt32(0)), first, before);
 	}
 	static const std::map<std::string, std::array<Intrinsic::ID, 3>> reduce = {   // float, signed, unsigned
 		{"sum", {Intrinsic::amdgcn_wave_reduce_fadd, Intrinsic::amdgcn_wave_reduce_add, Intrinsic::amdgcn_wave_reduce_add}},
@@ -411,10 +459,16 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 		{"or", {Intrinsic::not_intrinsic, Intrinsic::amdgcn_wave_reduce_or, Intrinsic::amdgcn_wave_reduce_or}},
 		{"xor", {Intrinsic::not_intrinsic, Intrinsic::amdgcn_wave_reduce_xor, Intrinsic::amdgcn_wave_reduce_xor}}};
 	const auto it = reduce.find(what.str());
-	if (it == reduce.end() || t->getPrimitiveSizeInBits() != 32)
+	const unsigned bits = t->getPrimitiveSizeInBits();
+	if (it == reduce.end() || t->isVectorTy() || (bits != 32 && bits != 16 && bits != 8))
 		return nullptr;
 	const Intrinsic::ID id = it->second[fp ? 0 : sign == "u" ? 2 : 1];
-	return id == Intrinsic::not_intrinsic ? nullptr : b.CreateIntrinsic(id, {t}, {x, b.getInt32(0)});
+	if (id == Intrinsic::not_intrinsic)
+		return nullptr;
+	Type *wide = fp ? b.getFloatTy() : b.getInt32Ty();   // narrower types in 32 bits: exact but for a half's sum, which then rounds once
+	x = fp ? b.CreateFPCast(x, wide) : b.CreateIntCast(x, wide, sign != "u");
+	x = b.CreateIntrinsic(id, {wide}, {x, b.getInt32(0)});
+	return fp ? b.CreateFPCast(x, t) : b.CreateIntCast(x, t, false);
 }
 
 // simdgroup_matrix_8x8_multiply_accumulate(A, B, C) = A x B + C, 8x8 matrices spread over the 32 lanes of a SIMD group: a lane's <64 x T>
@@ -453,6 +507,33 @@ static Value *matrixMultiplyAccumulate(IRBuilder<> &b, CallInst *c) {
 	Value *r = PoisonValue::get(vt);
 	for (unsigned e = 0; e < 2; e++)
 		r = b.CreateInsertElement(r, vt->getElementType()->isFloatTy() ? d[e] : b.CreateFPTrunc(d[e], vt->getElementType()), uint64_t(e));
+	return r;
+}
+
+// simdgroup_matrix_8x8_load / _store ([matrix,] pointer, <2 x i64> the memory's extent, elements from a column and from a row to the next,
+// origin column and row; Apple's compiler gives transposed ones with the two swapped): each lane its own two elements, as matrixMultiplyAccumulate has them.
+static Value *matrixMemory(IRBuilder<> &b, CallInst *c, bool store) {
+	const unsigned first = store;
+	Value *lane = b.CreateIntrinsic(Intrinsic::amdgcn_mbcnt_lo, {}, {b.getInt32(-1), b.getInt32(0)});
+	auto bit = [&](unsigned k) { return b.CreateAnd(b.CreateLShr(lane, k), 1); };
+	Type *i64 = b.getInt64Ty();
+	Value *row = b.CreateZExt(b.CreateOr(b.CreateOr(b.CreateShl(bit(4), 2), b.CreateShl(bit(2), 1)), bit(1)), i64);
+	Value *column = b.CreateZExt(b.CreateOr(b.CreateShl(bit(3), 2), b.CreateShl(bit(0), 1)), i64);
+	Value *strides = c->getArgOperand(first + 2), *origin = c->getArgOperand(first + 3);
+	auto *vt = cast<FixedVectorType>(store ? c->getArgOperand(0)->getType() : c->getType());
+	Type *t = vt->getElementType();
+	Value *r = store ? nullptr : Constant::getNullValue(vt);
+	for (unsigned e = 0; e < 2; e++) {
+		auto along = [&](Value *v, uint64_t axis) {
+			return b.CreateMul(b.CreateAdd(v, b.CreateExtractElement(origin, axis)), b.CreateExtractElement(strides, axis));
+		};
+		Value *at = b.CreateGEP(t, c->getArgOperand(first), b.CreateAdd(along(b.CreateAdd(column, b.getInt64(e)), 0), along(row, 1)));
+		const Align align(t->getPrimitiveSizeInBits() / 8);
+		if (store)
+			b.CreateAlignedStore(b.CreateExtractElement(c->getArgOperand(0), uint64_t(e)), at, align);
+		else
+			r = b.CreateInsertElement(r, b.CreateAlignedLoad(t, at, align), uint64_t(e));
+	}
 	return r;
 }
 
@@ -814,8 +895,8 @@ static bool onlyLoaded(const Value &v) {
 // Constant tables (an initialized global in AIR's constant address space: kitty's quad corners through AppleMetalOpenGLRenderer,
 // 2026-11-12): each load from one becomes the value, chosen by the index with selects when one index is not constant. A graphics
 // shader's code is copied out of its object without data or relocations, so a table cannot stay in memory. Up to 64 entries; any other
-// use stays and is refused below.
-static void lowerTables(Function &k) {
+// use stays (true) and is refused below.
+static bool lowerTables(Function &k) {
 	const DataLayout &dl = k.getParent()->getDataLayout();
 	SmallVector<GlobalVariable *, 4> tables;
 
@@ -919,6 +1000,46 @@ static void lowerTables(Function &k) {
 		for (Instruction *i : deadGeps)
 			i->eraseFromParent();
 	}
+	return any_of(tables, [&](GlobalVariable *g) {
+		return any_of(g->users(), [&](User *u) { return isa<Instruction>(u) && cast<Instruction>(u)->getFunction() == &k; });
+	});
+}
+
+// What tables lowerTables() leaves in a kernel (not a shader), read from memory: a kernel is loaded with its object's data, reached from its
+// code (codeobj.hpp's Image). In AMDGPU's constant address space; the uses keep AIR's until legalize() changes them.
+static void tablesInMemory(Function &k) {
+	Module &m = *k.getParent();
+	for (GlobalVariable &g : make_early_inc_range(m.globals())) {
+		if (g.getAddressSpace() != 2 || !g.isConstant() || !g.hasInitializer() || g.use_empty() || g.getValueType()->isPointerTy())
+			continue;
+		convertUsersOfConstantsToInstructions({&g}, &k);
+		auto *data = new GlobalVariable(m, g.getValueType(), true, GlobalValue::InternalLinkage, g.getInitializer(), g.getName() + ".data", nullptr,
+		                                GlobalValue::NotThreadLocal, 4);
+		data->setAlignment(g.getAlign());
+		IRBuilder<> b(&*k.getEntryBlock().getFirstInsertionPt());
+		Value *at = b.Insert(new AddrSpaceCastInst(data, g.getType()));   // (an instruction: the builder would fold it into a constant)
+		g.replaceUsesWithIf(at, [&](Use &u) { auto *i = dyn_cast<Instruction>(u.getUser()); return i && i->getFunction() == &k && i != at; });
+	}
+}
+
+// Loops over a few entries of a table step a pointer through it, which lowerTables() cannot follow (MLX's random numbers: threefry's
+// rotations): unrolled, each load has its own index.
+static void unrollLoops(Function &k) {
+	LoopAnalysisManager lam;
+	FunctionAnalysisManager fam;
+	CGSCCAnalysisManager cgam;
+	ModuleAnalysisManager mam;
+	PassBuilder pb;
+	pb.registerModuleAnalyses(mam);
+	pb.registerCGSCCAnalyses(cgam);
+	pb.registerFunctionAnalyses(fam);
+	pb.registerLoopAnalyses(lam);
+	pb.crossRegisterProxies(lam, fam, cgam, mam);
+	FunctionPassManager unroll;
+	unroll.addPass(SROAPass(SROAOptions::ModifyCFG));
+	unroll.addPass(LoopUnrollPass(LoopUnrollOptions(3).setPartial(false).setRuntime(false).setPeeling(false)));
+	unroll.addPass(InstCombinePass());
+	unroll.run(k, fam);
 }
 
 // Metal's ray query (air.intersect.triangle_data, air.intersect.instancing[.triangle_data[.world_space_data]]: origin, direction, minimum
@@ -1049,7 +1170,11 @@ static std::string legalize(Function &k) {
 					c->setArgOperand(1, ConstantPointerNull::get(cast<PointerType>(c->getArgOperand(1)->getType())));
 				}
 			}
-	lowerTables(k);   // after the samplers: theirs are constant globals too
+	if (lowerTables(k)) {   // after the samplers: theirs are constant globals too
+		unrollLoops(k);
+		if (lowerTables(k) && k.getCallingConv() == CallingConv::AMDGPU_KERNEL)
+			tablesInMemory(k);
+	}
 	std::map<Type *, Type *> globalTypes;
 	for (Instruction &i : instructions(k)) {
 		for (Use &u : i.operands()) {
@@ -1765,6 +1890,33 @@ static std::string legalize(Function &k) {
 			b.CreateFence(AtomicOrdering::AcquireRelease, ctx.getOrInsertSyncScopeID("agent"));
 		} else if (name.starts_with("get_sample_position.")) {   // ponytail: the pixel's centre, as [[sample_id]] is 0 (see there)
 			r = ConstantFP::get(c->getType(), 0.5);
+		} else if (name.starts_with("simdgroup_matrix_8x8_init_filled.")) {   // (every element the same: also those of a lane's 64 that are not its own)
+			r = b.CreateVectorSplat(cast<FixedVectorType>(c->getType())->getElementCount(), c->getArgOperand(0));
+		} else if (name.starts_with("simdgroup_matrix_8x8_init_diag.")) {   // a lane's own two elements (matrixMultiplyAccumulate): row and columns
+			Value *lane = b.CreateIntrinsic(Intrinsic::amdgcn_mbcnt_lo, {}, {b.getInt32(-1), b.getInt32(0)}), *x = c->getArgOperand(0);
+			auto bit = [&](unsigned k, unsigned to) { return b.CreateShl(b.CreateAnd(b.CreateLShr(lane, k), 1), to); };
+			Value *row = b.CreateOr(b.CreateOr(bit(4, 2), bit(2, 1)), bit(1, 0)), *column = b.CreateOr(bit(3, 2), bit(0, 1));
+			r = Constant::getNullValue(c->getType());
+			for (unsigned e = 0; e < 2; e++)
+				r = b.CreateInsertElement(r, b.CreateSelect(b.CreateICmpEQ(row, b.CreateOr(column, e)), x, Constant::getNullValue(x->getType())), uint64_t(e));
+		} else if (name.starts_with("simdgroup_matrix_8x8_load.") || name.starts_with("simdgroup_matrix_8x8_store.")) {
+			r = matrixMemory(b, c, name.starts_with("simdgroup_matrix_8x8_store."));
+		} else if (name.starts_with("get_simdgroup_size.")) {   // (such a kernel stays in waves of 32: compile's simdArgs)
+			r = ConstantInt::get(c->getType(), 32);
+		} else if (name == "atomic.fence" || name.starts_with("load.system_coherent.") || name.starts_with("store.system_coherent.")) {
+			// MLX's fences between the CPU and the card (fence.metal): coherent(system) memory, atomic at the system's scope
+			if (name == "atomic.fence") {
+				b.CreateFence(AtomicOrdering::SequentiallyConsistent, SyncScope::System);
+			} else if (name.starts_with("load.")) {
+				LoadInst *l = b.CreateAlignedLoad(c->getType(), c->getArgOperand(0), Align(c->getType()->getPrimitiveSizeInBits() / 8), true);
+				l->setAtomic(AtomicOrdering::SequentiallyConsistent, SyncScope::System);
+				r = l;
+			} else {
+				Value *v = c->getArgOperand(0), *to = c->getArgOperand(1);
+				if (v->getType()->isPointerTy())
+					std::swap(v, to);
+				b.CreateAlignedStore(v, to, Align(v->getType()->getPrimitiveSizeInBits() / 8), true)->setAtomic(AtomicOrdering::SequentiallyConsistent, SyncScope::System);
+			}
 		} else if (name == "discard_fragment") {   // fragment only: the lane is demoted, its export and writes are dropped
 			b.CreateIntrinsic(Intrinsic::amdgcn_wqm_demote, {}, {b.getFalse()});
 		} else if (name == "get_read_sampler") {
@@ -1775,7 +1927,7 @@ static std::string legalize(Function &k) {
 				return f->getName().str() + " is not supported yet";
 		} else if (name.starts_with("simdgroup_matrix_8x8_multiply_accumulate.")) {
 			r = gMatrixUnits ? matrixMark(b, c) : matrixMultiplyAccumulate(b, c);
-		} else if (op.starts_with("simd_") || op == "quad_shuffle_xor" || op == "quad_broadcast") {   // (a quad's xor: index 0-3 keeps the lane in its quad)
+		} else if (op.starts_with("simd_") || op.starts_with("quad_")) {   // (a quad's xor: index 0-3 keeps the lane in its quad)
 			r = simdOp(b, op, c);
 			if (!r)
 				return f->getName().str() + " is not supported yet";
@@ -1808,7 +1960,9 @@ static std::string legalize(Function &k) {
 			if (to->isIntOrIntVectorTy(1) && k[1] != "f")
 				r = k[3] == "f" ? b.CreateFCmpUNE(v, Constant::getNullValue(v->getType())) : b.CreateICmpNE(v, Constant::getNullValue(v->getType()));
 			else if (k[1] == "f" && k[3] == "f")
-				r = b.CreateFPCast(v, to);
+				// (half and bfloat, as wide as each other, through float)
+				r = b.CreateFPCast(v->getType()->getScalarSizeInBits() == to->getScalarSizeInBits() && v->getType() != to
+				                       ? b.CreateFPExt(v, to->getWithNewType(b.getFloatTy())) : v, to);
 			else if (k[3] == "f")   // float to integer: saturating
 				r = b.CreateIntrinsic(k[1] == "s" ? Intrinsic::fptosi_sat : Intrinsic::fptoui_sat, {to, v->getType()}, {v});
 			else if (k[1] == "f")
@@ -1832,7 +1986,11 @@ static std::string legalize(Function &k) {
 					it = rmw.find(name.rsplit('.').first.rsplit('.').first.str());
 				if (it == rmw.end())
 					return f->getName().str() + " is not supported yet";
-				r = b.CreateAtomicRMW(it->second, c->getArgOperand(0), c->getArgOperand(1), MaybeAlign(), AtomicOrdering::Monotonic, scope);
+				AtomicRMWInst::BinOp what = it->second;
+				if (c->getType()->isFloatingPointTy())   // atomic<float> (MLX's scatter)
+					what = what == AtomicRMWInst::Add ? AtomicRMWInst::FAdd : what == AtomicRMWInst::Sub ? AtomicRMWInst::FSub
+					       : what == AtomicRMWInst::Max ? AtomicRMWInst::FMax : what == AtomicRMWInst::Min ? AtomicRMWInst::FMin : what;
+				r = b.CreateAtomicRMW(what, c->getArgOperand(0), c->getArgOperand(1), MaybeAlign(), AtomicOrdering::Monotonic, scope);
 			}
 		} else if (same.count(op.str())) {
 			SmallVector<Value *, 3> args;   // one to three operands of the call's type; AIR's i1 flags have no counterpart
@@ -4067,7 +4225,7 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 
 	// What each argument of the AIR function is.
 	enum Role { Buffer, PosInGrid, PosInGroup, GroupInGrid, GroupSize, EnqueuedGroupSize, GridSize, IndexInGroup, Lane, SimdInGroup, SimdWidth,
-	            SimdsInGroup, Texture, Sampler, GroupsInGrid, GroupBuffer };
+	            SimdsInGroup, QuadInGroup, QuadLane, QuadsInGroup, Texture, Sampler, GroupsInGrid, GroupBuffer };
 	struct Arg { Role role; int location; };
 	std::map<unsigned, Arg> roles;
 	int maxLocation = -1;
@@ -4141,6 +4299,12 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 			roles[index] = {Lane, -1};
 		} else if (kind == "air.simdgroup_index_in_threadgroup") {
 			roles[index] = {SimdInGroup, -1};
+		} else if (kind == "air.quadgroup_index_in_threadgroup") {
+			roles[index] = {QuadInGroup, -1};
+		} else if (kind == "air.thread_index_in_quadgroup") {
+			roles[index] = {QuadLane, -1};
+		} else if (kind == "air.quadgroups_per_threadgroup") {
+			roles[index] = {QuadsInGroup, -1};
 		} else if (kind == "air.threads_per_simdgroup") {
 			roles[index] = {SimdWidth, -1};
 		} else if (kind == "air.simdgroups_per_threadgroup") {
@@ -4281,6 +4445,9 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 		         : a.role == Lane         ? b.CreateAnd(linear, 31)
 		         : a.role == SimdInGroup  ? b.CreateLShr(linear, 5)
 		         : a.role == SimdWidth    ? b.getInt32(32)
+		         : a.role == QuadInGroup  ? b.CreateLShr(linear, 2)
+		         : a.role == QuadLane     ? b.CreateAnd(linear, 3)
+		         : a.role == QuadsInGroup ? b.CreateLShr(b.CreateAdd(groupThreads, b.getInt32(3)), 2)
 		                                  : b.CreateLShr(b.CreateAdd(groupThreads, b.getInt32(31)), 5);
 		if (v && v->getType() != air->getArg(i)->getType() && v->getType()->isIntegerTy() && air->getArg(i)->getType()->isIntegerTy(16))
 			v = b.CreateTrunc(v, air->getArg(i)->getType());   // a ushort index
@@ -4296,7 +4463,7 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 	b.CreateRetVoid();
 
 	// A kernel whose arguments take its SIMD group's lane or index (or a width of 32) is written for waves of 32: see waveOf32().
-	bool simdArgs = false;
+	bool simdArgs = any_of(*m, [](const Function &f) { return f.getName().starts_with("air.get_simdgroup_size.") && !f.use_empty(); });
 	for (const auto &[idx, arg] : roles)
 		simdArgs |= arg.role == Lane || arg.role == SimdInGroup || arg.role == SimdWidth || arg.role == SimdsInGroup;
 	SmallVector<char, 0> object;

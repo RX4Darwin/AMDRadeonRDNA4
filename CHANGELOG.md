@@ -40,6 +40,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
   units, half the barriers, and the next step fetched while this one is multiplied. A 4096^3 product takes 1.05 ms on an RX 9070 XT,
   130 TFLOP/s, with all of it in the card's memory. Every layout and odd size is checked exactly (`test/gemmlib-probe.c`, 200 products;
   MLX's own, 96 of 96). `RDNA4_AIR2AMDGPU_GEMMLIB=0` (with `RDNA4_SHADER_CACHE=0`) turns it off.
+- **Many more of MLX's kernels run.** Random numbers, products, quantized models' small and matrix-unit kernels, Winograd convolutions,
+  scans and scatters were refused by the translator, which stopped the program. It now takes constant tables of any size, products and 8 and
+  16-bit reductions over a SIMD group, quad-group functions, filled and rotated shuffles, matrix loads and stores, and float atomics. All
+  18075 kernels of MLX's library translate, but for those that need constants the app gives. (`test/simd-ops-probe.m`, `test/mlx-ops.cpp`)
 - **Shared buffers that kernels read again and again are kept on the card.** Memory that the CPU and the card share is read over PCIe,
   which held MLX to a fraction of the card's speed. The driver now copies such an input into VRAM once and lets the kernels read the
   copy until something writes the buffer: the CPU, a system call or the card, each noticed, the CPU's use by the kext
