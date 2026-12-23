@@ -35,6 +35,13 @@ otherwise). The newest version is on top. How versions and branches work is in `
   buffers give them back. Signed BC4 and BC5 and BC6H work too, as do arrays, cubes and 3D textures of BC, and
   `supportsBCTextureCompression` answers YES. `test/bc-texture-probe.mm` checks every format against a decoder: 527 of 527
   on an RX 9070 XT and on an Apple GPU. The game itself was not run. Reported and traced by @LuisFellp.
+- **Mipmaps work everywhere.** The driver described a texture to the card with its first level only. A distant surface was sampled from
+  the full-size level and shimmered, `read` of a smaller level gave zeros, and a kernel's or a texture array's `sample` at a level gave
+  level 0; only a draw's `sample` of a plain 2D texture at a level it named was right. Levels are now laid out as the card's own mip
+  chain and all of them described at once. `test/mip-level-probe.m` reads every texel of every level: 3570 of 5080 checks failed
+  before on an RX 9070 XT, none now. On a scaled 5120x2880 desktop at 144 Hz vkQuake goes from 85 to 92 fps and vkQuake2 from 198 to 207.
+- **Anisotropic filtering and a sampler's LOD limits.** `maxAnisotropy`, `lodMinClamp` and `lodMaxClamp` were ignored; they now reach the
+  card, also from samplers written in the shader.
 - **100 and 120 Hz for an LG UltraGear+ at 3440x1440 (#132).** Request timings for its two fast DisplayPort modes in the boot
   display's table; 0.5.10 refused both. The reporter ran 120 Hz with the same timings on a build of their own. Host-tested only.
 - **Metal kernels that reread large Shared buffers run about ten times faster.** Shared memory is the Mac's, so a kernel that goes

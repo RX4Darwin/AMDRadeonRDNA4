@@ -2767,6 +2767,10 @@ static void trimDirtyRects(std::vector<RDNA4DirtyRect> &rects)
 	rdna4_buffer_t _mipTail;   // root-owned VRAM storage for either the tail or the entire native mip chain
 	BOOL _nativeMipChain;
 	NSUInteger _firstNativeMip, _nativeMipOffset[16];   // physical offsets on the root; views retain their first level
+	// Levels in the hardware's order (chainLevels:), one T# for all: the root's level count, size, and where this one's first slice's chain
+	// starts from the memory's start. 0 levels: not so (one level, or a video plane's, _mipTail). The first level is at _offset, the others
+	// before it: their _levelOffset wraps around.
+	NSUInteger _chainLevels, _chainWidth, _chainHeight, _chainAt, _chainFirst;
 	NSUInteger _mipTailStart; // root layout offset of level 1; copied into views
 	const uint8_t *_surfaceRows;   // shadowed: the IOSurface's own pixels, _surfaceRowBytes apart; _memory is the GPU's copy
 	NSUInteger _surfaceRowBytes;
@@ -2832,6 +2836,22 @@ static void trimDirtyRects(std::vector<RDNA4DirtyRect> &rects)
 }
 
 // A 2D array's or a cube's level as a T# (a cube's typed CUBE, 11): the hardware's own pitches as a 3D image's
+// A chain's T# (pvdraw.hpp linearImage's), of `levels` levels from this texture's `level` on: any shader reads any of them by its number
+- (void)chainDescriptor:(uint32_t[8])t level:(NSUInteger)level levels:(NSUInteger)levels
+{
+	const uint64_t at = self.gpuBase - _offset + _chainAt;
+	const uint32_t sel = viewSel(_fm->sel, _swizzle), w = (uint32_t)_chainWidth, h = (uint32_t)_chainHeight, first = (uint32_t)(_chainFirst + level);
+
+	if (_slices)
+		linearArray2d(t, at, _fm->gfx, sel, w, h, (uint32_t)_slices);
+	else
+		linearImage(t, at, _fm->gfx, sel, w, h, 1);
+	if (_type == MTLTextureTypeCube || _type == MTLTextureTypeCubeArray)
+		t[3] = (t[3] & 0x0fffffffu) | 11u << 28;
+	t[1] |= (uint32_t)(_chainLevels - 1) << 12 | first << 25;   // MAX_MIP, BASE_LEVEL
+	t[3] |= (first + (uint32_t)levels - 1) << 15;               // LAST_LEVEL
+}
+
 - (void)arrayDescriptor:(uint32_t[8])t level:(NSUInteger)level
 {
 	const uint32_t w = (uint32_t)MAX(_width >> level, (NSUInteger)1), h = (uint32_t)MAX(_height >> level, (NSUInteger)1);
@@ -2845,6 +2865,10 @@ static void trimDirtyRects(std::vector<RDNA4DirtyRect> &rects)
 	level = MIN(level, MAX(_levels, (NSUInteger)1) - 1);
 	if ((!level && !_nativeMipChain) || !self.gpuBase) {   // (no memory: descriptor: gives the spare texel)
 		[self descriptor:t];
+		return;
+	}
+	if (_chainLevels && (_slices || self.block > 1)) {   // (the chain's pitches, which the hardware does not take from a level's own size)
+		[self chainDescriptor:t level:level levels:1];
 		return;
 	}
 	if (_slices) {
@@ -3190,6 +3214,10 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 		msaaImage(t, self.gpuBase, _fm->gfx, viewSel(_fm->sel, _swizzle), (uint32_t)_width, (uint32_t)_height, _samples == 4 ? 2 : 1);
 		return;
 	}
+	if (_chainLevels && (_levels > 1 || _slices || self.block > 1)) {
+		[self chainDescriptor:t level:0 levels:_levels];
+		return;
+	}
 	if (_slices) {
 		[self arrayDescriptor:t level:0];
 		return;
@@ -3369,6 +3397,8 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	_mipTailStart = t->_mipTailStart;
 	_nativeMipChain = t->_nativeMipChain;
 	_firstNativeMip = t->_firstNativeMip + l;
+	_chainLevels = t->_chainLevels, _chainWidth = t->_chainWidth, _chainHeight = t->_chainHeight, _chainFirst = t->_chainFirst + l;
+	_chainAt = t->_chainAt + s * t->_levelSlice[l];
 	_vramTarget = t->_vramTarget;
 	_vram = t->_vram;         // a multisampled texture's samples (its only memory) and how many: without them a view of one had address 0 and
 	_samples = t->_samples;   // one sample, and Chess's (SceneKit's) read of its 4x MSAA image through a view faulted and hung the draw (issue 23)
@@ -3635,6 +3665,26 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	return YES;
 }
 
+// The levels of a texture of `wide` x `high` units laid out as the hardware's linear mip chain (AddrLib's Gfx12Lib::GetMipOffset): in each
+// slice the smallest level first and level 0 last, each level's sides halved and rounded up, its rows at 128 bytes in the room of rows at
+// 256. The bytes of them all. (Until 2026-12-23 each level had a T# of its own: only a draw's sample at an explicit LOD of a 2D texture
+// saw another than level 0, and a distant surface was never minified.)
+- (NSUInteger)chainLevels:(NSUInteger)slices wide:(NSUInteger)wide high:(NSUInteger)high width:(NSUInteger)width height:(NSUInteger)height
+{
+	NSUInteger at[16], total = 0;
+	for (NSUInteger l = _levels; l-- > 0;) {
+		const NSUInteger round = ((NSUInteger)1 << l) - 1, row = ((wide + round) >> l) * _fm->bpp;
+		at[l] = total;
+		_levelRow[l] = (row + 127) & ~(NSUInteger)127;
+		total += ((row + 255) & ~(NSUInteger)255) * ((high + round) >> l);
+	}
+	for (NSUInteger l = 0; l < _levels; l++)
+		_levelOffset[l] = at[l] - at[0], _levelSlice[l] = slices ? total : 0;
+	_rowBytes = _levelRow[0], _slicePitch = _levelSlice[0], _offset = at[0];
+	_chainLevels = _levels, _chainWidth = width, _chainHeight = height;
+	return total * MAX(slices, (NSUInteger)1);
+}
+
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLTextureDescriptor *)d
 {
 	if (!(self = [super init]))
@@ -3690,17 +3740,16 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	_levels = twoD || slices ? d.mipmapLevelCount : 1;
 	_levelRow[0] = _rowBytes;
 	_levelSlice[0] = _slicePitch;
-	for (NSUInteger l = 1; l < _levels; l++) {   // each level an image (or slices) of its own after the level before, 256-byte aligned
+	// A video plane that may keep its levels past the first in the card's memory (_mipTail): those after the first, not a chain
+	const BOOL video = twoD && _levels > 1 && !bc && bytes * 4 / 3 >= (8ull << 20) && d.storageMode == MTLStorageModeManaged &&
+	                   (d.pixelFormat == MTLPixelFormatR16Unorm || d.pixelFormat == MTLPixelFormatRG16Unorm) && [device mipPlanesKernel];
+	if (_levels > 1 && !video)
+		bytes = [self chainLevels:slices wide:wide high:high width:d.width height:d.height];
+	for (NSUInteger l = 1; l < _levels && video; l++) {   // each level an image of its own after the level before, 256-byte aligned
 		const NSUInteger w = unitsOf(MAX(d.width >> l, (NSUInteger)1), block), h = unitsOf(MAX(d.height >> l, (NSUInteger)1), block);
 		_levelOffset[l] = (bytes + 255) & ~(NSUInteger)255;
-		if (slices) {   // the pitches the hardware takes for an array of this size (as level 0's above)
-			_levelRow[l] = (w * _fm->bpp + 127) & ~(NSUInteger)127;
-			_levelSlice[l] = ((w * _fm->bpp + 255) & ~(NSUInteger)255) * h;
-			bytes = _levelOffset[l] + _levelSlice[l] * slices;
-		} else {
-			_levelRow[l] = bc ? (w * _fm->bpp + 127) & ~(NSUInteger)127 : (w * _fm->bpp + 255) & ~(NSUInteger)255;
-			bytes = _levelOffset[l] + _levelRow[l] * h;
-		}
+		_levelRow[l] = (w * _fm->bpp + 255) & ~(NSUInteger)255;
+		bytes = _levelOffset[l] + _levelRow[l] * h;
 	}
 	if (msaa) {   // 64KB_2D in whole 128x128 blocks (msaaSurface's), the colour block's pitch its width; drawn, cleared and resolved on the card
 		_samples = (uint32_t)d.sampleCount;
@@ -3732,8 +3781,6 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	} else {
 		const NSUInteger fullBytes = bytes;
 		_device = device;
-		const BOOL video = twoD && _levels > 1 && fullBytes >= (8ull << 20) && d.storageMode == MTLStorageModeManaged &&
-		                   (d.pixelFormat == MTLPixelFormatR16Unorm || d.pixelFormat == MTLPixelFormatRG16Unorm) && [device mipPlanesKernel];
 		const BOOL sampleOnly = (d.usage & ~MTLTextureUsagePixelFormatView) == MTLTextureUsageShaderRead;
 		if (!(video && sampleOnly && [self allocateNativeVideoMips:d])) {
 			if (video && !allocVram(device, fullBytes - _levelOffset[1], &_mipTail, YES)) {
@@ -4275,7 +4322,7 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 	[self wroteAll];
 	uint8_t *const base = self.bytes;
 	if (_memory.vram)
-		[self loadVramFrom:base to:base + _levelOffset[1]];
+		[self loadVramFrom:(uint8_t *)_memory.contents to:(uint8_t *)_memory.contents + _memory.length];
 	for (NSUInteger l = 1; l < _levels; l++) {
 		const NSUInteger w = MAX(_width >> l, (NSUInteger)1), h = MAX(_height >> l, (NSUInteger)1);
 		const NSUInteger pw = MAX(_width >> (l - 1), (NSUInteger)1), ph = MAX(_height >> (l - 1), (NSUInteger)1);
@@ -4289,11 +4336,11 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 				downsampleMipRow(dst + y * dstRow, src + 2 * y * srcRow, src + MIN(2 * y + 1, ph - 1) * srcRow, w, pw, bpp);
 		}
 	}
-	if (_memory.vram && _memory.length > _levelOffset[1]) {
-		const kern_return_t kr = [_memory writeVramAt:_levelOffset[1] from:base + _levelOffset[1] length:_memory.length - _levelOffset[1]];
+	if (_memory.vram) {
+		const kern_return_t kr = [_memory writeVramAt:0 from:_memory.contents length:_memory.length];
 		if (kr)
 			return rdna4Error(@"uploading generated mipmaps to VRAM", kr);
-		wrote(_memory.gpuAddress + _levelOffset[1], _memory.gpuAddress + _memory.length);
+		wrote(_memory.gpuAddress, _memory.gpuAddress + _memory.length);
 	}
 	return nil;
 }
@@ -7034,7 +7081,7 @@ RDNA4_ANSWER_MISSING
 @synthesize label;
 
 // As the PV host's (src/pvgpu.cpp stageTextures): Metal's address modes as the hardware's CLAMP_*, the filters, unnormalised coordinates.
-// ponytail: no anisotropy, LOD unclamped, border transparent black.
+// ponytail: border transparent black.
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLSamplerDescriptor *)d
 {
 	if (!(self = [super init]))
@@ -7043,8 +7090,12 @@ RDNA4_ANSWER_MISSING
 	_device = device;
 	_s[0] = clamp[d.sAddressMode & 7] | clamp[d.tAddressMode & 7] << 3 | clamp[d.rAddressMode & 7] << 6 | (d.normalizedCoordinates ? 0 : 1u << 15) |
 	        ((uint32_t)d.compareFunction & 7) << 12;   // DEPTH_COMPARE_FUNC: SQ_TEX_DEPTH_COMPARE has MTLCompareFunction's order (sample_compare)
-	_s[1] = 0xfffu << 13;
+	auto lod = [](float v) { return (uint32_t)(MAX(0.f, MIN(v, 4095 / 256.f)) * 256); };   // 4.8 fixed
+	_s[1] = lod(d.lodMinClamp) | lod(d.lodMaxClamp) << 13;
 	_s[2] = (uint32_t)(d.magFilter & 3) << 20 | (uint32_t)(d.minFilter & 3) << 22 | (uint32_t)(d.mipFilter & 3) << 26;
+	// maxAnisotropy as Mesa's ac_build_sampler_descriptor: MAX_ANISO_RATIO its log2, ANISO_THRESHOLD, ANISO_BIAS, the XY filters' ANISO_* kind
+	if (const uint32_t ratio = d.maxAnisotropy > 1 ? 31 - __builtin_clz((uint32_t)MIN(d.maxAnisotropy, (NSUInteger)16)) : 0)
+		_s[0] |= ratio << 9 | ratio >> 1 << 16 | ratio << 21, _s[2] |= 2u << 20 | 2u << 22;
 	_s[3] = 0;
 	return self;
 }

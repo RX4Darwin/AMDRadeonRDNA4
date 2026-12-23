@@ -758,10 +758,10 @@ static Constant *airSampler(LLVMContext &ctx, uint64_t st) {
 	static const uint32_t compare[16] = {0, 1, 3, 4, 6, 2, 5, 7, 0};
 	const uint32_t aniso = ((st >> 19) & 31) / 2 + 1, ratio = aniso >= 16 ? 4 : aniso >= 8 ? 3 : aniso >= 4 ? 2 : aniso >= 2 ? 1 : 0;
 	const uint32_t w[4] = {
-		clamp[st & 3] | clamp[(st >> 3) & 3] << 3 | clamp[(st >> 6) & 3] << 6 | ratio << 9 | compare[(st >> 16) & 15] << 12 |
+		clamp[st & 3] | clamp[(st >> 3) & 3] << 3 | clamp[(st >> 6) & 3] << 6 | ratio << 9 | ratio >> 1 << 16 | ratio << 21 | compare[(st >> 16) & 15] << 12 |
 			uint32_t((st >> 15) & 1) << 15,
 		lod48(uint16_t(st >> 24)) | lod48(uint16_t(st >> 40)) << 13,
-		uint32_t((st >> 9) & 1) << 20 | uint32_t((st >> 11) & 1) << 22 | uint32_t((st >> 13) & 3) << 26,
+		uint32_t((st >> 9) & 1) << 20 | uint32_t((st >> 11) & 1) << 22 | uint32_t((st >> 13) & 3) << 26 | (ratio ? 2u << 20 | 2u << 22 : 0),   // XY filters ANISO_*
 		uint32_t((st >> 56) & 3) << 30};   // BORDER_COLOR_TYPE: 0 transparent black, 1 opaque black, 2 opaque white
 	Type *i32 = Type::getInt32Ty(ctx);
 	return ConstantVector::get({ConstantInt::get(i32, w[0]), ConstantInt::get(i32, w[1]), ConstantInt::get(i32, w[2]), ConstantInt::get(i32, w[3])});
@@ -1889,8 +1889,8 @@ static std::string legalize(Function &k) {
 			}
 			// a multisampled texture's (get_width_texture_2d_ms) has no LOD: level 0
 			Value *lod = c->arg_size() > 1 ? c->getArgOperand(1) : b.getInt32(0);
-			// A native 2D mip view carries the root extent and its first visible level.
-			if (name.ends_with("_texture_2d"))
+			// A T# of a mip chain carries the root's size and its first visible level (0 in every other).
+			if (name != "get_depth_texture_3d")
 				lod = b.CreateAdd(lod, b.CreateAnd(b.CreateLShr(b.CreateExtractElement(t, 1), 25), 31));
 			r = b.CreateIntrinsic(Intrinsic::umax, {b.getInt32Ty()}, {b.CreateLShr(b.CreateAdd(size, b.getInt32(1)), lod), b.getInt32(1)});
 		} else if (name.starts_with("get_num_mip_levels_")) {
@@ -1905,7 +1905,7 @@ static std::string legalize(Function &k) {
 					before = base;
 				}
 			}
-			if (name.ends_with("_texture_2d")) {
+			{
 				Value *t = descriptor(c->getArgOperand(0), 8);
 				Value *first = b.CreateAnd(b.CreateLShr(b.CreateExtractElement(t, 1), 25), 31);
 				Value *last = b.CreateAnd(b.CreateLShr(b.CreateExtractElement(t, 3), 15), 31);
