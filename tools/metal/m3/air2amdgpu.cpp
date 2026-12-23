@@ -4373,19 +4373,31 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 		size[d] = kernel->getArg(nBuffers + d);
 		grid[d] = kernel->getArg(nBuffers + 3 + d);
 		groups[d] = b.CreateUDiv(b.CreateAdd(grid[d], b.CreateSub(size[d], b.getInt32(1))), size[d]);   // whole and partial groups
+		group[d] = rawGroup[d];
 	}
 	// The hardware's workgroup id is 16 bits in Y and Z (DISPATCH_DIRECT counts too, 65535 at most), Metal's threadgroup grids are not (ggml's
 	// cpy: one group per row in Y, 524281 of them). The host folds the excess into X: it launches gx * ny * nz groups in X (ny, nz = the
 	// 65535-chunks of Y and Z) and min(gy, 65535) x min(gz, 65535) in Y and Z (foldGroups in RDNA4MTLDevice.mm); here the id is unfolded.
-	// Without a fold X < gx, the quotient is 0 and nothing changes.
+	// Only for a grid of more than 65535 threads in Y or Z, the only ones that can have so many groups: the divisions, in every wave of every
+	// kernel, were most of a small one's instructions (a one-line copy: 150 of 180, 2026-12-23).
 	{
+		BasicBlock *entry = b.GetInsertBlock(), *folded = BasicBlock::Create(ctx, "folded", kernel), *unfolded = BasicBlock::Create(ctx, "unfolded", kernel);
+		b.CreateCondBr(b.CreateICmpUGT(b.CreateBinaryIntrinsic(Intrinsic::umax, grid[1], grid[2]), b.getInt32(65535)), folded, unfolded);
+		b.SetInsertPoint(folded);
 		Value *one = b.getInt32(1), *lim = b.getInt32(65535);
 		auto chunks = [&](Value *g) { return b.CreateBinaryIntrinsic(Intrinsic::umax, b.CreateUDiv(b.CreateAdd(g, b.getInt32(65534)), lim), one); };
-		Value *gx = b.CreateBinaryIntrinsic(Intrinsic::umax, groups[0], one), *ny = chunks(groups[1]);
+		auto whole = [&](unsigned d) { return b.CreateUDiv(b.CreateAdd(grid[d], b.CreateSub(size[d], one)), size[d]); };
+		Value *gx = b.CreateBinaryIntrinsic(Intrinsic::umax, whole(0), one), *ny = chunks(whole(1));
 		Value *t = b.CreateUDiv(rawGroup[0], gx);
-		group[0] = b.CreateSub(rawGroup[0], b.CreateMul(t, gx));
-		group[1] = b.CreateAdd(rawGroup[1], b.CreateMul(b.CreateURem(t, ny), lim));
-		group[2] = b.CreateAdd(rawGroup[2], b.CreateMul(b.CreateUDiv(t, ny), lim));
+		Value *id[3] = {b.CreateSub(rawGroup[0], b.CreateMul(t, gx)), b.CreateAdd(rawGroup[1], b.CreateMul(b.CreateURem(t, ny), lim)),
+		                b.CreateAdd(rawGroup[2], b.CreateMul(b.CreateUDiv(t, ny), lim))};
+		b.CreateBr(unfolded);
+		b.SetInsertPoint(unfolded);
+		for (unsigned d = 0; d < 3; d++) {
+			PHINode *which = b.CreatePHI(b.getInt32Ty(), 2);
+			which->addIncoming(rawGroup[d], entry), which->addIncoming(id[d], folded);
+			group[d] = which;
+		}
 	}
 	for (unsigned d = 0; d < 3; d++) {
 		Value *first = b.CreateMul(group[d], size[d]);
