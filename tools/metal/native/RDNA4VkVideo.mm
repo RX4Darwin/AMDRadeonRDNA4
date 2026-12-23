@@ -107,7 +107,7 @@ bool initLocked() {
 #undef LOAD_INSTANCE
 	uint32_t n = 1;
 	if (vk.vkEnumeratePhysicalDevices(vk.instance, &n, &vk.gpu) < 0 || !n) {
-		VKV_LOG("no device");
+		VKV_LOG("no device (the kext serves 3 Vulkan clients at a time, in all processes: a fourth is refused after 2 s)");
 		teardownLocked();
 		return false;
 	}

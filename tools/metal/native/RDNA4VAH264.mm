@@ -4,6 +4,7 @@
 // them from the same structures (AvdUveAvcHeaderEncode::encodeSPS / encodePPS in AMDRadeonVADriver2), and the picture goes to the
 // shared H.264 decoder (RDNA4H264Decoder.mm).
 #include "RDNA4H264Decoder.h"
+#include "RDNA4VASlices.h"
 #include "RDNA4VkVideo.h"
 
 #include <algorithm>
@@ -206,32 +207,10 @@ bool h264VaDecode(void *decoder, const uint8_t *data, const uint8_t *bitstream, 
 		LOG("parameter sets not taken");
 		return false;
 	}
-	// The slices: their count at +0x278; +0x288 -> two arrays of pointers, the parsed slice headers from +0, from +0x800 each
-	// slice's {size with its start code, header bits} (a four-slice picture: four of each). Their data one after another from the
-	// buffer's start, each behind its start code.
-	const uint64_t slices = readWord(data, 0x288);
-	const int32_t count = word(data, 0x278);
-	std::vector<const uint8_t *> nals;
-	std::vector<size_t> sizes;
-	size_t at = 0;
-	for (int32_t k = 0; slices && k < count && k < 256; k++) {
-		uint64_t info = 0;
-		uint32_t bytes = 0;
-		if (!readIn(slices + 0x800 + 8 * uint64_t(k), &info, 8) || !readIn(info, &bytes, 4) || bytes <= 4 || at + bytes > bitstreamBytes)
-			break;
-		const uint8_t *nal = bitstream + at;
-		size_t skip = 0;   // (its start code: 00 00 01 or 00 00 00 01)
-		while (skip < 4 && nal[skip] == 0)
-			skip++;
-		if (skip >= 2 && nal[skip] == 1) {
-			nals.push_back(nal + skip + 1);
-			sizes.push_back(bytes - skip - 1);
-		}
-		at += bytes;
-	}
-	if (nals.empty()) {
-		LOG("no slices found");
+	const va::Slices slices = va::findSlices(data, bitstream, bitstreamBytes, readIn);
+	if (slices.why[0])   // (the slices before it are decoded all the same)
+		LOG("%{public}s; %zu taken", slices.why, slices.nals.size());
+	if (slices.nals.empty())
 		return false;
-	}
-	return d->decode(nals.data(), sizes.data(), nals.size(), surface) == h264::Decoder::ok;
+	return d->decode(slices.nals.data(), slices.sizes.data(), slices.nals.size(), surface) == h264::Decoder::ok;
 }
