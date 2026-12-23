@@ -371,6 +371,103 @@ int modeRow(const Edid::DetailedTiming &t) {
 	return -1;
 }
 
+// Whether the values that change with the mode can be worked out for a timing the table lacks: the boot display's table only (pipe 0 on
+// the first DisplayPort connector, beside a second 3840x2160@60), in the range the rule below was compared with Linux in.
+bool ruled(const Edid::DetailedTiming &t) {
+	const Config &c = cur->config;
+
+	return c.pipe == 0 && c.hpd == 1 && c.dp && isUhd(c) && !c.y420 && cur->nregs && !t.interlaced && t.hActive >= 640 &&
+	       t.hActive <= kUhdWidth && t.vActive >= 480 && t.vActive <= 2160 && t.hBlank >= 40 && t.vBlank >= 10 && t.vSyncOffset &&
+	       t.vBlank > t.vSyncOffset + t.vSyncWidth && t.pixelClockKHz >= 25000 && t.pixelClockKHz <= 1080000;
+}
+
+// The value Linux (DML 2.1 for DCN 4.01, dml2_core_dcn4_calcs.c, and the register code after it) comes to for register `dword` in the mode
+// `t`, or `lit`, the plan mode's, for one that is not of those. In whole numbers: the kext has no floating point. The same as Linux's
+// in every one of 20000 random timings (tools/gen/pipegen/checkrule.py) and in the table's own rows (test/atomdump.cpp).
+uint32_t ruleValue(const Edid::DetailedTiming &t, uint32_t dword, uint32_t lit) {
+	constexpr uint64_t kUp = 0xffff583a;   // 0.99999 in 32.32: Linux's math_ceil2 is (int)(x + 0.99999)
+	constexpr uint64_t kRefKHz = 50000, kVcoKHz = 4500000, kOtherKHz = 533250;   // the DCHUB's reference; the other display in the table
+	const uint64_t clk = t.pixelClockKHz, ht = t.hTotal(), vt = t.vTotal(), top = clk > kOtherKHz ? clk : kOtherKHz;
+	const uint32_t toBlank = static_cast<uint32_t>(vt) - t.vSyncOffset;   // the OTG counts from the front porch's end
+
+	// Linux's clocks for the two displays, kHz: DISPCLK (a pixel a cycle, 1 % and the 0.38 % downspread more) and DPPCLK's reference are the
+	// oscillator over quarters, DPPCLK 255ths of its reference, the deep-sleep DCFCLK from what the two planes read.
+	const uint64_t disp = kVcoKHz * 4 / (kVcoKHz * 4 * 1000000 / (top * 1013838));
+	const uint64_t ref = kVcoKHz * 4 / (kVcoKHz * 4 * 10000 / (top * 10038));
+	const uint64_t dpp = ref * ((clk * 10038 * 255 * 10 + 99999 * ref) / (100000 * ref)) / 255;
+	const uint64_t deepRead = 115 * (kOtherKHz * 96 / 100 * ht + clk * t.hActive) / (1600 * ht), deepTop = 115 * top / 1600;
+	const uint64_t deep = deepRead > deepTop ? deepRead : deepTop;
+	const auto pixels = [clk](uint64_t cycles, uint64_t kHz) { return ((cycles * clk) << 32) / kHz; };   // 32.32
+	const uint64_t repeaters = pixels(16, dpp) + pixels(24, disp);
+	const uint64_t width = (pixels(14, deep) + pixels(12, dpp) + repeaters + kUp) >> 32, offset = (ht + 3) / 4;
+	const uint64_t slow = pixels(150, dpp), fast = repeaters + pixels(20, deep) + pixels(10, dpp);
+	const uint64_t ready = ((slow > fast ? slow : fast) + kUp) >> 32;
+
+	switch (dword) {
+	case 0x0530:   // VTG0_CONTROL
+		return 0x80000000 | toBlank << 16 | (t.vSyncOffset > 2 ? t.vSyncOffset - 2u : 0);
+	case 0x1b85:   // OTG0_OTG_VSTARTUP_PARAM
+		return t.vBlank - 1u;
+	case 0x1b86:   // OTG0_OTG_VUPDATE_PARAM
+		return static_cast<uint32_t>(width << 16 | offset);
+	case 0x1b87:   // OTG0_OTG_VREADY_PARAM
+		return static_cast<uint32_t>(ready);
+	case 0x1b9f: {   // OTG0_OTG_PSTATE_REGISTER: the memory clock change's watermark, 417.3633 us, in lines
+		const uint64_t lines = (4173633 * clk + 9999900 * ht) / (10000000 * ht);
+		return static_cast<uint32_t>(lines < vt - 1 ? lines : vt - 1);
+	}
+	case 0x1b2e:   // OTG0_OTG_H_TIMING_CNTL: H_TIMING_DIV_MODE_MANUAL
+		return (t.hActive | t.hBlank | t.hSyncOffset | t.hSyncWidth) & 1 ? 0x100 : 0;
+	case 0x1b63:   // OTG0_OTG_VERTICAL_INTERRUPT2_POSITION
+		return t.vBlank - t.vSyncOffset + 1u;
+	case 0x04bb: {   // DCHUBBUB_DET0_CTRL: its share of 1280 KiB by the pixel clock, in 64 KiB
+		const uint64_t segments = 1280 * clk / (clk + kOtherKHz) / 64;
+		return static_cast<uint32_t>(segments > 2 ? segments : 2);
+	}
+	case 0x05f4:   // HUBP0_DCHUBP_CNTL: HUBP_VREADY_AT_OR_AFTER_VSYNC (hubp401_vready_at_or_After_vsync)
+		return t.vBlank - 1u - static_cast<uint32_t>((width + ready + offset) / ht) <= t.vBlank - static_cast<uint32_t>(t.vSyncOffset) ? 0x100 : 0;
+	case 0x063c:   // HUBPREQ0_BLANK_OFFSET_1
+		return 4 * (toBlank + 1);
+	case 0x063d:   // HUBPREQ0_DST_DIMENSIONS
+		return static_cast<uint32_t>(ht * kRefKHz * 256 / clk);
+	case 0x063e:   // HUBPREQ0_DST_AFTER_SCALER: 97 cycles in the DPP and 125 after it
+		return static_cast<uint32_t>(((pixels(97, dpp) + pixels(125, disp) + (1ull << 31)) >> 32) * kRefKHz / clk);
+	case 0x0654:   // HUBPREQ0_REF_FREQ_TO_PIX_FREQ
+		return static_cast<uint32_t>((kRefKHz << 19) / clk);
+	case 0x0652:   // HUBPREQ0_PER_LINE_DELIVERY, _PRE: whole 64-pixel requests and one more, on the 3840-pixel surface
+	case 0x0651: {
+		const uint64_t swath = (t.hActive - 1u) / 64 * 64 + 128;
+		return static_cast<uint32_t>((swath < kUhdWidth ? swath : kUhdWidth) * kRefKHz / clk);
+	}
+	case 0x0621:   // HUBPREQ0_DCN_TTU_QOS_WM: four lines
+		return static_cast<uint32_t>(4 * ht * kRefKHz / clk) << 16;
+	case 0x0623:   // HUBPREQ0_DCN_SURF0_TTU_CNTL0, 1
+		return 0x08000000 | static_cast<uint32_t>((kRefKHz << 16) / clk);
+	case 0x0624:
+		return static_cast<uint32_t>((kRefKHz << 16) / clk);
+	case 0x0622: {   // HUBPREQ0_DCN_GLOBAL_TTU_CNTL: 20.147829 us, 54 more where the blanking has room for stutter's exit
+		const uint64_t base = t.vBlank * ht * 1000 > 162 * clk ? 370739145 : 100739145;
+		return 0xe0000000 | static_cast<uint32_t>((120000000000ull + base * deep) / (100000 * deep));
+	}
+	case 0x05ef:   // HUBP0_DCSURF_SEC_VIEWPORT_DIMENSION, PRI_VIEWPORT_DIMENSION_C, SEC_VIEWPORT_DIMENSION_C
+	case 0x05ed:
+	case 0x05f1:
+		return static_cast<uint32_t>(t.vActive) << 16 | t.hActive;
+	default:
+		return lit;
+	}
+}
+
+// What register `i` of the table gets in the mode `t`: its row's value, else the rule's, else the mode's the pipe was lit in (row 0).
+uint32_t modeValue(const Edid::DetailedTiming &t, size_t i) {
+	const int row = modeRow(t);
+
+	if (row >= 0 || !ruled(t))
+		return cur->values[(row < 0 ? 0 : row) * cur->nregs + i];
+
+	return ruleValue(t, cur->regs[i].dword, cur->values[i]);
+}
+
 // The words of the AVI infoframe (version 2, 13 bytes) that depend on the
 // timing, as amdgpu's set_avi_info_frame fills them for 8 bpc full-range RGB,
 // or YCbCr 4:2:0 (Y = 3, BT.709 colorimetry, no RGB quantization range):
@@ -456,7 +553,24 @@ bool hasDpTable(uint8_t hpd) {
 	return false;
 }
 
-bool modeKnown(const Edid::DetailedTiming &t) { return modeRow(t) >= 0; }
+bool modeKnown(const Edid::DetailedTiming &t) { return modeRow(t) >= 0 || ruled(t); }
+
+// Row 0 is left out: beside a display of the same timing Linux runs the two in step and counts on that (HUBPREQ0_DCN_GLOBAL_TTU_CNTL).
+size_t ruleMismatches(size_t &rows) {
+	size_t wrong = 0;
+
+	rows = 0;
+	for (size_t row = 1; row < cur->nmodes; row++) {
+		if (!ruled(cur->timings[row]))
+			continue;
+		rows++;
+		for (size_t i = 0; i < cur->nregs; i++)
+			if (cur->regs[i].who != 'M')
+				wrong += ruleValue(cur->timings[row], cur->regs[i].dword, ~cur->values[row * cur->nregs + i]) != cur->values[row * cur->nregs + i];
+	}
+
+	return wrong;
+}
 
 const Edid::DetailedTiming *knownModes(size_t &count) {
 	count = cur->nmodes;
@@ -465,24 +579,22 @@ const Edid::DetailedTiming *knownModes(size_t &count) {
 
 uint32_t modeDetSegments(const Edid::DetailedTiming &to) {
 	const Config &c = cur->config;
-	const int row = modeRow(to);
 	for (size_t i = 0; i < cur->nregs; i++)
 		if (cur->regs[i].seg == c.detSeg && cur->regs[i].dword == c.detCtrl[c.pipe])
-			return cur->values[(row < 0 ? 0 : row) * cur->nregs + i] & 0x1f;
+			return modeValue(to, i) & 0x1f;
 	return c.detSegments;   // the same in every mode
 }
 
 size_t modeSteps(const Edid::DetailedTiming &to, ModeSet::Step *out, size_t cap, ModeRegs which) {
-	const int row = modeRow(to);
-	if (row < 0 && which == ModeRegs::All)
+	const bool known = modeKnown(to);
+	if (modeRow(to) < 0 && which == ModeRegs::All)
 		return 0;
 	size_t n = 0;
 	for (size_t i = 0; i < cur->nregs && n < cap; i++) {
 		const ModeReg &r = cur->regs[i];
-		// Row 0 is the mode the pipe was lit in.
-		if (which == ModeRegs::All || r.who == 'D' || (r.who == 'S' && row >= 0)) {
+		if (which == ModeRegs::All || r.who == 'D' || (r.who == 'S' && known)) {
 			const uint32_t mask = which == ModeRegs::All ? r.mask : applyMask(r);
-			const uint32_t value = cur->values[(row < 0 ? 0 : row) * cur->nregs + i];
+			const uint32_t value = modeValue(to, i);
 			out[n++] = ModeSet::Step { ModeSet::Op::Update, r.seg, false, r.dword, mask, value & mask, 0, r.name };
 		}
 	}
