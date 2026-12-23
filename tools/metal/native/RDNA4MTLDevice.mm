@@ -944,16 +944,19 @@ static uint64_t vmRegionObjectId(const void *ptr, uint64_t bytes)
 	mach_vm_address_t addr = (mach_vm_address_t)(uintptr_t)ptr;
 	mach_vm_size_t size = 0;
 	natural_t depth = 1;
-	vm_region_submap_info_data_64_t info = {};
+	// The short flavor: the full one counts the region's resident pages and, with a big mapping in the process (a model file, a large
+	// heap), one call took 230 us against 1.4 us (8 GiB resident, macOS 26.7). Its object_id is the low 32 bits of object_id_full: the
+	// same for one VM object, another after the range is unmapped and mapped again, which is all the import cache compares.
+	vm_region_submap_short_info_data_64_t info = {};
 	for (int tries = 0; tries < 8; tries++) {
-		mach_msg_type_number_t count = VM_REGION_SUBMAP_INFO_COUNT_64;
+		mach_msg_type_number_t count = VM_REGION_SUBMAP_SHORT_INFO_COUNT_64;
 		const kern_return_t kr = mach_vm_region_recurse(mach_task_self(), &addr, &size, &depth,
 		                                                (vm_region_recurse_info_t)&info, &count);
 		if (kr != KERN_SUCCESS)
 			return 0;
 		if (!info.is_submap) {
 			const mach_vm_address_t start = (mach_vm_address_t)(uintptr_t)ptr;
-			return (addr <= start && bytes <= size && start - addr <= size - bytes) ? info.object_id_full : 0;
+			return (addr <= start && bytes <= size && start - addr <= size - bytes) ? (uint64_t)info.object_id : 0;
 		}
 		depth++;
 	}
