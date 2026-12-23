@@ -1806,7 +1806,8 @@ static std::string legalize(Function &k) {
 				texel = b.CreateFPTrunc(texel, FixedVectorType::get(b.getHalfTy(), 4));
 			r = wrapTexel(texel);   // {texel, i8 0}
 		} else if (tex.starts_with("atomic_fetch_") && tex.contains("_explicit_texture_2d.")) {
-			// atomic_fetch_<op>_explicit_texture_2d.{u,s}.v4i32 (texture, uint2 coord, uint4 value, i32 order, i32 scope): the old texel in x
+			// atomic_fetch_<op>_explicit_texture_2d.{u,s}.v4i32 (texture, uint2 coord, int2 offset, uint4 value, i32 order, i32 scope): the old texel in x;
+			// an older form is without the offset
 			// (vkQuake's depth pyramid ORs into an R32Uint image); the image atomic on .x, relaxed as Metal's texture atomics are
 			static const std::map<std::string, Intrinsic::ID> ops = {
 				{"or", Intrinsic::amdgcn_image_atomic_or_2d}, {"and", Intrinsic::amdgcn_image_atomic_and_2d},
@@ -1827,7 +1828,12 @@ static std::string legalize(Function &k) {
 			Value *t = descriptor(c->getArgOperand(0), 8), *xy = c->getArgOperand(1);
 			Value *x = b.CreateZExtOrTrunc(b.CreateExtractElement(xy, uint64_t(0)), b.getInt32Ty());
 			Value *y = b.CreateZExtOrTrunc(b.CreateExtractElement(xy, 1), b.getInt32Ty());
-			Value *value = b.CreateExtractElement(c->getArgOperand(2), uint64_t(0));
+			const unsigned valueAt = c->arg_size() >= 6 ? 3 : 2;
+			if (valueAt == 3) {
+				x = b.CreateAdd(x, b.CreateSExtOrTrunc(b.CreateExtractElement(c->getArgOperand(2), uint64_t(0)), b.getInt32Ty()));
+				y = b.CreateAdd(y, b.CreateSExtOrTrunc(b.CreateExtractElement(c->getArgOperand(2), 1), b.getInt32Ty()));
+			}
+			Value *value = b.CreateExtractElement(c->getArgOperand(valueAt), uint64_t(0));
 			Value *old = b.CreateIntrinsic(op, {b.getInt32Ty(), b.getInt32Ty(), t->getType()},
 			                               {value, x, y, t, b.getInt32(0), b.getInt32(0)});
 			r = b.CreateInsertElement(PoisonValue::get(vt), old, uint64_t(0));
@@ -2065,8 +2071,24 @@ static std::string legalize(Function &k) {
 			} else if (name.starts_with("store.")) {
 				Value *v = c->getArgOperand(1);
 				b.CreateAlignedStore(v, c->getArgOperand(0), Align(v->getType()->getPrimitiveSizeInBits() / 8))->setAtomic(AtomicOrdering::Monotonic, scope);
+			} else if (name.starts_with("cmpxchg.")) {
+				// cmpxchg.{weak,strong}.<type> (pointer, pointer to the expected value, desired, order on success, on failure, scope, volatile):
+				// the old value back (Metal's header compares it with what it expected) and written to *expected, as a failed one does; after a
+				// success it is what was there. Strong for both; atomic<float> as its bits.
+				Type *t = c->getType();
+				if (c->arg_size() < 3 || !(t->isIntegerTy(32) || t->isIntegerTy(64) || t->isFloatTy()))
+					return f->getName().str() + " is not supported yet";
+				Type *bits = t->isFloatTy() ? b.getInt32Ty() : t;
+				const Align align(t->getPrimitiveSizeInBits() / 8);
+				Value *want = b.CreateAlignedLoad(bits, c->getArgOperand(1), align);
+				Value *pair = b.CreateAtomicCmpXchg(c->getArgOperand(0), want, b.CreateBitCast(c->getArgOperand(2), bits), MaybeAlign(),
+				                                    AtomicOrdering::Monotonic, AtomicOrdering::Monotonic, scope);
+				r = b.CreateBitCast(b.CreateExtractValue(pair, 0), t);
+				b.CreateAlignedStore(r, c->getArgOperand(1), align);
 			} else {
 				auto it = rmw.find(name.rsplit('.').first.str());   // "add.u" -> "add"/"min.u"
+				if (c->getType()->isFloatingPointTy() && (name.starts_with("min.") || name.starts_with("max.")))   // (min.f32: no sign in the name)
+					it = rmw.find(name.starts_with("min.") ? "min.s" : "max.s");
 				if (it == rmw.end())
 					it = rmw.find(name.rsplit('.').first.rsplit('.').first.str());
 				if (it == rmw.end())
