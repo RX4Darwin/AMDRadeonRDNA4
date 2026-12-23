@@ -931,6 +931,20 @@ static uint32_t lod48(uint16_t half) {   // a half's value as gfx12's 4.8 fixed 
 	const double v = (1.0 + m / 1024.0) * double(1u << e) / 32768.0;
 	return v >= 15.996 ? 0xfff : static_cast<uint32_t>(v * 256 + 0.5);
 }
+
+// An explicit LOD as the sampler `sm` (its S#) takes it, for levels each sampled as an image of its own, where the hardware's clamps and mip
+// filter see one level: clamped to MIN_LOD and MAX_LOD (word 1, [12:0] and [25:13], in 256ths), then rounded for a nearest mip filter
+// (word 2, [27:26]: 1). ponytail: without a mip filter it keeps its level, as before
+static Value *samplerLod(IRBuilder<> &b, Value *sm, Value *lod) {
+	Type *ft = b.getFloatTy();
+	auto clamp = [&](unsigned shift) {
+		Value *bits = b.CreateAnd(b.CreateLShr(b.CreateExtractElement(sm, uint64_t(1)), shift), b.getInt32(0x1fff));
+		return b.CreateFMul(b.CreateUIToFP(bits, ft), ConstantFP::get(ft, 1.0 / 256));
+	};
+	lod = b.CreateBinaryIntrinsic(Intrinsic::minnum, b.CreateBinaryIntrinsic(Intrinsic::maxnum, lod, clamp(0)), clamp(13));
+	Value *filter = b.CreateAnd(b.CreateLShr(b.CreateExtractElement(sm, uint64_t(2)), 26), b.getInt32(3));
+	return b.CreateSelect(b.CreateICmpEQ(filter, b.getInt32(1)), b.CreateUnaryIntrinsic(Intrinsic::floor, b.CreateFAdd(lod, ConstantFP::get(ft, 0.5))), lod);
+}
 static Constant *airSampler(LLVMContext &ctx, uint64_t st) {
 	static const uint32_t clamp[4] = {6, 2, 0, 1};   // zero -> CLAMP_BORDER, edge -> CLAMP_LAST_TEXEL, repeat -> WRAP, mirror -> MIRROR
 	// less, less_equal, greater, greater_equal, equal, not_equal, always, never -> SQ_TEX_DEPTH_COMPARE
@@ -1441,7 +1455,7 @@ static std::string legalize(Function &k) {
 			return got;
 		};
 		// An explicit LOD sampled as levels floor(lod) and the next, each at its level 0, blended by the LOD's fraction (a linear mip filter).
-		// ponytail: always blended (a nearest mip filter too), the sampler's LOD clamps ignored.
+		// The callers give the LOD as the sampler takes it (samplerLod).
 		auto sampleLevels = [&](Value *lod, function_ref<Value *(Value *)> sampleAt) {
 			Type *ft = b.getFloatTy();
 			Value *l = b.CreateBinaryIntrinsic(Intrinsic::minnum, b.CreateBinaryIntrinsic(Intrinsic::maxnum, lod, ConstantFP::get(ft, 0.0)),
@@ -1562,7 +1576,7 @@ static std::string legalize(Function &k) {
 				if (mode == 2 && !cube && drawStage) {
 					// An explicit LOD in a draw's shader (WindowServer's glass blurs each level from the one before, Tahoe); kernels'
 					// explicit LODs read level 0 as before
-					texel = sampleLevels(value, [&](Value *level) -> Value * {
+					texel = sampleLevels(samplerLod(b, sm, value), [&](Value *level) -> Value * {
 						Value *lt = levelDescriptor(c->getArgOperand(0), level);
 						SmallVector<Value *, 10> la = {b.getInt32(15)};
 						if (packed)
@@ -1747,7 +1761,7 @@ static std::string legalize(Function &k) {
 			types.append({t->getType(), sm->getType()});
 			args.append({t, sm, b.getFalse(), b.getInt32(0), b.getInt32(0)});
 			// an explicit LOD in a draw's shader: the cube's levels as the 2D case's (MetalGraphicsPlayground's prefiltered environment)
-			Value *texel = mode == 2 && drawStage ? sampleLevels(value, [&](Value *level) -> Value * {
+			Value *texel = mode == 2 && drawStage ? sampleLevels(samplerLod(b, sm, value), [&](Value *level) -> Value * {
 				Value *lt = levelDescriptor(c->getArgOperand(0), level);
 				return b.CreateIntrinsic(ids[3], {v4f, ft, lt->getType(), sm->getType()},
 				                         {b.getInt32(15), sc, tc, face, lt, sm, b.getFalse(), b.getInt32(0), b.getInt32(0)});

@@ -7345,6 +7345,7 @@ RDNA4_ANSWER_MISSING
 @interface RDNA4MTLSamplerState : NSObject <MTLSamplerState>
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLSamplerDescriptor *)d;
 @property (readonly) const uint32_t *words;   // its S# (SQ_IMG_SAMP_WORD0-3)
+- (instancetype)initWithSampler:(RDNA4MTLSamplerState *)s lodMinClamp:(float)lo lodMaxClamp:(float)hi;   // the same with other LOD clamps
 @end
 
 @implementation RDNA4MTLSamplerState {
@@ -7355,7 +7356,20 @@ RDNA4_ANSWER_MISSING
 @synthesize label;
 
 // As the PV host's (src/pvgpu.cpp stageTextures): Metal's address modes as the hardware's CLAMP_*, the filters, unnormalised coordinates.
-// ponytail: border transparent black.
+static uint32_t lodClamps(float lo, float hi)   // word 1: MIN_LOD [12:0], MAX_LOD [25:13], in 256ths
+{
+	auto lod = [](float v) { return (uint32_t)(MAX(0.f, MIN(v, 4095 / 256.f)) * 256); };
+	return lod(lo) | lod(hi) << 13;
+}
+- (instancetype)initWithSampler:(RDNA4MTLSamplerState *)s lodMinClamp:(float)lo lodMaxClamp:(float)hi
+{
+	if (!(self = [super init]))
+		return nil;
+	_device = s->_device, label = s.label;
+	memcpy(_s, s->_s, sizeof _s);
+	_s[1] = (_s[1] & ~0x3ffffffu) | lodClamps(lo, hi);
+	return self;
+}
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLSamplerDescriptor *)d
 {
 	if (!(self = [super init]))
@@ -7364,13 +7378,15 @@ RDNA4_ANSWER_MISSING
 	_device = device;
 	_s[0] = clamp[d.sAddressMode & 7] | clamp[d.tAddressMode & 7] << 3 | clamp[d.rAddressMode & 7] << 6 | (d.normalizedCoordinates ? 0 : 1u << 15) |
 	        ((uint32_t)d.compareFunction & 7) << 12;   // DEPTH_COMPARE_FUNC: SQ_TEX_DEPTH_COMPARE has MTLCompareFunction's order (sample_compare)
-	auto lod = [](float v) { return (uint32_t)(MAX(0.f, MIN(v, 4095 / 256.f)) * 256); };   // 4.8 fixed
-	_s[1] = lod(d.lodMinClamp) | lod(d.lodMaxClamp) << 13;
+	_s[1] = lodClamps(d.lodMinClamp, d.lodMaxClamp);
 	_s[2] = (uint32_t)(d.magFilter & 3) << 20 | (uint32_t)(d.minFilter & 3) << 22 | (uint32_t)(d.mipFilter & 3) << 26;
 	// maxAnisotropy as Mesa's ac_build_sampler_descriptor: MAX_ANISO_RATIO its log2, ANISO_THRESHOLD, ANISO_BIAS, the XY filters' ANISO_* kind
 	if (const uint32_t ratio = d.maxAnisotropy > 1 ? 31 - __builtin_clz((uint32_t)MIN(d.maxAnisotropy, (NSUInteger)16)) : 0)
 		_s[0] |= ratio << 9 | ratio >> 1 << 16 | ratio << 21, _s[2] |= 2u << 20 | 2u << 22;
-	_s[3] = 0;
+	// BORDER_COLOR_TYPE: transparent black, opaque black, opaque white, as MTLSamplerBorderColor; clamp to zero is the border's too, always the first
+	const BOOL border = d.sAddressMode == MTLSamplerAddressModeClampToBorderColor || d.tAddressMode == MTLSamplerAddressModeClampToBorderColor ||
+	                    d.rAddressMode == MTLSamplerAddressModeClampToBorderColor;
+	_s[3] = border ? (uint32_t)(d.borderColor & 3) << 30 : 0;
 	return self;
 }
 
@@ -7388,6 +7404,11 @@ RDNA4_ANSWER_MISSING
 
 RDNA4_ANSWER_MISSING
 @end
+// A sampler with the LOD clamps given beside it, in place of its own
+static id<MTLSamplerState> clampedSampler(id<MTLSamplerState> s, float lo, float hi)
+{
+	return [(id)s isKindOfClass:[RDNA4MTLSamplerState class]] ? [[RDNA4MTLSamplerState alloc] initWithSampler:(RDNA4MTLSamplerState *)s lodMinClamp:lo lodMaxClamp:hi] : s;
+}
 
 // An argument buffer's encoder (MoltenVK's descriptor sets: it makes them whatever tier we answer). Its layout is the shader's struct as Apple's
 // compiler lays it out: the arguments in index order, a buffer, texture or sampler an 8-byte handle (gpuAddress, gpuResourceID: air2amdgpu reads
@@ -7683,6 +7704,15 @@ static NSError *indirectGroups(RDNA4MTLDevice *device, id<MTLBuffer> b, NSUInteg
 {
 	for (NSUInteger i = 0; i < r.length; i++)
 		[self setSamplerState:s[i] atIndex:r.location + i];
+}
+- (void)setSamplerState:(id<MTLSamplerState>)s lodMinClamp:(float)lo lodMaxClamp:(float)hi atIndex:(NSUInteger)i
+{
+	[self setSamplerState:clampedSampler(s, lo, hi) atIndex:i];
+}
+- (void)setSamplerStates:(const id<MTLSamplerState> __unsafe_unretained[])s lodMinClamps:(const float[])lo lodMaxClamps:(const float[])hi withRange:(NSRange)r
+{
+	for (NSUInteger i = 0; i < r.length; i++)
+		[self setSamplerState:s[i] lodMinClamp:lo[i] lodMaxClamp:hi[i] atIndex:r.location + i];
 }
 - (void)setThreadgroupMemoryLength:(NSUInteger)length atIndex:(NSUInteger)index
 {
@@ -8585,9 +8615,25 @@ template <typename T> struct StepPool {
 	for (NSUInteger i = 0; i < r.length; i++)
 		[self setFragmentSamplerState:s[i] atIndex:r.location + i];
 }
-// ponytail: the LOD clamps are the sampler's own, not these (Apple's GL-on-Metal renderer sets samplers so, 2026-11-21)
-- (void)setVertexSamplerState:(id<MTLSamplerState>)s lodMinClamp:(float)lo lodMaxClamp:(float)hi atIndex:(NSUInteger)i { [self setVertexSamplerState:s atIndex:i]; }
-- (void)setFragmentSamplerState:(id<MTLSamplerState>)s lodMinClamp:(float)lo lodMaxClamp:(float)hi atIndex:(NSUInteger)i { [self setFragmentSamplerState:s atIndex:i]; }
+// (Apple's GL-on-Metal renderer sets samplers so, 2026-11-21)
+- (void)setVertexSamplerState:(id<MTLSamplerState>)s lodMinClamp:(float)lo lodMaxClamp:(float)hi atIndex:(NSUInteger)i
+{
+	[self setVertexSamplerState:clampedSampler(s, lo, hi) atIndex:i];
+}
+- (void)setFragmentSamplerState:(id<MTLSamplerState>)s lodMinClamp:(float)lo lodMaxClamp:(float)hi atIndex:(NSUInteger)i
+{
+	[self setFragmentSamplerState:clampedSampler(s, lo, hi) atIndex:i];
+}
+- (void)setVertexSamplerStates:(const id<MTLSamplerState> __unsafe_unretained[])s lodMinClamps:(const float[])lo lodMaxClamps:(const float[])hi withRange:(NSRange)r
+{
+	for (NSUInteger i = 0; i < r.length; i++)
+		[self setVertexSamplerState:s[i] lodMinClamp:lo[i] lodMaxClamp:hi[i] atIndex:r.location + i];
+}
+- (void)setFragmentSamplerStates:(const id<MTLSamplerState> __unsafe_unretained[])s lodMinClamps:(const float[])lo lodMaxClamps:(const float[])hi withRange:(NSRange)r
+{
+	for (NSUInteger i = 0; i < r.length; i++)
+		[self setFragmentSamplerState:s[i] lodMinClamp:lo[i] lodMaxClamp:hi[i] atIndex:r.location + i];
+}
 
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)type indexCount:(NSUInteger)count indexType:(MTLIndexType)indexType
                   indexBuffer:(id<MTLBuffer>)indexBuffer indexBufferOffset:(NSUInteger)offset instanceCount:(NSUInteger)instances
