@@ -12508,6 +12508,15 @@ static NSArray *reflectedArguments(NSString *text, MTLVertexDescriptor *vertices
 RDNA4_ANSWER_MISSING
 @end
 
+// A compute pipeline's: Metal's own argument objects of the function (computeReflection)
+@interface RDNA4ComputeReflection : NSObject
+@property (copy) NSArray *arguments, *bindings;
+@end
+@implementation RDNA4ComputeReflection
+- (id)performanceStatistics { return nil; }
+RDNA4_ANSWER_MISSING
+@end
+
 @implementation RDNA4MTLDevice {
 	id _rdnaCompiler;
 	std::once_flag _compilerOnce;
@@ -15095,6 +15104,18 @@ enum { kCopyLayouts = 2 * kSlots };
 static id computeReflection(id<MTLDevice> device, id<MTLFunction> function, MTLPipelineOption options)
 {
 	NSData *d = glState(function) ? glReflection(function, [NSData data]) : nil;
+	// Others: the function's own reflection, which Metal asks this device's compiler for (private, as -newArgumentEncoderWithBufferIndex: does;
+	// without it none, as before)
+	SEL reflect = sel_registerName("reflectionWithOptions:");
+	if (!d && (options & (MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo)) && [(id)function respondsToSelector:reflect] && [(id)device compiler]) {
+		id r = ((id (*)(id, SEL, unsigned long long))objc_msgSend)(function, reflect, options);
+		if (![r respondsToSelector:@selector(bindings)] || ![r respondsToSelector:@selector(arguments)])
+			return nil;
+		RDNA4ComputeReflection *own = [RDNA4ComputeReflection new];
+		own.arguments = [r arguments];
+		own.bindings = [r bindings];
+		return own;
+	}
 	Class c = objc_getClass("MTLComputePipelineReflectionInternal");
 	SEL init = sel_registerName("initWithSerializedData:device:options:flags:");
 	if (!d || !c || ![c instancesRespondToSelector:init])

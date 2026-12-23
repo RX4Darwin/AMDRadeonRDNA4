@@ -348,6 +348,18 @@ int main(void) {
 				compare("described: element 1", (float *)out.contents + 16, want + 16, 7);
 			}
 		}
+		// a compute pipeline's reflection, and an encoder of one of its bindings
+		MTLAutoreleasedComputePipelineReflection reflection = nil;
+		[device newComputePipelineStateWithFunction:fn[@"scalars"] options:MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo reflection:&reflection error:&error];
+		id<MTLBufferBinding> binding = nil;
+		BOOL output = NO;
+		for (id<MTLBinding> b in reflection.bindings) {
+			output |= [b.name isEqualToString:@"o"] && b.type == MTLBindingTypeBuffer && b.index == 1;
+			if ([b.name isEqualToString:@"a"] && b.type == MTLBindingTypeBuffer && b.index == 0)
+				binding = (id<MTLBufferBinding>)b;
+		}
+		result("pipeline reflection: bindings", binding && output, [NSString stringWithFormat:@"%@", reflection.bindings]);
+		length("pipeline reflection: encoder of a binding", binding ? [device newArgumentEncoderWithBufferBinding:binding] : nil, size + 2);
 		printf("%d of %d cases wrong\n", bad, ran);
 		return bad != 0;
 	}
