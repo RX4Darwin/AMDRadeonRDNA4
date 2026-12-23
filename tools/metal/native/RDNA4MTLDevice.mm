@@ -14198,6 +14198,8 @@ enum { kCopyLayouts = 2 * kSlots };
 // Metal's file-backed archive loader requires a target architecture to select a precompiled slice.
 - (id<MTLBinaryArchive>)newBinaryArchiveWithDescriptor:(MTLBinaryArchiveDescriptor *)descriptor error:(NSError **)error
 {
+	if (error)
+		*error = nil;
 	if (descriptor.url && ![self targetDeviceArchitecture]) {
 		if (error)
 			*error = [NSError errorWithDomain:MTLBinaryArchiveDomain code:MTLBinaryArchiveErrorInternalError
@@ -14487,6 +14489,8 @@ enum { kCopyLayouts = 2 * kSlots };
 
 - (id<MTLLibrary>)newLibraryWithURL:(NSURL *)url error:(NSError **)error
 {
+	if (error)
+		*error = nil;
 	if (!url.isFileURL || ![NSFileManager.defaultManager isReadableFileAtPath:url.path]) {
 		if (error)
 			*error = rdna4Error([NSString stringWithFormat:@"no metallib at %@", url], 0);
@@ -14500,12 +14504,16 @@ enum { kCopyLayouts = 2 * kSlots };
 
 - (id<MTLLibrary>)newLibraryWithFile:(NSString *)path error:(NSError **)error
 {
+	if (error)
+		*error = nil;
 	return [self newLibraryWithURL:[NSURL fileURLWithPath:path] error:error];
 }
 
 // Metal's own parser first: its functions carry their AIR, no file needed (a sandboxed GPU process, ANGLE's library, cannot write one)
 - (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError **)error
 {
+	if (error)
+		*error = nil;
 	id<MTLLibrary> lib = [super newLibraryWithData:data error:error];
 	if (lib)
 		return lib;
@@ -14534,6 +14542,8 @@ enum { kCopyLayouts = 2 * kSlots };
 
 - (id<MTLComputePipelineState>)newComputePipelineStateWithFunction:(id<MTLFunction>)function error:(NSError **)error
 {
+	if (error)
+		*error = nil;
 	return [self computePipelineWithFunction:function linked:nil error:error];
 }
 
@@ -14542,6 +14552,8 @@ enum { kCopyLayouts = 2 * kSlots };
 // (MPS's depthwise convolution calls its steps through them).
 - (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)descriptor error:(NSError **)error
 {
+	if (error)
+		*error = nil;
 	return [self computePipelineWithFunction:descriptor.computeFunction linked:descriptor.linkedFunctions.privateFunctions error:error];
 }
 
@@ -14581,6 +14593,8 @@ static id computeReflection(id<MTLDevice> device, id<MTLFunction> function, MTLP
 - (id<MTLFence>)newFence { return [[RDNA4MTLFence alloc] initWithDevice:self]; }
 - (id<MTLResidencySet>)newResidencySetWithDescriptor:(MTLResidencySetDescriptor *)descriptor error:(NSError **)error API_AVAILABLE(macos(15.0))
 {
+	if (error)
+		*error = nil;
 	return [[RDNA4MTLResidencySet alloc] initWithDevice:self label:descriptor.label];
 }
 
@@ -14604,6 +14618,8 @@ static id computeReflection(id<MTLDevice> device, id<MTLFunction> function, MTLP
 // failed and the renderer aborted, 2026-11-23. ponytail: one cache a process (one device), NSCache keeps up to 512.
 - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor error:(NSError **)error
 {
+	if (error)
+		*error = nil;
 	static NSCache *made = ^{
 		NSCache *c = [NSCache new];
 		c.countLimit = 512;
