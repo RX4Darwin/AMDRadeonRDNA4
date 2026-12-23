@@ -36,3 +36,19 @@ fragment float4 rdna4_copy_fragment(rdna4_clear_position in [[stage_in]], textur
 {
 	return src.read(uint2(in.position.xy));
 }
+
+// A depth or stencil texture's texels (RDNA4MTLDevice.mm tileRun): its tiles bound as unsigned integers, a depth's the float's bits.
+struct rdna4_tile_copy { uint2 from, to, size; uint rowBytes, kind, value; };   // (TileCopy)
+
+kernel void rdna4_tiles_fill(constant rdna4_tile_copy &c [[buffer(1)]], texture2d<uint, access::write> to [[texture(1)]], uint2 at [[thread_position_in_grid]])
+{
+	if (all(at < c.size))
+		to.write(uint4(c.value), c.to + at);
+}
+
+kernel void rdna4_tiles_copy(constant rdna4_tile_copy &c [[buffer(1)]], texture2d<uint> from [[texture(0)]], texture2d<uint, access::write> to [[texture(1)]],
+                             uint2 at [[thread_position_in_grid]])
+{
+	if (all(at < c.size))
+		to.write(from.read(c.from + at), c.to + at);
+}
