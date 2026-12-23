@@ -2211,8 +2211,7 @@ static std::string legalize(Function &k) {
 			// a multisampled texture's (get_width_texture_2d_ms) has no LOD: level 0
 			Value *lod = c->arg_size() > 1 ? c->getArgOperand(1) : b.getInt32(0);
 			// A T# of a mip chain carries the root's size and its first visible level (0 in every other).
-			if (name != "get_depth_texture_3d")
-				lod = b.CreateAdd(lod, b.CreateAnd(b.CreateLShr(b.CreateExtractElement(t, 1), 25), 31));
+			lod = b.CreateAdd(lod, b.CreateAnd(b.CreateLShr(b.CreateExtractElement(t, 1), 25), 31));
 			r = b.CreateIntrinsic(Intrinsic::umax, {b.getInt32Ty()}, {b.CreateLShr(b.CreateAdd(size, b.getInt32(1)), lod), b.getInt32(1)});
 		} else if (name.starts_with("get_num_mip_levels_")) {
 			// (texture): in a draw's shader, 1 plus the levels of the host's level table whose address differs from the level before
