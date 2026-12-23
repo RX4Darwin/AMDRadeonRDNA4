@@ -117,6 +117,11 @@ enum {
 	kRDNA4MethodMapSource,
 	/* IOSurface ID, its seed -> token: the surface's shared source now (MapSource's token while it is the same one; 0: none). */
 	kRDNA4MethodSourceToken,
+	/* handle of a host buffer (AllocHost), watch (0 or 1) -> touched: whether the caller's task has read or written the buffer through its
+	 * address since the last call with watch 1 (the task's page mappings of it are dropped then; the first use of a page maps it again).
+	 * Not seen: what reaches the memory without a mapping (a disk's or another device's DMA into it). kIOReturnUnsupported when the
+	 * running kernel lacks what it takes. */
+	kRDNA4MethodHostTouched,
 	kRDNA4MethodCount
 };
 

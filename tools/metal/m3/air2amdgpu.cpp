@@ -3933,6 +3933,26 @@ static std::string linkFunctions(Module &m, const std::vector<LinkEntry> &linked
 	return "";
 }
 
+// Whether `f` or a function it calls takes a device pointer out of memory (an argument buffer's, a table's): what it writes through one is
+// in no argument's description.
+static bool loadsPointers(const Function *f, SmallPtrSetImpl<const Function *> &seen) {
+	if (!seen.insert(f).second)
+		return false;
+	std::function<bool(Type *)> device = [&](Type *t) {
+		if (const auto *p = dyn_cast<PointerType>(t))
+			return p->getAddressSpace() == 1;
+		return any_of(t->subtypes(), device);
+	};
+	for (const Instruction &i : instructions(*f)) {
+		if ((isa<LoadInst>(i) || isa<IntToPtrInst>(i)) && device(i.getType()))
+			return true;
+		if (const auto *c = dyn_cast<CallBase>(&i))
+			if (const Function *callee = c->getCalledFunction(); callee ? loadsPointers(callee, seen) : !c->isInlineAsm())
+				return true;
+	}
+	return false;
+}
+
 // A GEMM of MLX's that gemmlib.c does better, by its name (steel_gemm_fused_<nt><nt>_<type>_<type>_bm.._bn.._bk.._wm2_wn2_has_batch_..):
 // `air`'s body replaced with a call of gemmlib.c's. False, nothing changed, for any other function, one with batch dimensions of its own,
 // or one whose arguments are not those of the MLX that gemmlib.c was written for (0.29 to 0.32; its parameters' sizes too).
@@ -4051,6 +4071,8 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 	struct Arg { Role role; int location; };
 	std::map<unsigned, Arg> roles;
 	int maxLocation = -1;
+	SmallPtrSet<const Function *, 16> called;
+	const bool anywhere = loadsPointers(air, called);   // (before the body is replaced or changed)
 	uint32_t written = 0, constOnly = 0, notConstOnly = 0, texturesWritten = 0, groupBuffers = 0;
 	for (const MDOperand &op : args->operands()) {
 		const auto *a = cast<MDNode>(op);
@@ -4322,7 +4344,7 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 		return "ld.lld failed: " + linkErrors;
 	gLldSpent |= !linked.canRunAgain;
 	out.hsaco = (*elf)->getBuffer().str();
-	const uint32_t trailer[2] = {RDNA4_MTLC_WRITTEN, written};
+	const uint32_t trailer[2] = {RDNA4_MTLC_WRITTEN, anywhere ? ~0u : written};
 	out.hsaco.append(reinterpret_cast<const char *>(trailer), sizeof(trailer));
 	out.buffers = nBuffers;
 	out.written = written;

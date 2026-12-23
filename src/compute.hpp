@@ -1025,6 +1025,8 @@ public:
 	// unmaps them. The caller keeps the pages alive meanwhile.
 	// A page-aligned range of the client's own memory into its GPU address space (an IOSurface's: the native Metal device's drawables).
 	IOReturn rtImportHost(const void *owner, task_t task, uint64_t address, uint64_t bytes, uint64_t flags, uint64_t &handle, uint64_t &gpu);
+	// kRDNA4MethodHostTouched: owner's host buffer `handle` (rtAllocHost), mapped in `task`
+	IOReturn rtHostTouched(const void *owner, task_t task, uint64_t handle, bool watch, bool &touched);
 	IOReturn rtMapPages(const void *owner, const uint64_t *pageBuses, uint64_t pages, uint64_t &handle, uint64_t &gpu);
 	IOReturn rtFree(const void *owner, uint64_t handle);
 	IOReturn rtMapVram(const void *owner, uint64_t barPhys, uint64_t bytes, uint64_t &handle, uint64_t &gpu);

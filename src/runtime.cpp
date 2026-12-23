@@ -22,6 +22,8 @@
 #include "compute.hpp"
 #include "flip.hpp"
 #include "klog.hpp"
+#include "machsym.hpp"
+#include "pagewalk.hpp"
 #include "trial.hpp"
 #include "userclient.hpp"
 
@@ -3424,6 +3426,70 @@ void RDNA4Compute::reapOrphansLocked() {
 				bufferNextHint = i;
 		}
 	}
+}
+
+// Whether the running thread's address space maps a page of [from, to) (`isEmpty`: the kernel's pmap_is_empty, for its `pmap`), by its page
+// tables through the kernel's window onto physical memory. The first answers are held against the kernel's: one that differs, or a kernel
+// without that window, and the kernel is asked from then on.
+static bool anyPageMapped(boolean_t (*isEmpty)(void *, uint64_t, uint64_t), void *pmap, uint64_t from, uint64_t to) {
+	static const uint64_t *window;
+	static int32_t compared;   // answers compared so far; -1: the tables are not read
+	if (!window && compared >= 0 && !(window = reinterpret_cast<const uint64_t *>(MachSym::findRunning(MachSym::kernelHeader(), "_physmap_base"))))
+		compared = -1;
+	if (compared < 0)
+		return !isEmpty(pmap, from, to);
+	uint64_t root;
+	__asm__ volatile("movq %%cr3, %0" : "=r"(root));
+	const uint64_t base = *window;
+	const bool mapped = pagesMapped(root, from, to, [base](uint64_t phys) { return reinterpret_cast<const uint64_t *>(base + phys); });
+	if (compared < 16) {
+		if (mapped == isEmpty(pmap, from, to)) {   // (also when another thread touched a page between the two)
+			compared = -1;
+			RLOG("page tables read as %s where the kernel says otherwise: the kernel is asked", mapped ? "mapped" : "empty");
+			return true;
+		}
+		compared++;
+	}
+	return mapped;
+}
+
+// Whether any page of the task's mapping is entered in its page tables: the kernel enters one when the task (or a system call for it) uses
+// it, and with `watch` all are taken out again. The memory is wired and stays; only the mapping's entries go, as under memory pressure.
+IOReturn RDNA4Compute::rtHostTouched(const void *owner, task_t task, uint64_t handle, bool watch, bool &touched) {
+	using GetPmap = void *(*)(task_t);
+	using Remove = void (*)(void *, uint64_t, uint64_t);
+	using IsEmpty = boolean_t (*)(void *, uint64_t, uint64_t);
+	static GetPmap getPmap;
+	static Remove remove;
+	static IsEmpty isEmpty;
+	if (!isEmpty) {   // (found by two calls at once: the same)
+		const uint64_t kernel = MachSym::kernelHeader();
+		getPmap = reinterpret_cast<GetPmap>(MachSym::findRunning(kernel, "_get_task_pmap"));
+		remove = reinterpret_cast<Remove>(MachSym::findRunning(kernel, "_pmap_remove"));
+		isEmpty = reinterpret_cast<IsEmpty>(MachSym::findRunning(kernel, "_pmap_is_empty"));
+	}
+	touched = true;
+	if (!getPmap || !remove || !isEmpty)
+		return kIOReturnUnsupported;
+	IOMemoryMap *map;
+	{
+		Locked g(rtLock);
+		const RtBuffer *b = bufferFor(owner, handle);
+		if (!b || !b->host || b->hostImported || !b->hostMap)   // (an import's range is the task's own to unmap or wire meanwhile)
+			return kIOReturnBadArgument;
+		map = b->hostMap;
+		map->retain();   // (its range stays the buffer's until the end of this call)
+	}
+	void *pmap = getPmap(task);
+	const uint64_t from = map->getAddress(), to = from + map->getLength();
+	const bool ok = pmap && map->getAddressTask() == task && from && to > from && !((from | to) & (GpuVm::kPageBytes - 1));
+	if (ok) {
+		touched = task == current_task() ? anyPageMapped(isEmpty, pmap, from, to) : !isEmpty(pmap, from, to);
+		if (watch)
+			remove(pmap, from, to);
+	}
+	map->release();
+	return ok ? kIOReturnSuccess : kIOReturnUnsupported;
 }
 
 uint64_t RDNA4Compute::rtHostFirstPhys(const void *owner, uint64_t handle) {

@@ -73,6 +73,9 @@ kern_return_t rdna4_alloc_host_flags(rdna4_t *dev, uint64_t bytes, uint64_t flag
                                       void **cpu);
 /* Map a page-aligned range of this process's own memory (an IOSurface's) into its GPU address space; rdna4_free unmaps it. */
 kern_return_t rdna4_import_host(rdna4_t *dev, void *address, uint64_t bytes, uint64_t flags, rdna4_buffer_t *out);
+/* Whether this process used the host buffer (rdna4_alloc_host) through its address since the last call with watch 1; see
+ * kRDNA4MethodHostTouched for what is not seen. *touched is 1 on any error. */
+kern_return_t rdna4_host_touched(rdna4_t *dev, const rdna4_buffer_t *buf, int watch, int *touched);
 /* A Metal function (AIR: a metallib or bitcode) translated by the kext's translator helper into `out` (`room` bytes): a kernel's code
  * object or a shader's RGFX blob; *bytes its size, *buffers a kernel's buffer count. For callers that cannot start the translator. */
 kern_return_t rdna4_translate(rdna4_t *dev, const void *air, uint64_t airBytes, const char *name, void *out, uint64_t room,

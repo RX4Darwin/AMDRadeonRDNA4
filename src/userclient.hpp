@@ -98,6 +98,7 @@ private:
 	static IOReturn sShareSource(OSObject *t, void *, IOExternalMethodArguments *a);
 	static IOReturn sMapSource(OSObject *t, void *, IOExternalMethodArguments *a);
 	static IOReturn sSourceToken(OSObject *t, void *, IOExternalMethodArguments *a);
+	static IOReturn sHostTouched(OSObject *t, void *, IOExternalMethodArguments *a);
 	static IOReturn sPvNext(OSObject *t, void *, IOExternalMethodArguments *a);
 	static IOReturn sPvAccess(OSObject *t, void *, IOExternalMethodArguments *a);
 	static IOReturn sPvDone(OSObject *t, void *, IOExternalMethodArguments *a);

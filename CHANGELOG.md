@@ -40,6 +40,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
   units, half the barriers, and the next step fetched while this one is multiplied. A 4096^3 product takes 1.05 ms on an RX 9070 XT,
   130 TFLOP/s, with all of it in the card's memory. Every layout and odd size is checked exactly (`test/gemmlib-probe.c`, 200 products;
   MLX's own, 96 of 96). `RDNA4_AIR2AMDGPU_GEMMLIB=0` (with `RDNA4_SHADER_CACHE=0`) turns it off.
+- **Shared buffers that kernels read again and again are kept on the card.** Memory that the CPU and the card share is read over PCIe,
+  which held MLX to a fraction of the card's speed. The driver now copies such an input into VRAM once and lets the kernels read the
+  copy until something writes the buffer: the CPU, a system call or the card, each noticed, the CPU's use by the kext
+  (`kRDNA4MethodHostTouched`). `RDNA4_CARDCOPY=0` turns it off. MLX on an RX 9070 XT, TFLOP/s before and after: float32 2048^3 8.1 -> 14.9,
+  4096^3 8.0 -> 14.3; float16 2048^3 9.2 -> 35, 4096^3 15.5 -> 66.
 - **Mipmaps work everywhere.** The driver described a texture to the card with its first level only. A distant surface was sampled from
   the full-size level and shimmered, `read` of a smaller level gave zeros, and a kernel's or a texture array's `sample` at a level gave
   level 0; only a draw's `sample` of a plain 2D texture at a level it named was right. Levels are now laid out as the card's own mip

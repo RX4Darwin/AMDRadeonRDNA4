@@ -179,6 +179,15 @@ uint64_t rdna4_source_token(rdna4_t *dev, uint32_t surface, uint32_t seed) {
 	return IOConnectCallScalarMethod(dev->conn, kRDNA4MethodSourceToken, in, 2, &token, &n) == KERN_SUCCESS ? token : 0;
 }
 
+kern_return_t rdna4_host_touched(rdna4_t *dev, const rdna4_buffer_t *buf, int watch, int *touched) {
+	const uint64_t in[2] = { buf->handle, watch != 0 };
+	uint64_t o = 1;
+	uint32_t n = 1;
+	const kern_return_t kr = IOConnectCallScalarMethod(dev->conn, kRDNA4MethodHostTouched, in, 2, &o, &n);
+	*touched = kr != KERN_SUCCESS || o;
+	return kr;
+}
+
 kern_return_t rdna4_free(rdna4_t *dev, const rdna4_buffer_t *buf) {
 	return IOConnectCallScalarMethod(dev->conn, kRDNA4MethodFree, &buf->handle, 1, NULL, NULL);
 }

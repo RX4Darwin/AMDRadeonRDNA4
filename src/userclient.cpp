@@ -188,8 +188,9 @@ const IOExternalMethodDispatch RDNA4ComputeClient::kMethods[kRDNA4MethodCount] =
 	{ sShareSource, 4,         0,                          0,           0 },
 	{ sMapSource,  2,          0,                          4,           0 },
 	{ sSourceToken, 2,         0,                          1,           0 },
+	{ sHostTouched, 2,         0,                          1,           0 },
 };
-static_assert(kRDNA4MethodCount == 28, "kMethods has one entry per selector");
+static_assert(kRDNA4MethodCount == 29, "kMethods has one entry per selector");
 
 // What a client that is not root may call: its own buffers, programs and submissions. Not the display (present, restore, vblank), the
 // sensors, the sleep test or the quiesce.
@@ -199,7 +200,7 @@ static constexpr uint32_t kLocalSelectors = 1u << kRDNA4MethodInfo | 1u << kRDNA
                                             1u << kRDNA4MethodSubmitIb | 1u << kRDNA4MethodWaitFence |
                                             1u << kRDNA4MethodSubmitGfxIb | 1u << kRDNA4MethodWaitGfxFence | 1u << kRDNA4MethodImportHost |
                                             1u << kRDNA4MethodTranslate | 1u << kRDNA4MethodPresentSource | 1u << kRDNA4MethodShareSource |
-                                            1u << kRDNA4MethodMapSource | 1u << kRDNA4MethodSourceToken;
+                                            1u << kRDNA4MethodMapSource | 1u << kRDNA4MethodSourceToken | 1u << kRDNA4MethodHostTouched;
 
 IOReturn RDNA4ComputeClient::externalMethod(uint32_t selector, IOExternalMethodArguments *args,
                                             IOExternalMethodDispatch *, OSObject *, void *) {
@@ -455,6 +456,13 @@ IOReturn RDNA4ComputeClient::sTranslate(OSObject *, void *, IOExternalMethodArgu
 IOReturn RDNA4ComputeClient::sImportHost(OSObject *t, void *, IOExternalMethodArguments *a) {
 	return self(t)->compute->rtImportHost(t, self(t)->task, a->scalarInput[0], a->scalarInput[1], a->scalarInput[2], a->scalarOutput[0],
 	                                      a->scalarOutput[1]);
+}
+
+IOReturn RDNA4ComputeClient::sHostTouched(OSObject *t, void *, IOExternalMethodArguments *a) {
+	bool touched = true;
+	const IOReturn r = self(t)->compute->rtHostTouched(t, self(t)->task, a->scalarInput[0], a->scalarInput[1] != 0, touched);
+	a->scalarOutput[0] = touched;
+	return r;
 }
 
 IOReturn RDNA4ComputeClient::sWaitGfxFence(OSObject *t, void *, IOExternalMethodArguments *a) {
