@@ -56,6 +56,20 @@ otherwise). The newest version is on top. How versions and branches work is in `
   job with its program, and lets the others' work go on. On an RX 9070 XT, `test/vcn-hang-probe.c` stopping the engine under three 4K
   videos (H.264, VP9, AV1) in three programs: 24 of 24 played on without a wrong picture, after a pause of ten seconds.
 - **Six programs can use Vulkan or hardware video at once, three before.** With three playing videos the fourth got neither.
+- **Metal's raster state takes effect (#150, by @shaderforge).** Face culling, wireframe, depth bias and depth clamping were ignored for
+  Metal apps, `[[point_size]]` drew one pixel, and of several viewports only the first was used. Samplers now take border colours and
+  LOD clamps, and render targets may be 8-, 16- and 32-bit integer, 16-bit unorm and alpha-only formats. Four probes: 0 of 123 cases wrong on
+  an RX 9070 XT. A draw takes about 0.03 us more of the CPU's time.
+- **Draws whose shaders keep a local array in memory are drawn (#149, by @shaderforge).** They were left out without a word. In apps
+  whose sandbox lets them start no translator (web pages in Safari and Chrome) too.
+- **Kernels with local arrays of different sizes can run at the same time (#152, by @shaderforge).** One could write over the other's.
+- **Binary archives (#147, by @shaderforge).** An app can save its translated shaders to a file and load them again; saving one ended the
+  app before.
+- **Argument encoders and compute reflection (#148, by @shaderforge).** `newArgumentEncoderWithBufferIndex:` and the encoders of nested
+  argument buffers work, and a compute pipeline's reflection lists its bindings.
+- **Placement heaps (#153, by @shaderforge).** Apps can place buffers at offsets of a heap; textures not yet.
+- **Extended-range and packed 4:2:2 textures (#151, by @shaderforge).** `BGR10_XR`, `BGRA10_XR` and their sRGB forms, `yuvs` and `2vuy`. The
+  extended-range ones are converted on the CPU when an app uploads or reads them.
 - **Several videos in one app decode at the same time (#145, by @shaderforge).** They took turns before. Four 4K videos together on an
   RX 9070 XT: VP9 331 frames a second, 221 before; AV1 240, 183 before; every picture the same. One H.264 clip gained nothing there; the
   author measured 351 against 236 with others.
