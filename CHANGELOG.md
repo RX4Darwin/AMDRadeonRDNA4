@@ -26,6 +26,9 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **OpenGL games run up to 28 % faster.** Since 0.5.5 an OpenGL app's draw thread put its own command buffers together, a job that belongs to
   the driver's thread; a game held up by its draw thread paid for it. OpenMW at Seyda Neen: 89 to 115 fps. Programs that do not use
   OpenGL are as they were. `RDNA4_INPLACE=0`: no program does it.
+- **Multisampled depth and stencil are resolved.** The driver told programs it could and then left the texture they asked for empty, with no
+  error. Every filter works (the first sample, the nearest, the farthest; a stencil by its depth's sample), into any level and slice.
+  `test/depth-resolve-probe.m`: 0 of 108 cases wrong (108 before).
 - **Vulkan programs no longer crash when they change their resolution.** The picture was handed back to the program while it was still being
   copied to the window; one that destroyed its swapchain then took the memory away under the copy (vkQuake, with our Vulkan driver). The copy is
   now waited for, by the driver's present thread. `winprobe <driver> 5 remake` crashed in 3 of 3 runs before, in none of 3 now; vkQuake
@@ -50,7 +53,7 @@ otherwise). The newest version is on top. How versions and branches work is in `
   shader are no longer made twice along the edge between two triangles.
 - **Depth and stencil textures are copied, with every level and slice** (#159, by @shaderforge), between textures and to and from buffers;
   only whole depth images without stencil were. Shaders sample a depth texture's mip levels, a stencil can be viewed and read, and
-  Depth24Unorm_Stencil8 is kept as Depth32Float_Stencil8. Not done: resolves and copies of multisampled depth.
+  Depth24Unorm_Stencil8 is kept as Depth32Float_Stencil8. Not done: copies of multisampled depth.
 - **Mesh and object shaders** (#161, by @shaderforge), as compute kernels and an ordinary draw. With an object shader or an indirect grid the
   CPU waits for the card at each draw. Refused: vertex amplification, viewport indices, primitive ids, clip distances, and mesh draws in
   indirect command buffers.

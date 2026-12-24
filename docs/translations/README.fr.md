@@ -580,7 +580,7 @@ GPU paravirtuel sont dans `docs/m0-pvgpu.md` et `docs/m1-stream.md`, celles du p
 ### Graphismes, calcul et vidéo
 
 - Metal n'a pas de tessellation. Sont aussi refusés : les commandes qu'un shader encode dans un indirect command buffer, les
-  textures dans les placement heaps, les copies et résolutions de profondeur multi-échantillonnée, et l'amplification de sommets
+  textures dans les placement heaps, les copies de profondeur multi-échantillonnée, et l'amplification de sommets
   dans les mesh shaders. Avec un object shader ou une grille indirecte, chaque dessin de mesh fait attendre la carte par le CPU.
 - En mode paravirtuel (`rdna4-accel=0 rdna4-pvgpu=1`), il n'y a ni ray tracing, ni heaps Metal, ni argument buffers, ni indirect
   command buffers, et au plus 16 textures par étage ; le WebGL de Chrome ne tourne donc pas. Le pilote natif (par défaut) dispose

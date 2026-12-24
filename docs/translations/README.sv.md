@@ -582,7 +582,7 @@ paravirtuella GPU:n finns i `docs/m0-pvgpu.md` och `docs/m1-stream.md`, den nati
 ### Grafik, compute och video
 
 - Metal har ingen tessellering. Även detta vägras: kommandon som en shader kodar i en indirect command buffer, texturer i
-  placement heaps, kopior och resolves av multisamplat djup samt vertex amplification i mesh-shaders. Med en object-shader eller
+  placement heaps, kopior av multisamplat djup samt vertex amplification i mesh-shaders. Med en object-shader eller
   ett indirekt grid får varje mesh-ritning processorn att vänta på kortet.
 - I det paravirtuella läget (`rdna4-accel=0 rdna4-pvgpu=1`) finns ingen ray tracing, inga Metal heaps, argument buffers eller
   indirect command buffers, och högst 16 texturer per steg, så Chromes WebGL körs inte. Den nativa drivrutinen (standard) har alla

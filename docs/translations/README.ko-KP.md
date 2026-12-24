@@ -566,7 +566,7 @@ BSD-2-Clause-Patent이며 저장소의 나머지는 BSD-3-Clause이다.
 
 ### 그라픽, 계산과 비데오
 
-- Metal에는 tessellation이 없다. 다음것들도 거부된다: 쉐이더가 간접명령완충기에 부호화하는 명령, placement heap안의 텍스쳐, 다중표본깊이의 복사와 resolve, mesh 쉐이더의 vertex
+- Metal에는 tessellation이 없다. 다음것들도 거부된다: 쉐이더가 간접명령완충기에 부호화하는 명령, placement heap안의 텍스쳐, 다중표본깊이의 복사, mesh 쉐이더의 vertex
   amplification. object 쉐이더나 간접그리드를 쓰면 mesh를 그릴 때마다 CPU가 카드를 기다린다.
 - 준가상방식(`rdna4-accel=0 rdna4-pvgpu=1`)에는 광선추적, Metal 더미, 인수완충기, 간접명령완충기가 없으며 단계당 최대 16개의 텍스쳐만 있으므로 Chrome의 WebGL은 동작하지 않는다.
   고유구동프로그람(기정)에는 이것들이 다 있다.

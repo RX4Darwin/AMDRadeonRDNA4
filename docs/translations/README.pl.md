@@ -592,7 +592,7 @@ w `docs/m0-pvgpu.md` i `docs/m1-stream.md`, a natywnego sterownika Metal w `docs
 ### Grafika, obliczenia i wideo
 
 - Metal nie ma teselacji. Odrzucane są też: polecenia, które shader koduje do pośredniego bufora poleceń, tekstury w placement
-  heaps, kopie i resolve wielopróbkowanej głębi oraz vertex amplification w shaderach mesh. Z shaderem object albo pośrednią
+  heaps, kopie wielopróbkowanej głębi oraz vertex amplification w shaderach mesh. Z shaderem object albo pośrednią
   siatką każde rysowanie mesh sprawia, że CPU czeka na kartę.
 - W trybie parawirtualnym (`rdna4-accel=0 rdna4-pvgpu=1`) nie ma ray tracingu, stert Metal, buforów argumentów ani pośrednich
   buforów poleceń, a tekstur jest najwyżej 16 na etap, więc WebGL w Chrome nie działa. Natywny sterownik (domyślny) ma to

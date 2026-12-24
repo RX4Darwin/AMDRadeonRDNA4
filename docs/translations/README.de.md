@@ -577,7 +577,7 @@ paravirtuellen GPU stehen in `docs/m0-pvgpu.md` und `docs/m1-stream.md`, die zum
 ### Grafik, Compute und Video
 
 - Metal hat keine Tessellation. Ebenfalls abgelehnt werden: Befehle, die ein Shader in einen Indirect Command Buffer kodiert,
-  Texturen in Placement Heaps, Kopien und Resolves von Multisample-Tiefe sowie Vertex Amplification in Mesh-Shadern. Mit einem
+  Texturen in Placement Heaps, Kopien von Multisample-Tiefe sowie Vertex Amplification in Mesh-Shadern. Mit einem
   Object-Shader oder einem indirekten Grid lässt jeder Mesh-Draw die CPU auf die Karte warten.
 - Im paravirtuellen Modus (`rdna4-accel=0 rdna4-pvgpu=1`) gibt es kein Raytracing, keine Metal-Heaps, Argument-Buffer oder
   Indirect Command Buffer und höchstens 16 Texturen pro Stufe, daher läuft Chromes WebGL nicht. Der native Treiber (der Standard)

@@ -53,6 +53,25 @@ kernel void rdna4_tiles_copy(constant rdna4_tile_copy &c [[buffer(1)]], texture2
 		to.write(from.read(c.from + at), c.to + at);
 }
 
+// A multisampled depth or stencil image resolved: kind is Metal's depth filter (0 the first sample, 1 the nearest, 2 the farthest), by `by`'s
+// samples: the depth itself, or for a stencil the depth whose sample it takes.
+kernel void rdna4_tiles_resolve(constant rdna4_tile_copy &c [[buffer(1)]], texture2d_ms<uint> from [[texture(0)]], texture2d<uint, access::write> to [[texture(1)]],
+                                texture2d_ms<uint> by [[texture(2)]], uint2 at [[thread_position_in_grid]])
+{
+	if (any(at >= c.size))
+		return;
+	uint sample = 0;
+	if (c.kind) {
+		float best = as_type<float>(by.read(at, 0).x);
+		for (uint s = 1; s < by.get_num_samples(); s++) {
+			const float d = as_type<float>(by.read(at, s).x);
+			if (c.kind == 1 ? d < best : d > best)
+				best = d, sample = s;
+		}
+	}
+	to.write(from.read(at, sample), at);
+}
+
 // kind (kTexel...): 0 32 bits as they are, 1 a Depth16Unorm's, kept as a float, 2 a stencil's byte, 3 a Depth24Unorm's 24 of 32, kept as a float
 kernel void rdna4_tiles_from_buffer(device const uchar *from [[buffer(0)]], constant rdna4_tile_copy &c [[buffer(1)]],
                                     texture2d<uint, access::write> to [[texture(1)]], uint2 at [[thread_position_in_grid]])

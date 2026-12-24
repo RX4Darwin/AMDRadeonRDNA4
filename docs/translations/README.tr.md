@@ -577,7 +577,7 @@ Her dizinin ve kaynak dosyanın ne olduğu: [docs/index.md](../index.md). Paravi
 ### Grafik, hesaplama ve video
 
 - Metal'de tessellation yok. Şunlar da reddedilir: bir shader'ın dolaylı komut arabelleğine kodladığı komutlar, placement
-  heap'lerdeki dokular, çok örneklemeli derinliğin kopyaları ve resolve'ları, mesh shader'larında vertex amplification. Object
+  heap'lerdeki dokular, çok örneklemeli derinliğin kopyaları, mesh shader'larında vertex amplification. Object
   shader veya dolaylı grid kullanılırsa her mesh çizimi CPU'yu kartı beklemek zorunda bırakır.
 - Paravirtual modda (`rdna4-accel=0 rdna4-pvgpu=1`) ışın izleme, Metal heap'leri, argument buffer'lar ve dolaylı komut
   arabellekleri yoktur ve aşama başına en fazla 16 doku vardır; bu yüzden Chrome'un WebGL'i çalışmaz. Yerel sürücüde (varsayılan)

@@ -2314,6 +2314,7 @@ enum { kWrittenRanges = 8 };   // ranges kept apart (more: the two nearest merge
 - (RDNA4MTLTexture *)image:(NSUInteger)level slice:(NSUInteger)slice;   // what a blit copies: a 3D texture's level as a volume, else level:slice:
 - (RDNA4MTLTexture *)depthLevel:(NSUInteger)level slice:(NSUInteger)slice;   // a depth texture's image as a depth texture (a view; itself: its only one)
 - (RDNA4MTLTexture *)tiles:(BOOL)stencil level:(NSUInteger)level slice:(NSUInteger)slice;   // its depth's or stencil's bits as R32Uint or R8Uint; nil: none
+- (RDNA4MTLTexture *)sampleTiles:(BOOL)stencil;   // a multisampled one's, every sample; nil: none
 @property (readonly, direct) BOOL shadowed;         // the GPU reads a copy of an IOSurface's pixels (refresh)
 - (const uint8_t *)surfaceRow:(NSUInteger)y;   // a shadowed texture's row y in its IOSurface (the CPU's view of the pixels)
 @property (readonly, direct) NSUInteger surfaceRowBytes;
@@ -3914,9 +3915,17 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 
 - (RDNA4MTLTexture *)tiles:(BOOL)stencil level:(NSUInteger)level slice:(NSUInteger)slice
 {
-	if (!_isDepth || _samples > 1 || !(stencil ? _stencilBytes : _depthBytes))
+	return _samples > 1 ? nil : [self tiles:stencil level:level slice:slice type:MTLTextureType2D];
+}
+- (RDNA4MTLTexture *)sampleTiles:(BOOL)stencil
+{
+	return _samples > 1 ? [self tiles:stencil level:0 slice:0 type:MTLTextureType2DMultisample] : nil;
+}
+- (RDNA4MTLTexture *)tiles:(BOOL)stencil level:(NSUInteger)level slice:(NSUInteger)slice type:(MTLTextureType)type
+{
+	if (!_isDepth || !(stencil ? _stencilBytes : _depthBytes))
 		return nil;
-	RDNA4MTLTexture *t = [[RDNA4MTLTexture alloc] initViewOf:self format:_format type:MTLTextureType2D levels:NSMakeRange(level, 1) slices:NSMakeRange(slice, 1)];
+	RDNA4MTLTexture *t = [[RDNA4MTLTexture alloc] initViewOf:self format:_format type:type levels:NSMakeRange(level, 1) slices:NSMakeRange(slice, 1)];
 	if (t)
 		t->_tiles = stencil ? kTilesStencil : kTilesDepth;
 	return t;
@@ -9237,7 +9246,8 @@ static id<MTLComputePipelineState> tilePipeline(RDNA4MTLDevice *device, NSString
 	return made[name] = p;
 }
 
-static void tileRun(RDNA4MTLCommandBuffer *cb, NSString *name, RDNA4MTLTexture *from, RDNA4MTLTexture *to, id<MTLBuffer> buffer, NSUInteger offset, TileCopy c)
+static void tileRun(RDNA4MTLCommandBuffer *cb, NSString *name, RDNA4MTLTexture *from, RDNA4MTLTexture *to, id<MTLBuffer> buffer, NSUInteger offset, TileCopy c,
+                    RDNA4MTLTexture *by = nil)   // (rdna4_tiles_resolve's third)
 {
 	id<MTLComputePipelineState> p = tilePipeline((RDNA4MTLDevice *)cb.device, name);
 	if (!p) {
@@ -9248,6 +9258,7 @@ static void tileRun(RDNA4MTLCommandBuffer *cb, NSString *name, RDNA4MTLTexture *
 	[e setComputePipelineState:p];
 	[e setTexture:from atIndex:0];
 	[e setTexture:to atIndex:1];
+	[e setTexture:by atIndex:2];
 	[e setBuffer:buffer offset:offset atIndex:0];
 	[e setBytes:&c length:sizeof c atIndex:1];
 	[e dispatchThreadgroups:MTLSizeMake((c.size[0] + 7) / 8, (c.size[1] + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
@@ -9265,6 +9276,24 @@ static void tileCopy(RDNA4MTLCommandBuffer *cb, RDNA4MTLTexture *from, RDNA4MTLT
 	tileRun(cb, @"rdna4_tiles_copy", [from tiles:stencil level:0 slice:0], [to tiles:stencil level:0 slice:0], nil, 0,
 	        (TileCopy){ .size = { (uint32_t)to.width, (uint32_t)to.height } });
 }
+
+// Where a pass resolves its multisampled depth or stencil to; nil: nowhere
+static RDNA4MTLTexture *resolveTiles(MTLRenderPassAttachmentDescriptor *a, BOOL stencil)
+{
+	RDNA4MTLTexture *t = (RDNA4MTLTexture *)a.resolveTexture;
+	if (!t)
+		return nil;
+	RDNA4MTLTexture *to = [(id)t isKindOfClass:[RDNA4MTLTexture class]] ? [t tiles:stencil level:a.resolveLevel slice:a.resolveSlice] : nil;
+	if (!to || to.width != a.texture.width || to.height != a.texture.height) {
+		RLOG(@"RDNA4MTL: a %s resolve of a %lux%lu format %lu texture into a %lux%lu format %lu one: not done", stencil ? "stencil" : "depth",
+		      (unsigned long)a.texture.width, (unsigned long)a.texture.height, (unsigned long)a.texture.pixelFormat, (unsigned long)to.width,
+		      (unsigned long)to.height, (unsigned long)t.pixelFormat);
+		return nil;
+	}
+	return to;
+}
+
+static BOOL resolves(MTLStoreAction a) { return a == MTLStoreActionMultisampleResolve || a == MTLStoreActionStoreAndMultisampleResolve; }
 
 // The depth block takes one size, level and level count for a pass's depth and stencil. Images of one level need the same blocks only
 // (a stencil's are 256x256 texels, a depth's a quarter of one).
@@ -9308,6 +9337,10 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	uint32_t _stencilRef;   // front in 0-7, back in 8-15
 	RDNA4MTLTexture *_resolveTo[8];   // a multisampled colour attachment's resolve texture (its level), resolved at the end if _store says so
 	MTLStoreAction _store[8];
+	RDNA4MTLTexture *_depthResolve, *_stencilResolve;   // the same for them: the resolve texture's level, as tiles
+	uint32_t _depthFilter;   // Metal's
+	BOOL _stencilByDepth;    // (MTLMultisampleStencilResolveFilterDepthResolvedSample)
+	MTLStoreAction _depthStore, _stencilStore;
 	MTLViewport _viewport;
 	MTLScissorRect _scissor;
 	std::vector<MTLViewport> _viewports;   // of setViewports:count:, setScissorRects:count: where there are several (the first is _viewport, _scissor)
@@ -9470,6 +9503,12 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	_stencil = st.isDepth && st.stencilBytes ? st : nil;
 	[commandBuffer hold:_depth];   // (the draws capture it unretained)
 	[commandBuffer hold:_stencil];
+	[commandBuffer writesTo:z.resolveTexture];
+	[commandBuffer writesTo:sa.resolveTexture];
+	_depthResolve = _depth.samples > 1 ? resolveTiles(z, NO) : nil;
+	_stencilResolve = _stencil.samples > 1 ? resolveTiles(sa, YES) : nil;
+	_depthFilter = (uint32_t)z.depthResolveFilter, _stencilByDepth = sa.stencilResolveFilter == MTLMultisampleStencilResolveFilterDepthResolvedSample;
+	_depthStore = z.storeAction, _stencilStore = sa.storeAction;
 	if (pass.renderTargetArrayLength > 1) {
 		_layerCount = pass.renderTargetArrayLength;
 		_depthLayers = _depth ? depthLayers(z, _layerCount) : nil;
@@ -9681,8 +9720,8 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	[self record:type start:0 count:0 instances:1 baseInstance:0 indices:nil offset:0 type:MTLIndexTypeUInt16];
 	_indirect = nil;
 }
-- (void)setDepthStoreAction:(MTLStoreAction)action {}   // ponytail: depth is kept on the card for the texture's life either way
-- (void)setStencilStoreAction:(MTLStoreAction)action {}   // (and stencil)
+- (void)setDepthStoreAction:(MTLStoreAction)action { _depthStore = action; }   // (its resolve only: depth is kept on the card either way)
+- (void)setStencilStoreAction:(MTLStoreAction)action { _stencilStore = action; }
 - (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before { }   // draws in order
 - (void)memoryBarrierWithResources:(const id<MTLResource> __unsafe_unretained[])r count:(NSUInteger)count afterStages:(MTLRenderStages)after
                       beforeStages:(MTLRenderStages)before { }   // (as above)
@@ -10514,9 +10553,17 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	for (NSUInteger i = 0; i < _stencilOf.count; i++)
 		tileCopy(cb, _stencilLayers ? _stencilLayers[i] : _stencil, _stencilOf[i], YES);
 	_depthOf = _stencilOf = nil;
+	RDNA4MTLTexture *samples = _depth.samples > 1 ? [_depth sampleTiles:NO] : nil;
+	if (_depthResolve && resolves(_depthStore))
+		tileRun(cb, @"rdna4_tiles_resolve", samples, _depthResolve, nil, 0,
+		        (TileCopy){ .size = { (uint32_t)_depthResolve.width, (uint32_t)_depthResolve.height }, .kind = _depthFilter }, samples);
+	if (_stencilResolve && resolves(_stencilStore))
+		tileRun(cb, @"rdna4_tiles_resolve", [_stencil sampleTiles:YES], _stencilResolve, nil, 0,
+		        (TileCopy){ .size = { (uint32_t)_stencilResolve.width, (uint32_t)_stencilResolve.height },
+		                    .kind = _stencilByDepth && samples ? _depthFilter : 0 }, samples);
 	for (NSUInteger i = 0; i < 8; i++) {
 		RDNA4MTLTexture *ms = _targets[i], *dst = _resolveTo[i];
-		if (!dst || (_store[i] != MTLStoreActionMultisampleResolve && _store[i] != MTLStoreActionStoreAndMultisampleResolve))
+		if (!dst || !resolves(_store[i]))
 			continue;
 		if (dst.isDepth || dst.samples > 1 || dst.width != ms.width || dst.height != ms.height || dst.bpp != ms.bpp) {
 			RLOG(@"RDNA4MTL: a resolve of a %lux%lu format %lu texture into a %lux%lu format %lu one: not done", (unsigned long)ms.width,

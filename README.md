@@ -573,7 +573,7 @@ paravirtual GPU are in `docs/m0-pvgpu.md` and `docs/m1-stream.md`, the native Me
 ### Graphics, compute and video
 
 - Metal has no tessellation. Also refused: commands that a shader encodes into an indirect command buffer, textures in
-  placement heaps, copies and resolves of multisampled depth, and vertex amplification in mesh shaders. With an object shader
+  placement heaps, copies of multisampled depth, and vertex amplification in mesh shaders. With an object shader
   or an indirect grid, each mesh draw makes the CPU wait for the card.
 - In the paravirtual mode (`rdna4-accel=0 rdna4-pvgpu=1`) there is no ray tracing, and there are no Metal heaps, argument
   buffers or indirect command buffers, and at most 16 textures a stage, so Chrome's WebGL does not run. The native driver

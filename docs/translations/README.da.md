@@ -575,7 +575,7 @@ Hvad hver mappe og kildefil er: [docs/index.md](../index.md). Designnoterne og m
 ### Grafik, compute og video
 
 - Metal har ingen tessellation. Følgende afvises også: kommandoer, som en shader koder ind i en indirect command buffer, teksturer
-  i placement heaps, kopier og resolves af multisamplet dybde samt vertex amplification i mesh-shadere. Med en object-shader eller
+  i placement heaps, kopier af multisamplet dybde samt vertex amplification i mesh-shadere. Med en object-shader eller
   et indirekte grid får hver mesh-tegning CPU'en til at vente på kortet.
 - I den paravirtuelle tilstand (`rdna4-accel=0 rdna4-pvgpu=1`) er der ingen ray tracing, Metal-heaps, argument buffers eller
   indirect command buffers, og højst 16 teksturer pr. trin, så Chromes WebGL kører ikke. Den native driver (standarden) har alle
