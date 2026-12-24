@@ -350,7 +350,8 @@ Metal apps submit work. `tools/metal/m1/mtlprobe.m` issues known work (a blit, a
   colour only, then alpha only with its own equation (a colour factor reading destination alpha sees the alpha from before the draw;
   exact unless such a draw overlaps itself). **On the card: `blend` (source-over, additive, blend colour with alpha One, write mask red +
   alpha) and `blendx` (blend colour on colour only, keep alpha, keep colour, blend colour on all) 0 of 32 channels off; every other probe
-  still passes.** The host also no longer publishes the fake GPU when the compute runtime is not up (a boot where stage 2 failed had
+  still passes.** (2026-12-24: the native driver's draws set the bit and the card obeys it, 144 of 144 cases of
+  test/blend-formats-probe.m in one pass; what this path's state lacked is not known, so it keeps the two passes.) The host also no longer publishes the fake GPU when the compute runtime is not up (a boot where stage 2 failed had
   published it, and every probe "completed" with nothing run). Seen in passing: iTerm2 on the rig draws through Metal on our device
   (several of its functions translated; its draws not run yet: render targets that are not linear 32-bit textures, a vertex function
   not translated, no or more than 32 instances).

@@ -5,6 +5,13 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.5.11 (on `next`, no number yet)
 
+- **Drawing fills pixels at the card's full rate, up to four times what it was.** Private render targets lay in the card's memory row by row,
+  which the hardware writes at a quarter of its speed; those of 64 KiB and more are now kept in tiles, with the card's binning on.
+  RX 9070 XT, 4096x4096, in billions of pixels a second: RGBA8 99 to 399, blended with an alpha equation of its own 49 to 209, RGBA16Float
+  55 to 209, a draw that writes no colour 209 to 3350, one hidden by the depth test 209 to 404. Copies between such targets are faster (4K:
+  0.44 to 0.04 ms), and so are small uploads (5.7 to 2.7 us); copying a 4K one to a buffer takes 0.2 to 0.3 ms longer. vkQuake went from
+  86 to 99 fps, vkQuake2 from 195 to 200. `RDNA4_TILED=0` in a program's environment turns the tiles
+  off. `test/tiled-target-probe.m`: 0 of 747 cases wrong; `test/fillrate.m` measures.
 - **Apps' private textures with mip levels are in the card's memory.** Only those that shaders write, arrays, 3D and BC ones were; the
   others, a game's ordinary textures, were read over PCIe. Making the mip levels of a 2048x2048 one is 15 times faster.
 - **Indirect command buffers** (#154, by @shaderforge): draws and dispatches encoded by the CPU, with the range read from a buffer the card

@@ -61,6 +61,31 @@ kernel void rdna4_mip_srgb(texture2d<float> src [[texture(0)]], texture2d<float,
 	dst.write(float4(linearToSrgb(c.rgb), c.a), p);
 }
 
+// Pixels of one image to a place in another, as they are stored: how the native driver's blits reach a tiled render target. at: the place
+// in src, the place in dst, the size.
+kernel void rdna4_copy_image(texture2d<uint> src [[texture(0)]], texture2d<uint, access::write> dst [[texture(1)]], constant uint *at [[buffer(0)]],
+                             uint2 p [[thread_position_in_grid]]) {
+	if (p.x < at[4] && p.y < at[5])
+		dst.write(src.read(p + uint2(at[0], at[1])), p + uint2(at[2], at[3]));
+}
+
+// The same from a buffer's rows. at: the bytes from one to the next, the bytes a pixel, the place in dst, the size.
+kernel void rdna4_copy_rows(device const uchar *src [[buffer(0)]], constant uint *at [[buffer(1)]], texture2d<uint, access::write> dst [[texture(0)]],
+                            uint2 p [[thread_position_in_grid]]) {
+	if (p.x >= at[4] || p.y >= at[5])
+		return;
+	device const uchar *from = src + p.y * at[0] + p.x * at[1];
+	uint4 c = 0;
+	switch (at[1]) {
+	case 1: c.x = *from; break;
+	case 2: c.x = *(device const ushort *)from; break;
+	case 4: c.x = *(device const uint *)from; break;
+	case 8: c.xy = *(device const packed_uint2 *)from; break;
+	default: c = *(device const packed_uint4 *)from;
+	}
+	dst.write(c, p + uint2(at[2], at[3]));
+}
+
 // Generate one linear mip level. Match the native Metal driver's existing CPU filter:
 // nearest for R16, and rounded 2x2 averages of the four stored bytes for RG16.
 kernel void rdna4_mip_planes(device const uint *src [[buffer(0)]], device uint *dst [[buffer(1)]],
