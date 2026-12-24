@@ -41,6 +41,18 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **MoltenVK 1.4 no longer crashes when it makes a device (#141, by @shaderforge).** It reads the error of calls that worked, and the driver
   left there what had been in memory; it is now nil, as Apple's drivers leave it. The driver's part is checked on an RX 9070 XT, MoltenVK
   1.4 itself was run by the reporter.
+- **Metal buffers up to 4 GiB, also over an app's own memory (#143, by @shaderforge).** 256 MiB was the most for an app's own memory, less
+  than llama.cpp needs for one tensor of some models: it had no buffer then, and the card hung. `test/large-buffer-probe.m` checks 27 cases.
+  On an RX 9070 XT all are right but one that is the test's own preparation, which fails without the change too.
+- **More of Metal's shader functions (#144, by @shaderforge).** The rest of the quad-group functions, sums and the like over vectors,
+  `atomic_compare_exchange`, and the smaller or larger of an `atomic<float>`. Atomics on textures added 0 instead of the value; they add it now.
+  `test/simd-ops-probe.m`: 306 of 306 kernels right on an RX 9070 XT.
+- **Several videos in one app decode at the same time (#145, by @shaderforge).** They took turns before. Four 4K videos together on an
+  RX 9070 XT: VP9 331 frames a second, 221 before; AV1 240, 183 before; every picture the same. One H.264 clip gained nothing there; the
+  author measured 351 against 236 with others.
+- **llama.cpp's matrix multiplies with quantised models use the card's matrix units (#146, by @shaderforge).** The author measured 762
+  tokens a second reading a prompt with Qwen3-8B Q4_K_M, 176 before. Here the results of such kernels were checked on an RX 9070 XT, all
+  exact; llama.cpp itself was not run.
 - **Looking up an OpenCL program's memory for reuse is much cheaper (#138, by @shaderforge):** 1.4 us instead of 305 us a call with 1 GiB in
   use. `test/opencl-host-memory-probe.c`, a real OpenCL program: a copy to the card, a kernel and a copy back take 0.61 to 0.65 ms with the
   program's memory inside a mapping of 1 GiB, 1.03 to 1.11 before, and the memory's changes are seen (0 wrong).
