@@ -19282,6 +19282,22 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	return t;
 }
 
+// Whether a file Metal refused is a metallib all the same: its magic, the length it says it has, and functions listed in it. Anything else
+// got a library that had every function asked of it, whose pipelines then failed.
+static BOOL wholeMetallib(NSData *d)
+{
+	uint64_t bytes = 0, list = 0;
+	uint32_t functions = 0;
+	if (d.length < 0x58 || memcmp(d.bytes, "MTLB", 4))
+		return NO;
+	memcpy(&bytes, (const uint8_t *)d.bytes + 0x10, 8);
+	memcpy(&list, (const uint8_t *)d.bytes + 0x18, 8);
+	if (bytes < 0x58 || bytes > d.length || list > d.length - 4)
+		return NO;
+	memcpy(&functions, (const uint8_t *)d.bytes + list, 4);
+	return functions != 0;
+}
+
 - (id<MTLLibrary>)newLibraryWithURL:(NSURL *)url error:(NSError **)error
 {
 	if (error)
@@ -19294,6 +19310,13 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	id<MTLLibrary> lib = [super newLibraryWithURL:url error:error];   // Metal's own (function constants, descriptors); ours if it refuses
 	if (lib)
 		return lib;
+	if (!wholeMetallib([NSData dataWithContentsOfFile:url.path options:NSDataReadingMappedIfSafe error:nil])) {
+		if (error && !*error)
+			*error = rdna4Error([NSString stringWithFormat:@"%@ is no metallib", url.path], 0);
+		return nil;
+	}
+	if (error)
+		*error = nil;
 	return [[RDNA4MTLLibrary alloc] initWithDevice:self path:url.path];
 }
 
@@ -19312,6 +19335,11 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	id<MTLLibrary> lib = [super newLibraryWithData:data error:error];
 	if (lib)
 		return lib;
+	if (!wholeMetallib((NSData *)data)) {
+		if (error && !*error)
+			*error = rdna4Error(@"the data is no metallib", 0);
+		return nil;
+	}
 	NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:
 	                                             [NSString stringWithFormat:@"rdna4mtl-%d-%@.metallib", getpid(), NSUUID.UUID.UUIDString]];
 	if (![(NSData *)data writeToFile:path atomically:NO]) {
