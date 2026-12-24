@@ -12648,9 +12648,11 @@ static int64_t earlyBacklog(void)
 	// A commit that waits until the buffer is scheduled runs its steps itself, in its turn on the gate and the work queue, and does not
 	// hand them to the queue's thread and sleep: two thread switches a flush, about 80 us, 16 times a frame of Mixxx's and a tenth of
 	// its main thread (2026-11-30). RDNA4_INPLACE=0 hands them over as before.
+	// One that waits for nothing does too, for small compute jobs (2026-12-10), but not a GL app's: its draw thread is what limits the
+	// frame rate, and 28 % of it went here (OpenMW 89 fps, 115 with the work queue's thread doing it, 2026-12-24).
 	static const BOOL inPlaceOn = !getenv("RDNA4_INPLACE") || atoi(getenv("RDNA4_INPLACE"));
 	const BOOL inPlace = inPlaceOn && dispatch_get_specific(&kWorkQueueKey) == NULL && !_splits.count &&
-	                     (_waitsScheduled || (!isWindowServer() && !_drawables.count && !waits.count && !gClPrograms.load()));
+	                     (_waitsScheduled || (!isWindowServer() && !_drawables.count && !waits.count && !gClPrograms.load() && !gGlPrograms.load()));
 	if (self->_ops.count)
 		[device snapshotDirtyVramForCommandBuffer:self inPlace:inPlace];
 	dispatch_block_t run = ^{

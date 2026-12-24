@@ -20,6 +20,9 @@ otherwise). The newest version is on top. How versions and branches work is in `
   the command processor's own copy engine; from 64 KiB on a small kernel does them now, as it did copies of 256 KiB and more. RX 9070 XT:
   4 MiB cleared in 3.8 us (46 before), 64 MiB in 31 (720), 1 MiB uploaded in 7.4 (45). vkQuake2, which clears two 5120x2880 depth
   buffers and uploads 3 MB a frame, went from 202 to 257 fps, vkQuake from 97 to 114. `RDNA4_KERNELCOPY=0`: the copy engine, as before.
+- **OpenGL games run up to 28 % faster.** Since 0.5.5 an OpenGL app's draw thread put its own command buffers together, a job that belongs to
+  the driver's thread; a game held up by its draw thread paid for it. OpenMW at Seyda Neen: 89 to 115 fps. Programs that do not use
+  OpenGL are as they were. `RDNA4_INPLACE=0`: no program does it.
 - **Multisampled drawing no longer stops the card in the middle of a frame.** The resolve of a multisampled target ran apart from the draws,
   the CPU waiting for the card before and after it, and an app's finished frame was copied to the Mac's memory each time. It now runs behind
   the draws, in order. vkQuake with 4x antialiasing went from 115 to 125 fps, and 18 GB of copies in five seconds are gone.
