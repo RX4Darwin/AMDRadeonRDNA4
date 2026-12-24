@@ -7396,53 +7396,156 @@ RDNA4_ANSWER_MISSING
 // them as such), constant data at its own size and alignment, arrays element after element.
 @interface RDNA4MTLArgumentEncoder : NSObject <MTLArgumentEncoder>
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device arguments:(NSArray<MTLArgumentDescriptor *> *)arguments;
+// A compiled function's struct, at the offsets its reflection gives. `size` and `alignment`: the struct's own where they are known, else 0
+- (instancetype)initWithDevice:(RDNA4MTLDevice *)device structType:(MTLStructType *)type size:(NSUInteger)size alignment:(NSUInteger)alignment;
 @end
+
+// What Metal passes from a function's argument buffer to its encoder: -[_MTLFunction newArgumentEncoderWithBufferIndex:] reflects the
+// function, asks its device for a layout of the argument's struct type, and for an encoder with that layout (macOS 26.7.2). The compiler's
+// own offsets hold (bufferLayoutMatchesFrontEndLayout), so the struct type is all there is to keep.
+@interface RDNA4MTLArgumentLayout : NSObject
+@property (strong) MTLStructType *structType;
+@end
+@implementation RDNA4MTLArgumentLayout
+- (void)setStructType:(MTLStructType *)type withDevice:(id<MTLDevice>)device { self.structType = type; }
+- (BOOL)bufferLayoutMatchesFrontEndLayout { return YES; }
+RDNA4_ANSWER_MISSING
+@end
+
+struct ArgumentSlot {
+	NSUInteger index, count, offset, stride;
+	MTLPointerType *pointee;   // of a buffer in a function's struct
+};
 
 @implementation RDNA4MTLArgumentEncoder {
 	RDNA4MTLDevice *_device;
-	std::vector<std::array<NSUInteger, 4>> _slots;   // index, count, offset, element size
+	std::vector<ArgumentSlot> _slots;   // by index
 	NSUInteger _length, _alignment;
 	uint8_t *_at;   // the argument buffer's bytes at the encoded offset; nil: none set
 }
 @synthesize label;
 
-static NSUInteger argumentSize(MTLDataType t)
+// A type's size and alignment as the Metal compiler lays it out, and its scalars' size and its size when packed
+struct ArgumentLayout {
+	NSUInteger size, alignment, scalar, packed;
+};
+static ArgumentLayout argumentLayout(MTLDataType t)
 {
-	switch (t) {
-	case MTLDataTypeChar: case MTLDataTypeUChar: case MTLDataTypeBool: return 1;
-	case MTLDataTypeShort: case MTLDataTypeUShort: case MTLDataTypeHalf: case MTLDataTypeChar2: case MTLDataTypeUChar2: return 2;
-	case MTLDataTypeFloat: case MTLDataTypeInt: case MTLDataTypeUInt: case MTLDataTypeShort2: case MTLDataTypeUShort2: case MTLDataTypeHalf2:
-	case MTLDataTypeChar4: case MTLDataTypeUChar4: return 4;
-	case MTLDataTypeFloat2: case MTLDataTypeInt2: case MTLDataTypeUInt2: case MTLDataTypeShort4: case MTLDataTypeUShort4: case MTLDataTypeHalf4: return 8;
-	case MTLDataTypeFloat3: case MTLDataTypeFloat4: case MTLDataTypeInt3: case MTLDataTypeInt4: case MTLDataTypeUInt3: case MTLDataTypeUInt4: return 16;
-	default: return 8;   // a buffer, texture, sampler or other object: its handle
+	static const struct { NSUInteger first, bytes; } vectors[] = {
+		{ MTLDataTypeFloat, 4 }, { MTLDataTypeHalf, 2 }, { MTLDataTypeInt, 4 }, { MTLDataTypeUInt, 4 }, { MTLDataTypeShort, 2 }, { MTLDataTypeUShort, 2 },
+		{ MTLDataTypeChar, 1 }, { MTLDataTypeUChar, 1 }, { MTLDataTypeBool, 1 }, { MTLDataTypeLong, 8 }, { MTLDataTypeULong, 8 },
+		{ 121 /* MTLDataTypeBFloat, macOS 14 */, 2 },
+	};
+	for (const auto &v : vectors)
+		if (t >= v.first && t < v.first + 4) {
+			const NSUInteger n = t - v.first + 1, size = v.bytes * (n == 3 ? 4 : n);
+			return { size, size, v.bytes, v.bytes * n };
+		}
+	const bool half = t >= MTLDataTypeHalf2x2 && t <= MTLDataTypeHalf4x4;
+	if (half || (t >= MTLDataTypeFloat2x2 && t <= MTLDataTypeFloat4x4)) {   // 2x2, 2x3, 2x4, 3x2, ...: columns of 2, 3 or 4 rows
+		const NSUInteger k = t - (half ? MTLDataTypeHalf2x2 : MTLDataTypeFloat2x2), scalar = half ? 2 : 4, columns = 2 + k / 3, rows = 2 + k % 3;
+		const NSUInteger column = scalar * (rows == 2 ? 2 : 4);
+		return { columns * column, column, scalar, columns * rows * scalar };
 	}
+	return { 8, 8, 8, 8 };   // a buffer, texture, sampler or other object: its handle
 }
+static NSUInteger alignedTo(NSUInteger n, NSUInteger alignment) { return (n + alignment - 1) / alignment * alignment; }
 
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device arguments:(NSArray<MTLArgumentDescriptor *> *)arguments
 {
 	if (!(self = [super init]))
 		return nil;
 	_device = device;
-	_alignment = 8;
+	_alignment = 1;
 	NSArray *sorted = [arguments sortedArrayUsingComparator:^NSComparisonResult(MTLArgumentDescriptor *a, MTLArgumentDescriptor *b) {
 		return [@(a.index) compare:@(b.index)];
 	}];
 	for (MTLArgumentDescriptor *a in sorted) {
-		const NSUInteger size = argumentSize(a.dataType), align = MAX(size, a.constantBlockAlignment ?: 1), count = MAX(a.arrayLength, (NSUInteger)1);
-		_length = (_length + align - 1) / align * align;
-		_slots.push_back({ a.index, count, _length, size });
-		_length += size * count;
+		const ArgumentLayout l = argumentLayout(a.dataType);
+		const NSUInteger align = MAX(l.alignment, a.constantBlockAlignment), count = MAX(a.arrayLength, (NSUInteger)1);
+		_length = alignedTo(_length, align);
+		_slots.push_back({ a.index, count, _length, l.size, nil });
+		_length += l.size * count;
 		_alignment = MAX(_alignment, align);
 	}
-	_length = (_length + _alignment - 1) / _alignment * _alignment;
+	_length = alignedTo(_length, _alignment);
 	return self;
+}
+
+- (instancetype)initWithDevice:(RDNA4MTLDevice *)device structType:(MTLStructType *)type size:(NSUInteger)size alignment:(NSUInteger)alignment
+{
+	if (!type.members.count || !(self = [super init]))
+		return nil;
+	for (MTLStructMember *m in type.members)
+		if (m.offset >= UINT32_MAX)   // a struct type Metal made of argument descriptors, not laid out yet
+			return nil;
+	_device = device;
+	[self addStruct:type at:0 index:0 size:&_length alignment:&_alignment];
+	if (size && alignment)
+		_length = size, _alignment = alignment;
+	std::sort(_slots.begin(), _slots.end(), [](const ArgumentSlot &a, const ArgumentSlot &b) { return a.index < b.index; });
+	return self;
+}
+
+// The members of `type`, which lies at `base`, its indices counted from `index`: into _slots. Returns how many indices the struct spans, as
+// Metal counts them: a struct's members' from the struct's own, an array's elements' one after the other.
+- (NSUInteger)addStruct:(MTLStructType *)type at:(NSUInteger)base index:(NSUInteger)index size:(NSUInteger *)size alignment:(NSUInteger *)alignment
+{
+	NSUInteger span = 0, end = 0, most = 1;
+	NSArray<MTLStructMember *> *members = type.members;
+	for (NSUInteger i = 0; i < members.count; i++) {
+		MTLStructMember *m = members[i];
+		NSUInteger bytes = 0, align = 1;
+		const NSUInteger n = [self addType:m.dataType struct:m.structType array:m.arrayType pointer:m.pointerType at:base + m.offset
+		                             index:index + m.argumentIndex size:&bytes alignment:&align];
+		// ponytail: reflection has no packed types. One shows by where it or the next member lies; a packed_float3 at a multiple of 16
+		// with room behind it is taken for a float3, and the struct may come out up to 12 bytes longer (its size is not passed here)
+		if (m.dataType != MTLDataTypeStruct && m.dataType != MTLDataTypeArray && (m.offset % align || (i + 1 < members.count && m.offset + bytes > members[i + 1].offset))) {
+			const ArgumentLayout l = argumentLayout(m.dataType);
+			bytes = l.packed, align = l.scalar;
+		}
+		span = MAX(span, m.argumentIndex + n);
+		end = MAX(end, m.offset + bytes);
+		most = MAX(most, align);
+	}
+	*size = alignedTo(end, most);
+	*alignment = most;
+	return span;
+}
+- (NSUInteger)addType:(MTLDataType)t struct:(MTLStructType *)structType array:(MTLArrayType *)array pointer:(MTLPointerType *)pointer at:(NSUInteger)offset
+                index:(NSUInteger)index size:(NSUInteger *)size alignment:(NSUInteger *)alignment
+{
+	if (t == MTLDataTypeStruct)
+		return [self addStruct:structType at:offset index:index size:size alignment:alignment];
+	const MTLDataType element = t == MTLDataTypeArray ? array.elementType : t;
+	const NSUInteger count = t == MTLDataTypeArray ? array.arrayLength : 1;
+	if (element == MTLDataTypeStruct || element == MTLDataTypeArray) {
+		NSUInteger span = 0, stride = 0;
+		for (NSUInteger i = 0; i < count; i++) {
+			span += [self addType:element struct:array.elementStructType array:array.elementArrayType pointer:nil at:offset + i * stride index:index + span
+			                 size:size alignment:alignment];
+			stride = array.stride ?: *size;
+		}
+		*size = stride * count;
+		return span;
+	}
+	const ArgumentLayout l = argumentLayout(element);
+	const bool constant = l.scalar < 8 || (element >= MTLDataTypeLong && element <= MTLDataTypeULong4);
+	const NSUInteger stride = t == MTLDataTypeArray && constant && array.stride ? array.stride : l.size;   // (handles: 8 bytes each)
+	_slots.push_back({ index, count, offset, stride, t == MTLDataTypeArray ? array.elementPointerType : pointer });
+	*size = stride * count;
+	*alignment = stride % l.alignment ? l.scalar : l.alignment;
+	return count;
 }
 
 - (id<MTLDevice>)device { return _device; }
 - (NSUInteger)encodedLength { return _length; }
 - (NSUInteger)alignment { return _alignment; }
-- (void)setArgumentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset { _at = buffer ? (uint8_t *)cpuOf(buffer) + offset : nil; }
+- (void)setArgumentBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset
+{
+	uint8_t *bytes = buffer ? (uint8_t *)cpuOf(buffer) : nil;   // nil: none, or a private buffer
+	_at = bytes ? bytes + offset : nil;
+}
 - (void)setArgumentBuffer:(id<MTLBuffer>)buffer startOffset:(NSUInteger)start arrayElement:(NSUInteger)element
 {
 	[self setArgumentBuffer:buffer offset:start + element * _length];
@@ -7451,10 +7554,13 @@ static NSUInteger argumentSize(MTLDataType t)
 // Where argument `index` is in the buffer (an array's element by its own index), or nil.
 - (uint8_t *)at:(NSUInteger)index
 {
-	for (const auto &s : _slots)
-		if (_at && index >= s[0] && index < s[0] + s[1])
-			return _at + s[2] + (index - s[0]) * s[3];
-	return nil;
+	const ArgumentSlot *s = [self slot:index];
+	return _at && s ? _at + s->offset + (index - s->index) * s->stride : nil;
+}
+- (const ArgumentSlot *)slot:(NSUInteger)index
+{
+	auto after = std::upper_bound(_slots.begin(), _slots.end(), index, [](NSUInteger i, const ArgumentSlot &s) { return i < s.index; });
+	return after != _slots.begin() && index - after[-1].index < after[-1].count ? &after[-1] : nullptr;
 }
 - (void)put:(uint64_t)handle at:(NSUInteger)index
 {
@@ -7480,7 +7586,18 @@ static NSUInteger argumentSize(MTLDataType t)
 	for (NSUInteger i = 0; i < range.length; i++)
 		[self setSamplerState:samplers[i] atIndex:range.location + i];
 }
-- (id<MTLArgumentEncoder>)newArgumentEncoderForBufferAtIndex:(NSUInteger)index { return nil; }   // nested argument buffers: none so far
+- (void)setAccelerationStructure:(id<MTLAccelerationStructure>)structure atIndex:(NSUInteger)index
+{
+	[self put:structure ? structure.gpuResourceID._impl : 0 at:index];
+}
+// The argument buffer a buffer argument points to: known from a function's struct type, not from argument descriptors
+- (id<MTLArgumentEncoder>)newArgumentEncoderForBufferAtIndex:(NSUInteger)index
+{
+	const ArgumentSlot *s = [self slot:index];
+	MTLPointerType *p = s ? s->pointee : nil;
+	return p.elementIsArgumentBuffer ? [[RDNA4MTLArgumentEncoder alloc] initWithDevice:_device structType:p.elementStructType size:p.dataSize alignment:p.alignment]
+	                                 : nil;
+}
 
 RDNA4_ANSWER_MISSING
 @end
@@ -12622,6 +12739,15 @@ static NSArray *reflectedArguments(NSString *text, MTLVertexDescriptor *vertices
 RDNA4_ANSWER_MISSING
 @end
 
+// A compute pipeline's: Metal's own argument objects of the function (computeReflection)
+@interface RDNA4ComputeReflection : NSObject
+@property (copy) NSArray *arguments, *bindings;
+@end
+@implementation RDNA4ComputeReflection
+- (id)performanceStatistics { return nil; }
+RDNA4_ANSWER_MISSING
+@end
+
 @implementation RDNA4MTLDevice {
 	id _rdnaCompiler;
 	std::once_flag _compilerOnce;
@@ -15204,6 +15330,18 @@ enum { kCopyLayouts = 2 * kSlots };
 static id computeReflection(id<MTLDevice> device, id<MTLFunction> function, MTLPipelineOption options)
 {
 	NSData *d = glState(function) ? glReflection(function, [NSData data]) : nil;
+	// Others: the function's own reflection, which Metal asks this device's compiler for (private, as -newArgumentEncoderWithBufferIndex: does;
+	// without it none, as before)
+	SEL reflect = sel_registerName("reflectionWithOptions:");
+	if (!d && (options & (MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo)) && [(id)function respondsToSelector:reflect] && [(id)device compiler]) {
+		id r = ((id (*)(id, SEL, unsigned long long))objc_msgSend)(function, reflect, options);
+		if (![r respondsToSelector:@selector(bindings)] || ![r respondsToSelector:@selector(arguments)])
+			return nil;
+		RDNA4ComputeReflection *own = [RDNA4ComputeReflection new];
+		own.arguments = [r arguments];
+		own.bindings = [r bindings];
+		return own;
+	}
 	Class c = objc_getClass("MTLComputePipelineReflectionInternal");
 	SEL init = sel_registerName("initWithSerializedData:device:options:flags:");
 	if (!d || !c || ![c instancesRespondToSelector:init])
@@ -15248,6 +15386,23 @@ static id computeReflection(id<MTLDevice> device, id<MTLFunction> function, MTLP
 - (id<MTLArgumentEncoder>)newArgumentEncoderWithArguments:(NSArray<MTLArgumentDescriptor *> *)arguments
 {
 	return [[RDNA4MTLArgumentEncoder alloc] initWithDevice:self arguments:arguments];
+}
+// (private, _MTLDevice's: RDNA4MTLArgumentLayout above. Not asked: a function's encoder is nil, as before)
+- (id)newIndirectArgumentBufferLayoutWithStructType:(MTLStructType *)type
+{
+	RDNA4MTLArgumentLayout *layout = [RDNA4MTLArgumentLayout new];
+	layout.structType = type;
+	return layout;
+}
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithLayout:(id)layout
+{
+	if (![layout isKindOfClass:[RDNA4MTLArgumentLayout class]])
+		return nil;
+	return [[RDNA4MTLArgumentEncoder alloc] initWithDevice:self structType:((RDNA4MTLArgumentLayout *)layout).structType size:0 alignment:0];
+}
+- (id<MTLArgumentEncoder>)newArgumentEncoderWithBufferBinding:(id<MTLBufferBinding>)binding
+{
+	return [[RDNA4MTLArgumentEncoder alloc] initWithDevice:self structType:binding.bufferStructType size:binding.bufferDataSize alignment:binding.bufferAlignment];
 }
 
 - (id<MTLSamplerState>)newSamplerStateWithDescriptor:(MTLSamplerDescriptor *)descriptor
