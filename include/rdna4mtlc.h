@@ -27,6 +27,11 @@ enum { kMtlcNext = 0, kMtlcDeliver = 1 };
 /* After a kernel's code object (loaders read an ELF by its headers and stop before it): {this, the written mask}, for the native driver,
  * whose translations come back without the mask. */
 #define RDNA4_MTLC_WRITTEN 0x4b534d57u   /* 'WMSK' */
+/* Before those, after a mesh or object function's code object (a kernel here: tools/metal/m3/mesh.hpp), what its dispatches and draws need:
+ * {this, the buffer index of its info, vertices, primitives (at most), corners of a primitive, bytes of a threadgroup's record, bytes of the
+ * payload, the mesh threadgroups an object may ask for, the threads of a threadgroup (at most; 0: the function does not say)} */
+#define RDNA4_MTLC_MESH 0x4853454du   /* 'MESH' */
+#define RDNA4_MTLC_MESH_WORDS 9u
 
 /* A vertex or fragment shader's table (the host fills it; the shader finds its address in two user SGPRs): the buffers' 64-bit addresses at
  * +0 (indices 0-7), texture n's T# (8 dwords) at RDNA4_MTLC_TABLE_TEXTURES + 32 n, sampler n's S# (4 dwords) at RDNA4_MTLC_TABLE_SAMPLERS
