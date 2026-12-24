@@ -35,6 +35,14 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Occlusion queries count** (#156, by @shaderforge): visibility results are the samples the draws passed. They always said "visible" before.
 - **Raster order groups** (#157, by @shaderforge) for buffers and textures: overlapping fragments take turns. Writes to memory by a fragment
   shader are no longer made twice along the edge between two triangles.
+- **Depth and stencil textures are copied, with every level and slice** (#159, by @shaderforge), between textures and to and from buffers;
+  only whole depth images without stencil were. Shaders sample a depth texture's mip levels, a stencil can be viewed and read, and
+  Depth24Unorm_Stencil8 is kept as Depth32Float_Stencil8. Not done: resolves and copies of multisampled depth.
+- **Mesh and object shaders** (#161, by @shaderforge), as compute kernels and an ordinary draw. With an object shader or an indirect grid the
+  CPU waits for the card at each draw. Refused: vertex amplification, viewport indices, primitive ids, clip distances, and mesh draws in
+  indirect command buffers.
+- **GPU timestamps** (#160, by @shaderforge): counter sample buffers with the timestamp set, and `sampleTimestamps:gpuTimestamp:`.
+- **`all` and `any` of three-part vectors in kernels** (#158, by @shaderforge); a kernel with one was refused.
 - **Mipmaps are made on the card for every format, as Apple's drivers make them.** Only the formats of four bytes a pixel were, and those
   as if each held four 8-bit channels. Now each level is a linear sample of the one before: sRGB colours average in linear light, textures
   of odd sizes no longer drop their last row and column, and arrays and cubes have their levels made on the card too. 2048x2048 on an
@@ -47,7 +55,7 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Shadow maps kept in depth arrays and cubes.** Shaders could not use a `depth2d_array` or `depthcube_array` at all, a `depthcube`
   lookup always answered "lit", and a pass drawn into all layers at once put them all into the first one's depth. Every slice now has a
   depth and stencil buffer of its own, one after another in memory, and shaders read, sample, compare and gather any of them.
-  Flat depth textures gained `gather` and `gather_compare`. Still missing: sampling mip levels of a depth texture other than the first. On an
+  Flat depth textures gained `gather` and `gather_compare`. On an
   RX 9070 XT `test/depth-array-probe.m` gives 0 of 466 answers wrong.
 - **Every texture call of the Metal shading language is translated.** Of 432 forms (`sample`, `gather`, `read`, `write`, atomics and queries on
   each kind of texture and texel) 262 were refused, so a shader with one of them did not load: everything on `texture1d`, integer textures
