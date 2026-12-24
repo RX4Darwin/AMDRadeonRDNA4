@@ -92,7 +92,7 @@ macOS 没有 RDNA 3 或 RDNA 4 的驱动：Apple 对 AMD 的支持止步于 RDNA
 - 桌面：WindowServer 在显卡上合成，由显卡的显示引擎扫描输出。登录窗口、程序坞、带模糊玻璃效果的 Liquid Glass、应用窗口、动态壁纸。
 - 计算（包括间接调度）和 blit；各种形式的绘制（索引、实例化、间接、图元重启），顶点描述符（包括动态步长），最多八个颜色附件，混合（包括双源混合），深度和模板测试，2x 与 4x 多重采样，sRGB，带 mip 层级的纹理，纹理视图和纹理数组，3D 纹理，IOSurface。
 - **光线追踪**：加速结构（图元和实例）以及着色器中的光线查询——MetalQuake 的光线追踪阴影。
-- 3D 游戏：MetalQuake 在 4K 显示器上以 HDR、每秒约 100 帧运行。
+- 3D 游戏：MetalQuake 在 4K 显示器上以 HDR、每秒约 150 帧运行。
 - 网格着色器和对象着色器、由 CPU 编码的间接命令缓冲区、遮挡查询、光栅顺序组、用于缓冲区的 placement heap、BC 压缩纹理以及 GPU 时间戳。
 - Safari 和 Chrome 中的 WebGL（`rdna4-webkitgpu` 允许 Safari 沙盒化的 GPU 进程加载该 bundle，默认开启）。
 - 用 `tools/metal/m1/mtlprobe.m` 进行检查（`mtlprobe all`）。

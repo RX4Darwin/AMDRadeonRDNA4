@@ -132,7 +132,7 @@ og hjálparforrit þýðir þá yfir í gfx1201 (`tools/metal/m3/air2amdgpu.cpp`
   (multisampling), sRGB, áferðir (textures) með mip-stigum, áferðarsýnir og -fylki, þrívíðar áferðir, IOSurfaces.
 - **Geislarakning**: hröðunarformgerðir (acceleration structures, bæði fyrir frumform og tilvik) og geislafyrirspurnir (ray
   queries) í shaderum — geislaraktir skuggar MetalQuake.
-- Þrívíddarleikir: MetalQuake með HDR á 4K-skjá á um 100 römmum á sekúndu.
+- Þrívíddarleikir: MetalQuake með HDR á 4K-skjá á um 150 römmum á sekúndu.
 - Mesh- og object-skyggingarforrit, indirect command buffers sem örgjörvinn kóðar, occlusion queries, raster order groups,
   placement heaps fyrir biðminni, BC-þjappaðar áferðir og tímastimplar GPU.
 - WebGL í Safari og Chrome (GPU-ferli Safari í sandkassa fær að hlaða knippið (bundle) inn þökk sé `rdna4-webkitgpu`, sem er

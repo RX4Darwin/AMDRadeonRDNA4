@@ -131,7 +131,7 @@ AIR de Apple y un programa auxiliar los traduce a gfx1201 (`tools/metal/m3/air2a
   sRGB, texturas con niveles de mip, vistas y arreglos de texturas, texturas 3D, IOSurfaces.
 - **Trazado de rayos**: estructuras de aceleración (de primitivas y de instancias) y consultas de rayos en los shaders: las
   sombras con trazado de rayos de MetalQuake.
-- Juegos 3D: MetalQuake en HDR en una pantalla 4K a unos 100 fotogramas por segundo.
+- Juegos 3D: MetalQuake en HDR en una pantalla 4K a unos 150 fotogramas por segundo.
 - Shaders de malla y de objeto, búferes de comandos indirectos codificados por la CPU, consultas de oclusión, raster order groups,
   placement heaps para búferes, texturas comprimidas BC y marcas de tiempo de la GPU.
 - WebGL en Safari y Chrome (`rdna4-webkitgpu`, activado de forma predeterminada, permite al proceso de GPU aislado de Safari cargar el bundle).

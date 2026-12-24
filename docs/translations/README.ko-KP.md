@@ -128,7 +128,7 @@ macOS 26에서는 Lilu **1.7.1 또는 그 이상**이 필요하다(오래된 Lil
   포함), 8개까지의 색첨부물, 혼합(이중원천혼합 포함), 깊이 및 스텐실 검사, 2x와 4x 다중표본화, sRGB, 밉준위를 가진
   텍스쳐, 텍스쳐보기와 배렬, 3D 텍스쳐, IOSurface.
 - **광선추적**: 가속구조(원시도형 및 실례)와 쉐이더에서의 광선질의 — MetalQuake의 광선추적그림자.
-- 3D 유희: 4K 현시장치의 HDR에서 초당 약 100프레임으로 동작하는 MetalQuake.
+- 3D 유희: 4K 현시장치의 HDR에서 초당 약 150프레임으로 동작하는 MetalQuake.
 - mesh 및 object 쉐이더, CPU가 부호화하는 간접명령완충기, 가림질문(occlusion query), raster order group, 완충기용 placement heap, BC압축텍스쳐, GPU 시간표식.
 - Safari와 Chrome에서의 WebGL(Safari의 격리된 GPU 프로쎄스는 `rdna4-webkitgpu`에 의하여 번들적재가 허용된다. 기정으로
   켜져있다).

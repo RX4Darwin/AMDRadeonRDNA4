@@ -129,7 +129,7 @@ gelir ve bir yardımcı program tarafından gfx1201'e çevrilir (`tools/metal/m3
   sRGB, mip seviyeli dokular, doku görünümleri ve dizileri, 3D dokular, IOSurface'ler.
 - **Işın izleme**: hızlandırma yapıları (primitive ve instance) ve shader'larda ışın sorguları (ray query) — MetalQuake'in ışın
   izlemeli gölgeleri.
-- 3D oyunlar: 4K ekranda HDR ile saniyede yaklaşık 100 karede MetalQuake.
+- 3D oyunlar: 4K ekranda HDR ile saniyede yaklaşık 150 karede MetalQuake.
 - Mesh ve object shader'ları, CPU'nun kodladığı dolaylı komut arabellekleri, occlusion query'ler, raster order group'lar,
   arabellekler için placement heap'ler, BC sıkıştırmalı dokular ve GPU zaman damgaları.
 - Safari ve Chrome'da WebGL (Safari'nin sandbox'lı GPU işleminin bundle'ı yüklemesine `rdna4-webkitgpu` izin verir, varsayılan

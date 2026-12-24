@@ -92,7 +92,7 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 - میزکار: WindowServer تصویر را روی کارت ترکیب می‌کند و موتور نمایش کارت آن را به نمایشگر می‌فرستد. پنجرهٔ ورود، Dock، Liquid Glass با شیشهٔ محوشده‌اش، پنجره‌های برنامه‌ها، کاغذدیواری‌های متحرک.
 - محاسبات (از جمله dispatchهای غیرمستقیم) و عملیات blit؛ ترسیم به همهٔ شکل‌ها (indexed، instanced، indirect، primitive restart)، توصیفگرهای رأس (با strideهای پویا نیز)، تا هشت پیوست رنگ، آمیختن رنگ (blending، از جمله dual-source)، آزمون‌های عمق و استنسیل، چندنمونه‌گیری 2x و 4x، فضای sRGB، بافت‌ها با سطوح mip، نماها و آرایه‌های بافت، بافت‌های سه‌بعدی، IOSurfaceها.
 - **رهگیری پرتو (ray tracing)**: ساختارهای شتاب‌دهی (primitive و instance) و ray query در شیدرها — سایه‌های رهگیری‌شدهٔ MetalQuake.
-- بازی‌های سه‌بعدی: MetalQuake در HDR روی نمایشگر 4K با حدود 100 فریم در ثانیه.
+- بازی‌های سه‌بعدی: MetalQuake در HDR روی نمایشگر 4K با حدود 150 فریم در ثانیه.
 - شیدرهای mesh و object، بافرهای فرمان غیرمستقیمی که CPU کدگذاری می‌کند، occlusion query، ‏raster order group، ‏placement heap برای بافرها، بافت‌های فشردهٔ BC و مُهرهای زمانی GPU.
 - اجرای WebGL در Safari و Chrome ‏(گزینهٔ `rdna4-webkitgpu`، که به‌طور پیش‌فرض روشن است، به فرایند GPU سندباکس‌شدهٔ Safari اجازه می‌دهد باندل را بارگذاری کند).
 - ابزار `tools/metal/m1/mtlprobe.m` آن را بررسی می‌کند (`mtlprobe all`).

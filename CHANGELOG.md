@@ -20,6 +20,9 @@ otherwise). The newest version is on top. How versions and branches work is in `
   the command processor's own copy engine; from 64 KiB on a small kernel does them now, as it did copies of 256 KiB and more. RX 9070 XT:
   4 MiB cleared in 3.8 us (46 before), 64 MiB in 31 (720), 1 MiB uploaded in 7.4 (45). vkQuake2, which clears two 5120x2880 depth
   buffers and uploads 3 MB a frame, went from 202 to 257 fps, vkQuake from 97 to 114. `RDNA4_KERNELCOPY=0`: the copy engine, as before.
+- **HDR games run up to 60 % faster.** An app's finished frames stay in the card's memory, where the desktop reads them; those of 8 bytes a
+  pixel (RGBA16Float) did not, and crossed PCIe twice, 66 MB each time at 4K. MetalQuake at 3840x2160 with HDR on: 100 to 154-165 fps.
+  `RDNA4_APPHELD=0` in a program's environment: as before, for all its frames.
 - **OpenGL games run up to 28 % faster.** Since 0.5.5 an OpenGL app's draw thread put its own command buffers together, a job that belongs to
   the driver's thread; a game held up by its draw thread paid for it. OpenMW at Seyda Neen: 89 to 115 fps. Programs that do not use
   OpenGL are as they were. `RDNA4_INPLACE=0`: no program does it.

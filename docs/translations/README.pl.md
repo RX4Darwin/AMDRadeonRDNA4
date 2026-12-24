@@ -135,7 +135,7 @@ przychodzą w formacie AIR od Apple i są tłumaczone na gfx1201 przez program p
   2x i 4x, sRGB, tekstury z poziomami mip, widoki i tablice tekstur, tekstury 3D, IOSurface.
 - **Ray tracing**: struktury akceleracji (prymitywów i instancji) i zapytania o promienie (ray queries) w shaderach — cienie
   liczone metodą ray tracingu w MetalQuake.
-- Gry 3D: MetalQuake z HDR na ekranie 4K przy około 100 klatkach na sekundę.
+- Gry 3D: MetalQuake z HDR na ekranie 4K przy około 150 klatkach na sekundę.
 - Shadery mesh i object, pośrednie bufory poleceń kodowane przez CPU, zapytania o zasłonięcie, raster order groups, placement
   heaps dla buforów, tekstury z kompresją BC i znaczniki czasu GPU.
 - WebGL w Safari i Chrome (proces GPU Safari, działający w piaskownicy, może ładować bundle dzięki `rdna4-webkitgpu`,

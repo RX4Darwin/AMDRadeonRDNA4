@@ -130,7 +130,7 @@ AIR के रूप में आते हैं और एक हेल्प
   sRGB, mip लेवल वाले टेक्सचर, टेक्सचर व्यू और ऐरे, 3D टेक्सचर, IOSurface।
 - **रे ट्रेसिंग**: ऐक्सेलरेशन स्ट्रक्चर (primitive और instance) और शेडर में ray query — MetalQuake की
   रे-ट्रेस्ड शैडो।
-- 3D गेम: MetalQuake 4K डिस्प्ले पर HDR में, लगभग 100 फ़्रेम प्रति सेकंड।
+- 3D गेम: MetalQuake 4K डिस्प्ले पर HDR में, लगभग 150 फ़्रेम प्रति सेकंड।
 - mesh और object शेडर, CPU से एन्कोड किए गए इनडायरेक्ट कमांड बफ़र, occlusion query, raster order group, बफ़र के लिए placement
   heap, BC-कंप्रेस्ड टेक्सचर और GPU टाइमस्टैम्प।
 - Safari और Chrome में WebGL (Safari की सैंडबॉक्स्ड GPU प्रोसेस को बंडल लोड करने की अनुमति `rdna4-webkitgpu` देता है, जो

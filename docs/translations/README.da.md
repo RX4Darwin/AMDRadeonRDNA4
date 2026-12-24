@@ -130,7 +130,7 @@ AIR og oversættes til gfx1201 af et hjælpeprogram (`tools/metal/m3/air2amdgpu.
   sRGB, teksturer med mip-niveauer, teksturvisninger og -arrays, 3D-teksturer, IOSurfaces.
 - **Ray tracing**: accelerationsstrukturer (primitive og instance) og ray queries i shadere — MetalQuakes
   ray-tracede skygger.
-- 3D-spil: MetalQuake i HDR på en 4K-skærm med omkring 100 billeder i sekundet.
+- 3D-spil: MetalQuake i HDR på en 4K-skærm med omkring 150 billeder i sekundet.
 - Mesh- og object-shadere, indirect command buffers, som CPU'en koder, occlusion queries, raster order groups, placement heaps til
   buffere, BC-komprimerede teksturer og GPU-tidsstempler.
 - WebGL i Safari og Chrome (Safaris sandboxede GPU-proces får lov at indlæse bundlet via `rdna4-webkitgpu`, slået til som

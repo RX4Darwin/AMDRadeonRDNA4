@@ -3682,12 +3682,13 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 		// a target of WindowServer's (its displays' frames, the menu bars: made as render targets; the apps' windows it only reads)
 		// With HDR on, the 8-byte surface each frame is drawn into before its conversion to the display's format too ("CoreDisplay Assembly"):
 		// in host memory, WindowServer's draws took 4 ms a submission instead of 1 and drained the card after each
-		if (_memory && !planar && bytes >= (1u << 20) &&
-		    (_fm->bpp == 4 ? (d.usage & MTLTextureUsageRenderTarget) != 0 : _fm->bpp == 8 && isWindowServer() && coreDisplayOwn(surface)))
+		// An app's HDR frames are 8 bytes a pixel as well (MetalQuake's RGBA16Float drawables: 66 MB over PCIe twice a frame, 2026-12-24)
+		const BOOL large = _memory && !planar && bytes >= (1u << 20) && (_fm->bpp == 4 || _fm->bpp == 8);
+		if (large && (_fm->bpp == 8 && isWindowServer() ? coreDisplayOwn(surface) : (d.usage & MTLTextureUsageRenderTarget) != 0))
 			_held = heldFor(surface, YES, device, _memory);
-		else if (_memory && !planar && _fm->bpp == 4 && bytes >= (1u << 20) && heldOn() && !heldFor(surface, NO, nil, nil))
+		else if (large && heldOn() && !heldFor(surface, NO, nil, nil))
 			_shared = sharedFor(surface, device, bytes);   // (not one of WindowServer's own frames: an app's, maybe in its VRAM)
-		else if (_memory && !planar && _fm->bpp == 4 && bytes >= (1u << 20) && appHeld())
+		else if (large && appHeld())
 			_readsHeld = YES;
 	}
 	if (!_memory && !_sharedShadow.vramGpu)   // (a video plane's copy may be in VRAM only)
@@ -4314,7 +4315,7 @@ static uint64_t tiledBytes(uint64_t width, uint64_t height, uint32_t bpp)
 }
 - (void)holdAsDrawable
 {
-	if (_held || !appHeld() || !_surface || _surfaceRows || !_memory || _fm->bpp != 4 || _memory.length < (1u << 20))
+	if (_held || !appHeld() || !_surface || _surfaceRows || !_memory || (_fm->bpp != 4 && _fm->bpp != 8) || _memory.length < (1u << 20))
 		return;
 	_held = heldFor(_surface, YES, _device, _memory);
 }
@@ -14879,6 +14880,16 @@ static void drawTimeAdd(uint32_t kind, uint64_t ticks)
 	memset(count, 0, sizeof count), memset(sum, 0, sizeof sum), memset(hist, 0, sizeof hist), total = 0;
 }
 
+// (RDNA4_DRAWTIME) A batch's first slot: the clock as the CP starts it, put before the `n` dwords of `ib`, to its state page at +16.
+static uint32_t drawTimeStart(uint32_t *ib, uint32_t n, uint64_t misc)
+{
+	const uint64_t at = misc + 16;   // COPY_DATA: GPU_CLOCK_COUNT (9), 64 bits, to memory, confirmed
+	const uint32_t start[6] = { 0xc0044000u, 9u | 5u << 8 | 1u << 16 | 1u << 20, 0, 0, (uint32_t)at, (uint32_t)(at >> 32) };
+	memmove(ib + 6, ib, n * 4);
+	memcpy(ib, start, sizeof start);
+	return 6;
+}
+
 // (RDNA4_DRAWTIME) The card's time by pipeline: every 5000 draws, the ten that took the most of it (MetalQuake, 2026-11-24).
 static void drawTimeByPipeline(NSString *name, uint64_t ticks, uint64_t verts)
 {
@@ -15666,7 +15677,7 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 	const BOOL needL2Inv = inClChain ? ((!clCont && !(keepComputeL2On() && _l2CleanForCompute.load(std::memory_order_acquire))) || (!vramOnly && !_clRunInvalidatedL2)) : YES;
 	if (inRun)
 		_runRange[_runRanges][0] = job.out, _runRange[_runRanges][1] = job.out + job.outBytes, _runRanges++;
-	uint32_t ib[96 + 8], n = 0;
+	uint32_t ib[96 + 8 + 6], n = 0;
 	if (_clConcurrentOpen && (!clCont || !concurrent || needL2Inv)) {
 		ib[n++] = Pm4::header(Pm4::OpEventWrite, 0);
 		ib[n++] = 7u | 4u << 8;
@@ -15749,7 +15760,9 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 		_clRunInvalidatedL2 = NO;
 		_clRunTouchedHost = NO;
 	}
-	if (drawTimeOn()) {   // its end on the card's clock, as a draw's
+	if (drawTimeOn()) {   // its end on the card's clock, as a draw's (and its start: a frame's first was charged the idle time before it)
+		if (!_batchCount)
+			n += drawTimeStart(ib, n, _misc.gpu + (uint64_t)slot * kMiscBytes);
 		const uint64_t at = _misc.gpu + (uint64_t)slot * kMiscBytes + 8;
 		const uint32_t stamp[8] = { Pm4::header(Pm4::OpReleaseMem, 6), 0x528u, 3u << 29, (uint32_t)at, (uint32_t)(at >> 32), 0, 0, 0 };
 		memcpy(ib + n, stamp, sizeof stamp);
@@ -16432,13 +16445,8 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	}
 	const BOOL timed = drawTimeOn() && total + 8u + finishReserve <= RDNA4_TRIRUN_PAGE / 4;
 	misc[2] = 0;
-	if (timed && !_batchCount && total + 8u + 6u + finishReserve <= RDNA4_TRIRUN_PAGE / 4) {   // a batch's first: the clock as the CP starts it, at +16
-		const uint64_t at = miscGpu + 16;   // COPY_DATA: GPU_CLOCK_COUNT (9), 64 bits, to memory, confirmed
-		const uint32_t start[6] = { 0xc0044000u, 9u | 5u << 8 | 1u << 16 | 1u << 20, 0, 0, (uint32_t)at, (uint32_t)(at >> 32) };
-		memmove(ib + 6, ib, total * 4);
-		memcpy(ib, start, sizeof start);
-		total += 6;
-	}
+	if (timed && !_batchCount && total + 8u + 6u + finishReserve <= RDNA4_TRIRUN_PAGE / 4)
+		total += drawTimeStart(ib, total, miscGpu);
 	if (timed) {   // RELEASE_MEM: BOTTOM_OF_PIPE_TS, EVENT_INDEX 5, DATA_SEL 3 (the 64-bit GPU clock)
 		const uint64_t at = miscGpu + 8;
 		const uint32_t stamp[8] = { Pm4::header(Pm4::OpReleaseMem, 6), 0x528u, 3u << 29, (uint32_t)at, (uint32_t)(at >> 32), 0, 0, 0 };
