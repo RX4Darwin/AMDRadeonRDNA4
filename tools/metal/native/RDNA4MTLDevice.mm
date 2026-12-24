@@ -15921,6 +15921,11 @@ RDNA4_ANSWER_MISSING
 // out as it was left, not zeroed: work encoded before it was given back may still be to run. A buffer for which it has no room gets memory
 // of its own, and so do its textures. In WindowServer every buffer still has its own (it keeps no temporaries by the thousand, and its
 // heaps' reuse is untried). RDNA4_HEAPS=0: so everywhere.
+// A placement heap is one buffer of the heap's size, made with it (a heap over 256 MiB too: its pieces' addresses follow one another), and a
+// buffer at an offset the memory there: those that overlap are the same memory to the CPU and the card, where the app put them (MoltenVK
+// maps a Vulkan allocation through one and makes its buffers at offsets of others). What is done to memory is ordered by address or for all
+// of it here, not by object. Not zeroed again for a later buffer. ponytail: no textures at an offset (a private one is in the card's memory
+// or the Mac's by its format, usage and levels, not by its heap): nil, not one with memory of its own that aliases nothing.
 constexpr uint64_t kHeapChunk = 64ull << 20, kHeapLargest = 256ull << 20;   // a large heap's chunk of small buffers; the kext's largest
 // base: where it lies in the heap; free: its free ranges, offset -> length
 struct HeapChunk { rdna4_buffer_t buf; void *cpu; uint64_t base; bool vram = false; std::map<uint64_t, uint64_t> free; };
@@ -15931,7 +15936,8 @@ struct HeapChunk { rdna4_buffer_t buf; void *cpu; uint64_t base; bool vram = fal
 	MTLStorageMode _storage;
 	std::mutex _lock;
 	std::vector<HeapChunk> _chunks;
-	uint64_t _committed, _taken;   // the bytes of its chunks, and of its buffers' pieces of them
+	uint64_t _committed, _taken;   // the bytes of its chunks, and of its buffers' pieces of them (a placement heap's: up to its furthest one's end)
+	RDNA4MTLBuffer *_whole;        // a placement heap's memory, nil: another heap
 }
 
 @synthesize label;
@@ -15942,12 +15948,21 @@ struct HeapChunk { rdna4_buffer_t buf; void *cpu; uint64_t base; bool vram = fal
 		_device = device;
 		_size = d.size;
 		_storage = d.storageMode;
+		if (d.type == MTLHeapTypePlacement) {
+			// (a managed one in the Mac's memory, as another heap's chunks)
+			_whole = [[RDNA4MTLBuffer alloc] initWithDevice:device length:_size
+			                                        options:_storage == MTLStorageModePrivate ? MTLResourceStorageModePrivate : MTLResourceStorageModeShared];
+			if (!_whole)
+				return nil;
+			gHeapBytes += _whole.allocatedSize;
+		}
 	}
 	return self;
 }
 
 - (void)dealloc
 {
+	gHeapBytes -= _whole.allocatedSize;
 	for (HeapChunk &c : _chunks) {
 		if (c.vram) {
 			rdna4_free(_device.gpu, &c.buf);
@@ -16013,6 +16028,8 @@ struct HeapChunk { rdna4_buffer_t buf; void *cpu; uint64_t base; bool vram = fal
 
 - (void)giveBack:(const HeapPiece *)piece
 {
+	if (_whole)   // (the app keeps account of what is in use)
+		return;
 	std::lock_guard<std::mutex> hold(_lock);
 	std::map<uint64_t, uint64_t> &free = _chunks[piece->chunk].free;
 	uint64_t at = piece->at, length = piece->buf.bytes;
@@ -16035,7 +16052,7 @@ struct HeapChunk { rdna4_buffer_t buf; void *cpu; uint64_t base; bool vram = fal
 - (MTLCPUCacheMode)cpuCacheMode { return MTLCPUCacheModeDefaultCache; }
 - (MTLHazardTrackingMode)hazardTrackingMode { return MTLHazardTrackingModeTracked; }
 - (MTLResourceOptions)resourceOptions { return (MTLResourceOptions)_storage << MTLResourceStorageModeShift; }
-- (MTLHeapType)type { return MTLHeapTypeAutomatic; }
+- (MTLHeapType)type { return _whole ? MTLHeapTypePlacement : MTLHeapTypeAutomatic; }
 - (NSUInteger)size { return _size; }
 - (NSUInteger)usedSize
 {
@@ -16047,6 +16064,8 @@ struct HeapChunk { rdna4_buffer_t buf; void *cpu; uint64_t base; bool vram = fal
 - (NSUInteger)maxAvailableSizeWithAlignment:(NSUInteger)alignment   // (every piece starts on a page)
 {
 	std::lock_guard<std::mutex> hold(_lock);
+	if (_whole)
+		return (NSUInteger)(_size - MIN(_taken, (uint64_t)_size));
 	uint64_t most = MIN(self.room, kHeapLargest);
 	for (HeapChunk &c : _chunks)
 		for (auto &range : c.free)
@@ -16059,14 +16078,44 @@ struct HeapChunk { rdna4_buffer_t buf; void *cpu; uint64_t base; bool vram = fal
 {
 	static const bool pieces = strcmp(getprogname(), "WindowServer") && (!getenv("RDNA4_HEAPS") || atoi(getenv("RDNA4_HEAPS")));
 	HeapPiece piece;
-	if (pieces && _device.gpu && length <= kHeapLargest && [self take:((length ?: 1) + 4095) & ~4095ull piece:&piece])
+	if (pieces && !_whole && _device.gpu && length <= kHeapLargest && [self take:((length ?: 1) + 4095) & ~4095ull piece:&piece])
 		return [[RDNA4MTLBuffer alloc] initWithDevice:_device heap:self piece:&piece length:length options:options];
 	return [_device newBufferWithLength:length options:options];
+}
+
+- (id<MTLBuffer>)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options offset:(NSUInteger)offset
+{
+	const MTLStorageMode storage = (MTLStorageMode)((options & MTLResourceStorageModeMask) >> MTLResourceStorageModeShift);
+	if (!_whole || !length || offset > _size || length > _size - offset || (offset & 4095) || storage != _storage) {
+		rdna4Error([NSString stringWithFormat:@"a buffer of %lu bytes, storage %lu, at %lu of a heap of %lu bytes, type %ld, storage %lu: only inside a "
+		                                      @"placement heap, at a multiple of 4096, with the heap's storage mode", (unsigned long)length,
+		                                      (unsigned long)storage, (unsigned long)offset, (unsigned long)_size, (long)self.type,
+		                                      (unsigned long)_storage], 0);
+		return nil;
+	}
+	const uint64_t bytes = (length + 4095) & ~4095ull;   // (inside _whole, which is whole pages too)
+	const rdna4_buffer_t *const all = _whole.runtimeBuffer;
+	uint8_t *const cpu = static_cast<uint8_t *>(cpuOf(_whole));
+	const HeapPiece piece = { { _whole.vram ? all->handle : 0, all->gpu + offset, bytes }, cpu ? cpu + offset : nullptr, 0, offset, offset, !!_whole.vram };
+	{
+		std::lock_guard<std::mutex> hold(_lock);
+		if (offset + bytes > _taken)
+			gHeapTaken += offset + bytes - _taken, _taken = offset + bytes;
+	}
+	return [[RDNA4MTLBuffer alloc] initWithDevice:_device heap:self piece:&piece length:length options:options];
 }
 
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
 {
 	return [_device newTextureWithDescriptor:descriptor];
+}
+
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor offset:(NSUInteger)offset
+{
+	rdna4Error([NSString stringWithFormat:@"a texture of format %lu, %lux%lu, at %lu of a heap: only buffers are placed so far",
+	                                      (unsigned long)descriptor.pixelFormat, (unsigned long)descriptor.width, (unsigned long)descriptor.height,
+	                                      (unsigned long)offset], 0);
+	return nil;
 }
 
 RDNA4_ANSWER_MISSING
