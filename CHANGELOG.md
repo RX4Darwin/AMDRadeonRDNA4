@@ -5,6 +5,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.5.11 (on `next`, no number yet)
 
+- **The first draw after a pause is no longer lost.** After two seconds without graphics work the card's graphics part powers down, and what
+  was drawn first when it came back never appeared: a window update left out, a frame without its first object. The first write of the
+  viewport registers after a power-up has no effect; the driver now makes one itself each time. `test/wake-draw-probe.m` lost its first draw in
+  about half its rounds on an RX 9070 XT (WindowServer's was lost in the others), and now in none of 16.
 - **The login screen comes up to 11 seconds sooner (#137, reported by @LuisFellp).** Two waits at boot are gone. The driver asked the
   card's power controller to keep the graphics block on before that controller had its firmware, and waited 6 s for answers that
   could not come. It also slept 5 s before starting the card, which was meant for a desktop that did not need the driver yet;

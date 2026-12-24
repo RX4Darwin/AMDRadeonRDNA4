@@ -183,6 +183,13 @@ bool RDNA4Compute::gfxRingResume() {
 	     kGfxRingSize >> 10, gfxRing.mc(), rdGc(CpRb0Cntl),
 	     "doorbell", rdGc(CpMeCntl), stat,
 	     stat ? " (did not idle: amdgpu reports and goes on)" : "");
+	// The viewports, each once, ahead of any draw (they go out with the caller's first packet): after a power-up the first write of a
+	// viewport's eight registers (PA_CL_VPORT_XSCALE .. PA_SC_VPORT_ZMAX) is without effect, whatever it writes, and the draws until the
+	// next one are gone. A client writes them once a stream: the first after each GFXOFF drew nothing (test/wake-draw-probe.m, 2026-12-24).
+	const uint32_t viewport[8] = {};
+	uint32_t pkt[2 + 8];
+	for (uint32_t i = 0; i < 16; i++)
+		gfxRing.emit(pkt, Pm4::setContextRegs(pkt, 0x10f + 8 * i, viewport, 8));
 	return true;
 }
 
