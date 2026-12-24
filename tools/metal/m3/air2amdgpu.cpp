@@ -3535,8 +3535,10 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			position = static_cast<int>(k);
 		else if (vertex && kind == "air.vertex_output")
 			vars.push_back({k, fnv(mdString(o, 1)), false, 0});
+		// (exported for the native driver only, which asks for scratch in draws too: the PV host reads the header's bits 16-31 as more values
+		// than there are, and refused the draw)
 		else if (vertex && kind == "air.point_size")
-			pointSizeMember = static_cast<int>(k);
+			pointSizeMember = getenv("RDNA4_DRAW_SCRATCH") ? static_cast<int>(k) : -1;
 		// ponytail: clip distances dropped: what a user clip plane would cut is drawn (OpenMW's water reflection draws what is under the
 		// water too); the hardware's (POS1 export, PA_CL_VS_OUT_CNTL CLIP_DIST_ENA) when that shows
 		else if (vertex && kind == "air.clip_distance")
@@ -4817,7 +4819,7 @@ static std::string cachePath(StringRef lib, const char *name) {
 	const uint64_t key = xxh3_64bits(arrayRefFromStringRef(lib)) ^ xxh3_64bits(arrayRefFromStringRef(StringRef(name))) * 31 ^
 	                     xxh3_64bits(arrayRefFromStringRef(StringRef(build)));
 
-	return std::string(kCacheDir) + "/" + Twine::utohexstr(key).str() + "-" + std::to_string(lib.size()) + ".rgfx";
+	return std::string(kCacheDir) + "/" + Twine::utohexstr(key).str() + "-" + std::to_string(lib.size()) + (getenv("RDNA4_DRAW_SCRATCH") ? "-n" : "") + ".rgfx";
 }
 
 static bool cached(StringRef lib, const char *name, Kernel &out) {
@@ -4910,6 +4912,13 @@ static int serve() {
 		if (kr != KERN_SUCCESS)
 			return fail("the kext ended the session (0x" + Twine::utohexstr(kr).str() + ")");
 		name[sizeof(name) - 1] = 0;
+		// Our own accelerator runs: the requests are the native driver's, from processes whose sandbox lets them start no translator (WebGL in
+		// Safari and Chrome), which tells its own the same (translateFunctionNow). Without it they are the PV host's. (Looked for at a request:
+		// the kext publishes it after the service this connected to.)
+		if (const io_service_t native = getenv("RDNA4_DRAW_SCRATCH") ? 0 : IOServiceGetMatchingService(MACH_PORT_NULL, IOServiceMatching("RDNA4Accelerator"))) {
+			setenv("RDNA4_DRAW_SCRATCH", "1", 1);
+			IOObjectRelease(native);
+		}
 		Kernel k {};
 		const StringRef library(lib.data(), req[1]);
 		const bool hit = cached(library, name, k);
