@@ -4264,11 +4264,12 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	};
 	// A texture or sampler handle: the address of its T# (table + 64 + 32 n) or S# (table + 576 + 16 n), which legalize() loads.
 	auto handle = [&](uint64_t offset, Type *t) -> Value * { return b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(offset)), t); };
-	auto fragPosition = [&]() {        // fragment: the pixel's window position x, y, depth z and w (POS_X..W_FLOAT)
+	// fragment: the pixel's window position x, y, depth z and 1 / w (POS_X..W_FLOAT, whose last is w)
+	auto fragPosition = [&]() {
 		Value *r = PoisonValue::get(v4f32);
-		for (unsigned c = 0; c < 4; c++)
+		for (unsigned c = 0; c < 3; c++)
 			r = b.CreateInsertElement(r, f->getArg(kPosX + c), c);
-		return r;
+		return b.CreateInsertElement(r, b.CreateUnaryIntrinsic(Intrinsic::amdgcn_rcp, f->getArg(kPosX + 3)), 3);
 	};
 	auto framebuffer = [&]() -> Value * {   // fragment: colour attachment 0 at this pixel (image.load from the T# at its place in the table)
 		Value *at = b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(RDNA4_MTLC_TABLE_FRAMEBUFFER)), PointerType::get(ctx, 4));
