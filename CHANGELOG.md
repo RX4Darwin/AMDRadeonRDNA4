@@ -17,8 +17,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Mipmaps are made on the card for every format, as Apple's drivers make them.** Only the formats of four bytes a pixel were, and those
   as if each held four 8-bit channels. Now each level is a linear sample of the one before: sRGB colours average in linear light, textures
   of odd sizes no longer drop their last row and column, and arrays and cubes have their levels made on the card too. 2048x2048 on an
-  RX 9070 XT: 0.06 ms for RGBA8, RG11B10Float, RGB10A2 and RG16Float (0.9 before the next change, 5 to 6 made by the CPU). 3D textures' levels are still the CPU's.
-  `test/generate-mipmaps-probe.m` gives 0 of 95 cases wrong.
+  RX 9070 XT: 0.06 ms for RGBA8, RG11B10Float, RGB10A2 and RG16Float (0.9 without the
+  change to private textures above). 3D textures' levels are still the CPU's. `test/generate-mipmaps-probe.m` gives 0 of 95 cases wrong.
 - **The first draw after a pause is no longer lost.** After two seconds without graphics work the card's graphics part powers down, and what
   was drawn first when it came back never appeared: a window update left out, a frame without its first object. The first write of the
   viewport registers after a power-up has no effect; the driver now makes one itself each time. `test/wake-draw-probe.m` lost its first draw in
