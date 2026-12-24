@@ -2290,7 +2290,8 @@ enum { kWrittenRanges = 8 };   // ranges kept apart (more: the two nearest merge
 - (uint32_t)sampleOr;                       // the OR of some of its pixels' first 4 bytes (the trace)
 - (NSString *)origin;                       // where its pixels are (the trace)
 - (RDNA4MTLTexture *)level:(NSUInteger)level;   // level `level` as a texture of its own (kept): a render pass's attachment level
-- (RDNA4MTLTexture *)level:(NSUInteger)level slice:(NSUInteger)slice;   // the same of an array's or a cube's slice
+- (RDNA4MTLTexture *)level:(NSUInteger)level slice:(NSUInteger)slice;   // the same of an array's or a cube's slice, or a 3D texture's plane
+- (RDNA4MTLTexture *)image:(NSUInteger)level slice:(NSUInteger)slice;   // what a blit copies: a 3D texture's level as a volume, else level:slice:
 - (RDNA4MTLTexture *)depthLevel:(NSUInteger)level slice:(NSUInteger)slice;   // a depth cube's or array's image as a depth texture
 @property (readonly, direct) BOOL shadowed;         // the GPU reads a copy of an IOSurface's pixels (refresh)
 - (const uint8_t *)surfaceRow:(NSUInteger)y;   // a shadowed texture's row y in its IOSurface (the CPU's view of the pixels)
@@ -3058,7 +3059,7 @@ static void trimDirtyRects(std::vector<RDNA4DirtyRect> &rects)
 	// Levels in the hardware's order (chainLevels:), one T# for all: the root's level count, size, and where this one's first slice's chain
 	// starts from the memory's start. 0 levels: not so (one level, or a video plane's, _mipTail). The first level is at _offset, the others
 	// before it: their _levelOffset wraps around.
-	NSUInteger _chainLevels, _chainWidth, _chainHeight, _chainAt, _chainFirst;
+	NSUInteger _chainLevels, _chainWidth, _chainHeight, _chainDepth, _chainAt, _chainFirst;
 	NSUInteger _mipTailStart; // root layout offset of level 1; copied into views
 	const uint8_t *_surfaceRows;   // shadowed: the IOSurface's own pixels, _surfaceRowBytes apart; _memory is the GPU's copy
 	NSUInteger _surfaceRowBytes;
@@ -3139,7 +3140,9 @@ static void trimDirtyRects(std::vector<RDNA4DirtyRect> &rects)
 	const uint64_t at = self.gpuBase - _offset + _chainAt;
 	const uint32_t sel = viewSel(_fm->sel, _swizzle), w = (uint32_t)_chainWidth, h = (uint32_t)_chainHeight, first = (uint32_t)(_chainFirst + level);
 
-	if (_slices)
+	if (_type == MTLTextureType3D)
+		linearVolume(t, at, _fm->gfx, sel, w, h, (uint32_t)_chainDepth);
+	else if (_slices)
 		linearArray2d(t, at, _fm->gfx, sel, w, h, (uint32_t)_slices);
 	else
 		linearImage(t, at, _fm->gfx, sel, w, h, 1);
@@ -3164,7 +3167,7 @@ static void trimDirtyRects(std::vector<RDNA4DirtyRect> &rects)
 		[self descriptor:t];
 		return;
 	}
-	if (_chainLevels && (_slices || self.block > 1)) {   // (the chain's pitches, which the hardware does not take from a level's own size)
+	if (_chainLevels && (_slices || self.block > 1 || _type == MTLTextureType3D)) {   // (the chain's pitches, which the hardware does not take from a level's own size)
 		[self chainDescriptor:t level:level levels:1];
 		return;
 	}
@@ -3527,7 +3530,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 		msaaImage(t, self.gpuBase, _fm->gfx, viewSel(_fm->sel, _swizzle), (uint32_t)_width, (uint32_t)_height, _samples == 4 ? 2 : 1);
 		return;
 	}
-	if (_chainLevels && (_levels > 1 || _slices || self.block > 1)) {
+	if (_chainLevels && (_levels > 1 || _slices || self.block > 1 || _type == MTLTextureType3D)) {
 		[self chainDescriptor:t level:0 levels:_levels];
 		return;
 	}
@@ -3700,15 +3703,25 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 		return self;
 	}
 	_fm = bcFormat(format) ?: colourFormat(format);
-	// Of an array or a cube: as one (its slices from slices.location), a 2D image of one slice, or a 3D identity/format-reinterpretation view.
+	// Of an array or a cube: as one (its slices from slices.location), or a 2D image of one slice. Of a 3D texture: as one, or (level:slice:)
+	// a 2D image of one plane.
 	const NSUInteger s = slices.location;
-	const BOOL threeD = t->_type == MTLTextureType3D && type == MTLTextureType3D && !l && !s;
+	const BOOL threeD = t->_type == MTLTextureType3D && type == MTLTextureType3D && !s;
+	const BOOL plane = t->_type == MTLTextureType3D && type == MTLTextureType2D && levels.length <= 1 && s < MAX(t->_depth >> l, (NSUInteger)1);
 	const BOOL layered = t->_slices && (type == MTLTextureTypeCube || type == MTLTextureTypeCubeArray || type == MTLTextureType2DArray);
 	const BOOL converted = format != t->_format && (xr::is((uint32_t)format) || xr::is((uint32_t)t->_format));   // (its memory is not its bytes)
-	if (t->_isDepth || !t->_fm || !_fm || converted || _fm->bpp != t->_fm->bpp || !bcFormat(format) != !bcFormat(t->_format) || l >= have || (s && (t->_slices ? s >= t->_slices : YES)) ||
-	    (t->_type == MTLTextureType3D && !threeD)) {
+	// A BC texture as one of its blocks' size, RG32Uint or RGBA16Uint of BC1 (a kernel writing blocks): a block a texel, sizes rounded up.
+	// The hardware halves the texels it is told, so the levels must have as many blocks as that gives.
+	const NSUInteger block = t->_fm && !bcFormat(format) ? t.block : 1;
+	const NSUInteger shown = MIN(levels.length ?: 1, have - MIN(l, have));
+	const NSUInteger wide = unitsOf(t->_chainLevels ? t->_chainWidth : t->_width, block), high = unitsOf(t->_chainLevels ? t->_chainHeight : t->_height, block);
+	BOOL blocksFit = !bcFormat(format) || t.block > 1;
+	for (NSUInteger k = l; k < l + shown && block > 1 && (shown > 1 || layered || threeD); k++)
+		blocksFit = blocksFit && [t wide:k] == MAX(wide >> (t->_chainFirst + k), (NSUInteger)1) && [t high:k] == MAX(high >> (t->_chainFirst + k), (NSUInteger)1);
+	if (t->_isDepth || !t->_fm || !_fm || converted || _fm->bpp != t->_fm->bpp || !blocksFit || l >= have || (s && !plane && (t->_slices ? s >= t->_slices : YES)) ||
+	    (t->_type == MTLTextureType3D && !threeD && !plane)) {
 		rdna4Error([NSString stringWithFormat:@"a view of format %lu, type %lu, levels %lu+%lu, slices %lu+%lu of a texture of format %lu: only colour "
-		                                      @"textures, the same size a pixel, an array's slices or 3D identity view, so far",
+		                                      @"textures, the same size a pixel, an array's slices or a 3D texture's levels, so far",
 		                                      (unsigned long)format, (unsigned long)type, (unsigned long)l, (unsigned long)levels.length,
 		                                      (unsigned long)s, (unsigned long)slices.length, (unsigned long)t->_format], 0);
 		return nil;
@@ -3719,7 +3732,8 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	_mipTailStart = t->_mipTailStart;
 	_nativeMipChain = t->_nativeMipChain;
 	_firstNativeMip = t->_firstNativeMip + l;
-	_chainLevels = t->_chainLevels, _chainWidth = t->_chainWidth, _chainHeight = t->_chainHeight, _chainFirst = t->_chainFirst + l;
+	_chainLevels = t->_chainLevels, _chainWidth = unitsOf(t->_chainWidth, block), _chainHeight = unitsOf(t->_chainHeight, block),
+	 _chainDepth = t->_chainDepth, _chainFirst = t->_chainFirst + l;
 	_chainAt = t->_chainAt + s * t->_levelSlice[l];
 	_vramTarget = t->_vramTarget;
 	_vram = t->_vram;         // a multisampled texture's samples (its only memory) and how many: without them a view of one had address 0 and
@@ -3730,24 +3744,24 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	_plane = t->_plane;
 	_surfaceRows = l ? NULL : t->_surfaceRows;   // a level of a shadowed texture: ponytail, level 0 only is kept current
 	_surfaceRowBytes = t->_surfaceRowBytes;
-	const NSUInteger base = t->_levelOffset[l] + s * t->_levelSlice[l];   // (_levelSlice is 0 but for arrays and cubes)
+	const NSUInteger base = t->_levelOffset[l] + s * t->_levelSlice[l];   // (_levelSlice is 0 but for arrays, cubes and 3D textures)
 	_offset = t->_offset + base;
 	_rowBytes = t->_levelRow[l] ?: t->_rowBytes;
-	_width = MAX(t->_width >> l, (NSUInteger)1);
-	_height = MAX(t->_height >> l, (NSUInteger)1);
+	_width = unitsOf(MAX(t->_width >> l, (NSUInteger)1), block);   // (a BC view's stay texels)
+	_height = unitsOf(MAX(t->_height >> l, (NSUInteger)1), block);
 	_format = format;
 	_usage = t->_usage;
 	_type = threeD ? MTLTextureType3D : layered ? type : t->_samples > 1 ? t->_type : type == MTLTextureType1DArray || type == MTLTextureType1D ? type : MTLTextureType2D;
 	_slices = layered ? MIN(slices.length ?: (t->_slices - s), t->_slices - s) : 0;
 	_layers = layered ? (_type == MTLTextureTypeCube || _type == MTLTextureTypeCubeArray ? MAX(_slices / 6, (NSUInteger)1) : _slices)
 	                  : (t->_type == MTLTextureType1DArray ? t->_layers : 1);
-	_slicePitch = threeD ? t->_slicePitch : layered ? t->_levelSlice[l] : 0;
-	_depth = threeD ? t->_depth : 1;
+	_slicePitch = threeD || layered ? t->_levelSlice[l] : 0;
+	_depth = threeD ? MAX(t->_depth >> l, (NSUInteger)1) : 1;
 	_levels = MIN(levels.length ?: 1, have - l);
 	for (NSUInteger k = 0; k < _levels; k++) {
 		_levelOffset[k] = t->_levelOffset[l + k] + s * t->_levelSlice[l + k] - base;
 		_levelRow[k] = t->_levelRow[l + k] ?: t->_rowBytes;
-		_levelSlice[k] = layered ? t->_levelSlice[l + k] : 0;
+		_levelSlice[k] = threeD || layered ? t->_levelSlice[l + k] : 0;
 	}
 	_parent = t;
 	[t.root viewMade:self];
@@ -3867,11 +3881,20 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	}
 }
 
-// A level of it, or of an array's or a cube's slice, as a 2D texture of its own (itself for level 0 of slice 0)
+// A level of it, or of an array's or a cube's slice or a 3D texture's plane, as a 2D texture of its own (itself for level 0 of slice 0 but
+// for a 3D texture)
 - (RDNA4MTLTexture *)level:(NSUInteger)level slice:(NSUInteger)slice
 {
-	if (!level && !slice)
-		return self;
+	return (level || slice || _type == MTLTextureType3D) ? [self level:level slice:slice type:MTLTextureType2D] : self;
+}
+- (RDNA4MTLTexture *)image:(NSUInteger)level slice:(NSUInteger)slice
+{
+	if (_type != MTLTextureType3D)
+		return [self level:level slice:slice];
+	return slice ? nil : level ? [self level:level slice:0 type:MTLTextureType3D] : self;
+}
+- (RDNA4MTLTexture *)level:(NSUInteger)level slice:(NSUInteger)slice type:(MTLTextureType)type
+{
 	static char key;
 	@synchronized(self) {
 		// held weakly: a view keeps its parent (_parent), so a strong cache here kept both forever (every texture with mip levels Core
@@ -3879,9 +3902,9 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 		NSMapTable *views = objc_getAssociatedObject(self, &key);
 		if (!views)
 			objc_setAssociatedObject(self, &key, views = [NSMapTable strongToWeakObjectsMapTable], OBJC_ASSOCIATION_RETAIN);
-		NSNumber *key = @(level | slice << 8);
+		NSNumber *key = @(level | slice << 8 | (NSUInteger)type << 32);
 		RDNA4MTLTexture *v = [views objectForKey:key];
-		if (!v && (v = [[RDNA4MTLTexture alloc] initViewOf:self format:_format type:MTLTextureType2D levels:NSMakeRange(level, 1)
+		if (!v && (v = [[RDNA4MTLTexture alloc] initViewOf:self format:_format type:type levels:NSMakeRange(level, 1)
 		                                            slices:NSMakeRange(slice, 1)]))
 			[views setObject:v forKey:key];
 		return v;
@@ -3999,7 +4022,8 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 // The levels of a texture of `wide` x `high` units laid out as the hardware's linear mip chain (AddrLib's Gfx12Lib::GetMipOffset): in each
 // slice the smallest level first and level 0 last, each level's sides halved and rounded up, its rows at 128 bytes in the room of rows at
 // 256. The bytes of them all. (Until 2026-12-23 each level had a T# of its own: only a draw's sample at an explicit LOD of a 2D texture
-// saw another than level 0, and a distant surface was never minified.)
+// saw another than level 0, and a distant surface was never minified.) A 3D texture's chain is an array's, a plane a slice; the smaller
+// levels fill the first planes only.
 - (NSUInteger)chainLevels:(NSUInteger)slices wide:(NSUInteger)wide high:(NSUInteger)high width:(NSUInteger)width height:(NSUInteger)height
 {
 	NSUInteger at[16], total = 0;
@@ -4012,7 +4036,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	for (NSUInteger l = 0; l < _levels; l++)
 		_levelOffset[l] = at[l] - at[0], _levelSlice[l] = slices ? total : 0;
 	_rowBytes = _levelRow[0], _slicePitch = _levelSlice[0], _offset = at[0];
-	_chainLevels = _levels, _chainWidth = width, _chainHeight = height;
+	_chainLevels = _levels, _chainWidth = width, _chainHeight = height, _chainDepth = _depth;
 	return total * MAX(slices, (NSUInteger)1);
 }
 
@@ -4026,7 +4050,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	// rows: a 1D texture's one, a 1D array's one a layer (CoreDisplay's combined gamma LUT: R32Float, 8192 wide), their T#s typed so
 	const BOOL oneD = (d.textureType == MTLTextureType1D || (d.textureType == MTLTextureType1DArray && d.arrayLength >= 1 && d.arrayLength <= 2048)) &&
 	                  d.height == 1;
-	const BOOL threeD = d.textureType == MTLTextureType3D && d.mipmapLevelCount == 1 && d.depth >= 1 && d.depth <= 2048;
+	const BOOL threeD = d.textureType == MTLTextureType3D && d.mipmapLevelCount >= 1 && d.mipmapLevelCount <= 15 && d.depth >= 1 && d.depth <= 2048;
 	const BOOL twoD = d.textureType == MTLTextureType2D && d.mipmapLevelCount >= 1 && d.mipmapLevelCount <= 15;
 	// 2D arrays and cubes (VectorKit's: Maps aborted on a nil 8x8 cube, 2026-11-20), one level: their images as a 3D texture's slices
 	const BOOL cube = d.textureType == MTLTextureTypeCube || d.textureType == MTLTextureTypeCubeArray;
@@ -4069,14 +4093,14 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 		_slicePitch = ((wide * _fm->bpp + 255) & ~(NSUInteger)255) * high;
 		bytes = _slicePitch * (slices ?: _depth);
 	}
-	_levels = twoD || slices ? d.mipmapLevelCount : 1;
+	_levels = twoD || threeD || slices ? d.mipmapLevelCount : 1;
 	_levelRow[0] = _rowBytes;
 	_levelSlice[0] = _slicePitch;
 	// A video plane that may keep its levels past the first in the card's memory (_mipTail): those after the first, not a chain
 	const BOOL video = twoD && _levels > 1 && !bc && bytes * 4 / 3 >= (8ull << 20) && d.storageMode == MTLStorageModeManaged &&
 	                   (d.pixelFormat == MTLPixelFormatR16Unorm || d.pixelFormat == MTLPixelFormatRG16Unorm) && [device mipPlanesKernel];
 	if (_levels > 1 && !video)
-		bytes = [self chainLevels:slices wide:wide high:high width:d.width height:d.height];
+		bytes = [self chainLevels:threeD ? _depth : slices wide:wide high:high width:d.width height:d.height];
 	for (NSUInteger l = 1; l < _levels && video; l++) {   // each level an image of its own after the level before, 256-byte aligned
 		const NSUInteger w = unitsOf(MAX(d.width >> l, (NSUInteger)1), block), h = unitsOf(MAX(d.height >> l, (NSUInteger)1), block);
 		_levelOffset[l] = (bytes + 255) & ~(NSUInteger)255;
@@ -4101,7 +4125,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	                   (!isWindowServer() &&
 	                    (d.usage == MTLTextureUsageUnknown || (d.usage & MTLTextureUsageShaderRead) != 0)))
 	                : ((d.usage & MTLTextureUsageShaderWrite) && !(d.usage & MTLTextureUsageRenderTarget) && !msaa) ||
-	                  (!isWindowServer() && slices > 0 && !(d.usage & MTLTextureUsageRenderTarget)))) &&
+	                  (!isWindowServer() && (slices > 0 || threeD) && !(d.usage & MTLTextureUsageRenderTarget)))) &&
 	           !allocVram(device, bytes, &_vram, YES)) {
 		// A private render target in the card's memory: drawn over PCIe in host memory, MetalQuake's 4K RGBA16Float targets made a
 		// full-screen pass about 5 ms (2026-11-24). The CPU cannot reach it: its clears are fills or draws, its blits row copies on the card.
@@ -4272,7 +4296,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 {
 	const NSUInteger levels = MAX(_levels, (NSUInteger)1);
 	return level < levels && r.origin.x + r.size.width <= [self wide:level] && r.origin.y + r.size.height <= [self high:level] &&
-	       r.origin.z + MAX(r.size.depth, (NSUInteger)1) <= MAX(_depth, (NSUInteger)1);
+	       r.origin.z + MAX(r.size.depth, (NSUInteger)1) <= MAX(_depth >> level, (NSUInteger)1);
 }
 
 // Where unit (x, y, z) of `level` is for the CPU.
@@ -4598,22 +4622,101 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	return nil;
 }
 
-static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bottom, NSUInteger w, NSUInteger pw, uint32_t bpp)
+static uint32_t floatBits(float f);
+static const float *halfValues(void)   // every half's value
 {
-	const NSUInteger right = pw > 1 ? bpp : 0;
-	if (bpp != 4) {   // nearest for formats of other than four 8-bit channels
-		for (NSUInteger x = 0; x < w; x++)
-			memcpy(out + x * bpp, top + 2 * x * bpp, bpp);
-		return;
-	}
-	for (NSUInteger x = 0; x < w; x++) {
-		const uint8_t *a = top + 8 * x;
-		const uint8_t *b = bottom + 8 * x;
-		uint8_t *pixel = out + 4 * x;
-		for (NSUInteger c = 0; c < 4; c++) {
-			const unsigned sum = a[c] + a[right + c] + b[c] + b[right + c];
-			pixel[c] = (uint8_t)((sum + 2) / 4);
+	static float *const values = ^{
+		float *v = (float *)malloc(65536 * sizeof(float));
+		for (int h = 0; h < 65536; h++) {
+			const int e = h >> 10 & 31, m = h & 1023;
+			const float a = e == 31 ? (m ? NAN : INFINITY) : e ? ldexpf((float)(1024 + m), e - 25) : ldexpf((float)m, -24);
+			v[h] = h >> 15 ? -a : a;
 		}
+		return v;
+	}();
+	return values;
+}
+static uint16_t nearestHalf(float v)   // (ties to even)
+{
+	const uint32_t bits = floatBits(v), sign = bits >> 16 & 0x8000, a = bits & 0x7fffffff;
+	if (a >= 0x47800000)   // 65536 and more, infinity, NaN
+		return (uint16_t)(sign | (a > 0x7f800000 ? 0x7e00 : 0x7c00));
+	if (a < 0x38800000)    // under 2^-14: a multiple of 2^-24, which adding 0.5 rounds to
+		return (uint16_t)(sign | (floatBits(fabsf(v) + 0.5f) - 0x3f000000));
+	const uint32_t n = a - 0x38000000;   // the exponent's bias 15, not 127
+	return (uint16_t)(sign | (n + 0xfff + (n >> 13 & 1)) >> 13);
+}
+
+// A row of `w` pixels, each channel the average of 2x2 texels, or of a 3D texture's 2x2x2: rows[0..count) are the rows of `pw` pixels above
+// (2, or 4 of two planes). sRGB channels are averaged as they are stored.
+template <typename Channel, typename Get, typename Put>
+static void averageMipRow(void *out, const uint8_t *const rows[4], uint32_t count, NSUInteger w, NSUInteger pw, NSUInteger channels, Get get, Put put)
+{
+	const NSUInteger right = pw > 1 ? channels : 0;
+	Channel *pixel = (Channel *)out;
+	for (NSUInteger x = 0; x < w; x++)
+		for (NSUInteger c = 0; c < channels; c++) {
+			decltype(get(Channel())) sum = 0;
+			for (uint32_t r = 0; r < count; r++) {
+				const Channel *texel = (const Channel *)rows[r] + 2 * x * channels + c;
+				sum += get(texel[0]) + get(texel[right]);
+			}
+			*pixel++ = put(sum);
+		}
+}
+
+static void downsampleMipRow(uint8_t *out, const uint8_t *const rows[4], uint32_t count, NSUInteger w, NSUInteger pw, MTLPixelFormat format, uint32_t bpp)
+{
+	const int n = 2 * (int)count;
+	const float *const half = halfValues();
+	auto whole = [](auto v) { return (int)v; };
+	auto unormal = [n](int sum) { return (sum + n / 2) / n; };
+	auto snormal = [n](int sum) { return (int)lrintf((float)sum / (float)n); };
+	switch ((uint32_t)format) {
+	case 10: case 11: case 30: case 31: case 70: case 71: case 80: case 81:   // R8, RG8, RGBA8, BGRA8 unorm and their sRGB
+		return averageMipRow<uint8_t>(out, rows, count, w, pw, bpp, whole, unormal);
+	case 12: case 32: case 72:   // the same snorm
+		return averageMipRow<int8_t>(out, rows, count, w, pw, bpp, whole, snormal);
+	case 20: case 60: case 110:   // R16, RG16, RGBA16 unorm
+		return averageMipRow<uint16_t>(out, rows, count, w, pw, bpp / 2, whole, unormal);
+	case 22: case 62: case 112:
+		return averageMipRow<int16_t>(out, rows, count, w, pw, bpp / 2, whole, snormal);
+	case 25: case 65: case 115:   // R16, RG16, RGBA16 float
+	case 552: case 553: case 554: case 555:   // (extended range: kept as RGBA16 float)
+		return averageMipRow<uint16_t>(out, rows, count, w, pw, bpp / 2, [half](uint16_t h) { return half[h]; }, [n](float sum) { return nearestHalf(sum / (float)n); });
+	case 55: case 105: case 125:   // R32, RG32, RGBA32 float
+		return averageMipRow<float>(out, rows, count, w, pw, bpp / 4, [](float v) { return (double)v; }, [n](double sum) { return (float)(sum / n); });
+	case 90: case 94:   // RGB10A2, BGR10A2 unorm: three fields of 10 bits, one of 2
+		for (NSUInteger x = 0; x < w; x++) {
+			uint32_t pixel = 0;
+			for (uint32_t at = 0; at < 32; at += 10) {
+				int sum = 0;
+				for (uint32_t r = 0; r < count; r++) {
+					const uint32_t *texel = (const uint32_t *)rows[r] + 2 * x;
+					sum += (int)(texel[0] >> at & 1023) + (int)(texel[pw > 1] >> at & 1023);
+				}
+				pixel |= (uint32_t)unormal(sum) << at;
+			}
+			memcpy(out + 4 * x, &pixel, 4);
+		}
+		return;
+	case 92:   // RG11B10 float: halves without a sign and with their last 4 (blue: 5) bits cut off
+		for (NSUInteger x = 0; x < w; x++) {
+			uint32_t pixel = 0;
+			for (uint32_t c = 0; c < 3; c++) {
+				const uint32_t cut = c == 2 ? 5 : 4;
+				float sum = 0;
+				for (uint32_t r = 0; r < count; r++)
+					for (uint32_t i = 0; i < 2; i++)
+						sum += half[(((const uint32_t *)rows[r])[2 * x + (pw > 1 ? i : 0)] >> 11 * c & (0x7fffu >> cut)) << cut];
+				pixel |= (uint32_t)(nearestHalf(sum / (float)n) >> cut) << 11 * c;
+			}
+			memcpy(out + 4 * x, &pixel, 4);
+		}
+		return;
+	default:   // (integers, which Metal has no levels generated for; ponytail: RGB9E5) the first texel
+		for (NSUInteger x = 0; x < w; x++)
+			memcpy(out + x * bpp, rows[0] + 2 * x * bpp, bpp);
 	}
 }
 
@@ -4621,6 +4724,9 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 {
 	if (l < 1 || l >= _levels || _parent || _slices || _type != MTLTextureType2D || _surface || _isDepth || _samples > 1 ||
 	    bcFormat(_format) || self.bpp != 4 || _mipTailStart || _nativeMipChain)
+		return NO;
+	if (_format != MTLPixelFormatRGBA8Unorm && _format != MTLPixelFormatRGBA8Unorm_sRGB && _format != MTLPixelFormatBGRA8Unorm &&
+	    _format != MTLPixelFormatBGRA8Unorm_sRGB)   // (the kernel averages a pixel's four bytes)
 		return NO;
 
 	const NSUInteger srcRow = l == 1 ? _rowBytes : _levelRow[l - 1], dstRow = _levelRow[l];
@@ -4642,26 +4748,33 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 		return [self generateMipmapsInVram];
 
 	const uint32_t bpp = self.bpp;
-	const NSUInteger slices = MAX(_slices, (NSUInteger)1);
+	const BOOL volume = _type == MTLTextureType3D;   // (its levels' planes, each from two of the level above)
 	if ([self vramTarget]) {
-		for (NSUInteger z = 0; z < slices; z++) {
-			for (NSUInteger l = 1; l < _levels; l++) {
+		for (NSUInteger l = 1; l < _levels; l++) {
+			const NSUInteger slices = volume ? MAX(_depth >> l, (NSUInteger)1) : MAX(_slices, (NSUInteger)1);
+			for (NSUInteger z = 0; z < slices; z++) {
 				const NSUInteger w = MAX(_width >> l, (NSUInteger)1), h = MAX(_height >> l, (NSUInteger)1);
 				const NSUInteger pw = MAX(_width >> (l - 1), (NSUInteger)1), ph = MAX(_height >> (l - 1), (NSUInteger)1);
 				const NSUInteger srcRow = pw * bpp, dstRow = w * bpp;
-				RDNA4MTLTexture *prev = [self level:l - 1 slice:z], *cur = [self level:l slice:z];
-				if (!prev || !cur)
+				const NSUInteger z0 = volume ? 2 * z : z, planes = volume && (_depth >> (l - 1)) > 1 ? 2 : 1;
+				RDNA4MTLTexture *prev[2] = { [self level:l - 1 slice:z0], [self level:l - 1 slice:z0 + planes - 1] }, *cur = [self level:l slice:z];
+				if (!prev[0] || !prev[1] || !cur)
 					return rdna4Error(@"a VRAM mipmap level", 0);
-				NSMutableData *srcData = [NSMutableData dataWithLength:srcRow * ph];
+				NSMutableData *srcData = [NSMutableData dataWithLength:srcRow * ph * planes];
 				NSMutableData *dstData = [NSMutableData dataWithLength:dstRow * h];
 				if (!srcData || !dstData)
 					return rdna4Error(@"staging a VRAM mipmap generation", kIOReturnNoMemory);
-				if (NSError *err = [prev transferTarget:MTLRegionMake2D(0, 0, pw, ph) bytes:srcData.mutableBytes rowBytes:srcRow upload:NO])
-					return err;
+				for (NSUInteger p = 0; p < planes; p++)
+					if (NSError *err = [prev[p] transferTarget:MTLRegionMake2D(0, 0, pw, ph) bytes:(uint8_t *)srcData.mutableBytes + p * srcRow * ph
+					                                  rowBytes:srcRow upload:NO])
+						return err;
 				const uint8_t *src = (const uint8_t *)srcData.bytes;
 				uint8_t *dst = (uint8_t *)dstData.mutableBytes;
-				for (NSUInteger y = 0; y < h; y++)
-					downsampleMipRow(dst + y * dstRow, src + 2 * y * srcRow, src + MIN(2 * y + 1, ph - 1) * srcRow, w, pw, bpp);
+				for (NSUInteger y = 0; y < h; y++) {
+					const uint8_t *top = src + 2 * y * srcRow, *bottom = src + MIN(2 * y + 1, ph - 1) * srcRow, *second = src + srcRow * ph;
+					const uint8_t *const rows[4] = { top, bottom, second + (top - src), second + (bottom - src) };
+					downsampleMipRow(dst + y * dstRow, rows, 2 * (uint32_t)planes, w, pw, _format, bpp);
+				}
 				if (NSError *err = [cur transferTarget:MTLRegionMake2D(0, 0, w, h) bytes:dst rowBytes:dstRow upload:YES])
 					return err;
 			}
@@ -4679,11 +4792,16 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 		const NSUInteger srcRow = l == 1 ? _rowBytes : _levelRow[l - 1];
 		const NSUInteger srcSlice = l == 1 ? _slicePitch : _levelSlice[l - 1];
 		const NSUInteger dstRow = _levelRow[l];
+		const NSUInteger slices = volume ? MAX(_depth >> l, (NSUInteger)1) : MAX(_slices, (NSUInteger)1);
+		const NSUInteger next = volume && (_depth >> (l - 1)) > 1 ? srcSlice : 0;   // from a plane to the second it is averaged with
 		for (NSUInteger z = 0; z < slices; z++) {
-			const uint8_t *src = base + _levelOffset[l - 1] + z * srcSlice;
+			const uint8_t *src = base + _levelOffset[l - 1] + (volume ? 2 * z : z) * srcSlice;
 			uint8_t *dst = base + _levelOffset[l] + z * _levelSlice[l];
-			for (NSUInteger y = 0; y < h; y++)
-				downsampleMipRow(dst + y * dstRow, src + 2 * y * srcRow, src + MIN(2 * y + 1, ph - 1) * srcRow, w, pw, bpp);
+			for (NSUInteger y = 0; y < h; y++) {
+				const uint8_t *top = src + 2 * y * srcRow, *bottom = src + MIN(2 * y + 1, ph - 1) * srcRow;
+				const uint8_t *const rows[4] = { top, bottom, top + next, bottom + next };
+				downsampleMipRow(dst + y * dstRow, rows, next ? 4 : 2, w, pw, _format, bpp);
+			}
 		}
 	}
 	if (_memory.vram) {
@@ -4715,12 +4833,13 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 			                to:[self at:level x:r.origin.x y:r.origin.y + r.size.height - 1 z:slice] + r.size.width * self.bpp];
 	} else if (_type == MTLTextureType3D && [self fits:r level:level]) {
 		const NSUInteger d = MAX(r.size.depth, (NSUInteger)1);
-		for (NSUInteger z = 0; z < d; z++)
+		for (NSUInteger z = r.origin.z; z < r.origin.z + d; z++, bytes = (const uint8_t *)bytes + (bpi ?: bpr * r.size.height)) {
 			for (NSUInteger y = 0; y < r.size.height; y++)
-				memcpy([self at:0 x:r.origin.x y:r.origin.y + y z:r.origin.z + z], (const uint8_t *)bytes + z * bpi + y * bpr, r.size.width * self.bpp);
-		if (r.size.width && r.size.height)
-			[self syncVramFrom:[self at:0 x:r.origin.x y:r.origin.y z:r.origin.z]
-			                to:[self at:0 x:r.origin.x y:r.origin.y + r.size.height - 1 z:r.origin.z + d - 1] + r.size.width * self.bpp];
+				memcpy([self at:level x:r.origin.x y:r.origin.y + y z:z], (const uint8_t *)bytes + y * bpr, r.size.width * self.bpp);
+			if (r.size.width && r.size.height)   // (plane by plane: other levels lie between them)
+				[self syncVramFrom:[self at:level x:r.origin.x y:r.origin.y z:z]
+				                to:[self at:level x:r.origin.x y:r.origin.y + r.size.height - 1 z:z] + r.size.width * self.bpp];
+		}
 	} else if (!slice)
 		[self put:r level:level bytes:bytes rowBytes:bpr];
 }
@@ -4746,12 +4865,13 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 			memcpy((uint8_t *)bytes + y * bpr, [self at:level x:r.origin.x y:r.origin.y + y z:slice], r.size.width * self.bpp);
 	} else if (_type == MTLTextureType3D && [self fits:r level:level]) {   // every slice of the region, as replaceRegion's (only z 0 before)
 		const NSUInteger d = MAX(r.size.depth, (NSUInteger)1);
-		if (r.size.width && r.size.height)
-			[self loadVramFrom:[self at:0 x:r.origin.x y:r.origin.y z:r.origin.z]
-			                to:[self at:0 x:r.origin.x y:r.origin.y + r.size.height - 1 z:r.origin.z + d - 1] + r.size.width * self.bpp];
-		for (NSUInteger z = 0; z < d; z++)
+		for (NSUInteger z = r.origin.z; z < r.origin.z + d; z++, bytes = (uint8_t *)bytes + (bpi ?: bpr * r.size.height)) {
+			if (r.size.width && r.size.height)
+				[self loadVramFrom:[self at:level x:r.origin.x y:r.origin.y z:z]
+				                to:[self at:level x:r.origin.x y:r.origin.y + r.size.height - 1 z:z] + r.size.width * self.bpp];
 			for (NSUInteger y = 0; y < r.size.height; y++)
-				memcpy((uint8_t *)bytes + z * bpi + y * bpr, [self at:0 x:r.origin.x y:r.origin.y + y z:r.origin.z + z], r.size.width * self.bpp);
+				memcpy((uint8_t *)bytes + y * bpr, [self at:level x:r.origin.x y:r.origin.y + y z:z], r.size.width * self.bpp);
+		}
 	} else if (!slice)
 		[self get:r level:level bytes:bytes rowBytes:bpr];
 }
@@ -8688,18 +8808,19 @@ static NSArray<RDNA4MTLTexture *> *depthLayers(MTLRenderPassAttachmentDescriptor
 		// a level of it (Core Animation's blurs draw each mip level from the one before): that level as a texture of its own
 		if ([(id)a.texture isKindOfClass:[RDNA4MTLTexture class]])
 			[(RDNA4MTLTexture *)a.texture moveToVram:a.loadAction != MTLLoadActionClear];
-		RDNA4MTLTexture *t = _targets[i] = [(RDNA4MTLTexture *)a.texture level:a.level slice:a.slice];
+		const BOOL volume = a.texture.textureType == MTLTextureType3D;   // (its planes are its slices, in a layered pass too)
+		RDNA4MTLTexture *t = _targets[i] = [(RDNA4MTLTexture *)a.texture level:a.level slice:volume ? a.depthPlane : a.slice];
 		if (!t)
 			continue;
 		[commandBuffer hold:t];   // (the draws capture it unretained)
 		NSMutableArray<RDNA4MTLTexture *> *layers = [NSMutableArray arrayWithObject:t];   // what a clear clears: a layered pass's every layer
 		const BOOL cube = a.texture.textureType == MTLTextureTypeCube || a.texture.textureType == MTLTextureTypeCubeArray;
-		const NSUInteger slices = a.texture.arrayLength * (cube ? 6 : 1);
+		const NSUInteger slices = a.texture.arrayLength * (cube ? 6 : volume ? MAX(a.texture.depth >> a.level, (NSUInteger)1) : 1);
 		if (pass.renderTargetArrayLength > 1 && slices > 1) {
 			_layered[i] = (RDNA4MTLTexture *)a.texture, _layeredLevel[i] = a.level, _layerCount = pass.renderTargetArrayLength;
-			_layerBase[i] = a.slice;
-			for (NSUInteger l = 1; l < _layerCount && a.slice + l < slices; l++)
-				if (RDNA4MTLTexture *layer = [_layered[i] level:a.level slice:a.slice + l]) {
+			_layerBase[i] = volume ? a.depthPlane : a.slice;
+			for (NSUInteger l = 1; l < _layerCount && _layerBase[i] + l < slices; l++)
+				if (RDNA4MTLTexture *layer = [_layered[i] level:a.level slice:_layerBase[i] + l]) {
 					[layers addObject:layer];
 					[commandBuffer hold:layer];
 				}
@@ -8707,7 +8828,8 @@ static NSArray<RDNA4MTLTexture *> *depthLayers(MTLRenderPassAttachmentDescriptor
 		first = first ?: t;
 		_store[i] = a.storeAction;
 		if (t.samples > 1 && [(id)a.resolveTexture isKindOfClass:[RDNA4MTLTexture class]])
-			_resolveTo[i] = [(RDNA4MTLTexture *)a.resolveTexture level:a.resolveLevel slice:a.resolveSlice];
+			_resolveTo[i] = [(RDNA4MTLTexture *)a.resolveTexture level:a.resolveLevel
+			                                                       slice:a.resolveTexture.textureType == MTLTextureType3D ? a.resolveDepthPlane : a.resolveSlice];
 		const MTLClearColor c = a.clearColor;
 		// on the card, behind the draws before it (a step of its own drained them all and the CPU filled up to 33 MB: Core Animation clears
 		// about 9 targets a frame, 2026-11-20); the CPU's for what a 32-bit pattern cannot fill
@@ -9862,14 +9984,14 @@ static NSUInteger imageCount(id<MTLTexture> t)
 	return t.arrayLength * (t.textureType == MTLTextureTypeCube || t.textureType == MTLTextureTypeCubeArray ? 6 : 1);
 }
 
-// A texture whose images the whole-texture and the slice-and-level copies go through one by one: not depth (a pair of those is
-// copiesDepth's), multisampled or 3D (those are left as they were).
+// A texture whose images (a 3D texture's: each level, all its planes) the whole-texture and the slice-and-level copies go through one by
+// one: not depth (a pair of those is copiesDepth's) or multisampled (those are left as they were).
 static BOOL copiesImages(id<MTLTexture> t)
 {
 	if (![(id)t isKindOfClass:[RDNA4MTLTexture class]])
 		return NO;
 	RDNA4MTLTexture *r = (RDNA4MTLTexture *)t;
-	return !r.isDepth && r.samples == 1 && r.textureType != MTLTextureType3D;
+	return !r.isDepth && r.samples == 1;
 }
 
 // A pair the same two forms copy: depth textures of one format, without stencil, of one sample. The depth block keeps an image
@@ -9917,9 +10039,9 @@ static NSUInteger wholeRowBytes(RDNA4MTLTexture *f, RDNA4MTLTexture *t, NSUInteg
 static BOOL canCopyImage(id<MTLTexture> from, NSUInteger fromSlice, NSUInteger fromLevel, id<MTLTexture> to, NSUInteger toSlice,
                          NSUInteger toLevel, NSUInteger width)
 {
-	if (!copiesImages(from) || !copiesImages(to))
+	if (!copiesImages(from) || !copiesImages(to) || (from.textureType == MTLTextureType3D) != (to.textureType == MTLTextureType3D))
 		return NO;
-	RDNA4MTLTexture *f = [(RDNA4MTLTexture *)from level:fromLevel slice:fromSlice], *t = [(RDNA4MTLTexture *)to level:toLevel slice:toSlice];
+	RDNA4MTLTexture *f = [(RDNA4MTLTexture *)from image:fromLevel slice:fromSlice], *t = [(RDNA4MTLTexture *)to image:toLevel slice:toSlice];
 	if (!f || !t || f.appBytes != t.appBytes || f.block != t.block)
 		return NO;
 	if (f.pixelFormat != t.pixelFormat && (isExtended(f) || isExtended(t)))
@@ -9939,12 +10061,12 @@ static BOOL canCopyImage(id<MTLTexture> from, NSUInteger fromSlice, NSUInteger f
 static BOOL pairedLevels(id<MTLTexture> from, id<MTLTexture> to, NSUInteger *fromBase, NSUInteger *toBase)
 {
 	for (NSUInteger l = 0; l < from.mipmapLevelCount; l++)
-		if (levelSide(from.width, l) == to.width && levelSide(from.height, l) == to.height) {
+		if (levelSide(from.width, l) == to.width && levelSide(from.height, l) == to.height && levelSide(from.depth, l) == to.depth) {
 			*fromBase = l, *toBase = 0;
 			return YES;
 		}
 	for (NSUInteger l = 1; l < to.mipmapLevelCount; l++)
-		if (levelSide(to.width, l) == from.width && levelSide(to.height, l) == from.height) {
+		if (levelSide(to.width, l) == from.width && levelSide(to.height, l) == from.height && levelSide(to.depth, l) == from.depth) {
 			*fromBase = 0, *toBase = l;
 			return YES;
 		}
@@ -10126,12 +10248,9 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 		const MTLRegion r = [(RDNA4MTLTexture *)to units:(MTLRegion){ origin, size }];
 		origin = r.origin, size = r.size;
 	}
+	bpi = bpi ?: bpr * size.height;
 	// (a 3D texture: its images, `bpi` apart in the buffer, one `cardRowCopy` a slice; a 2D texture's one, as before)
-	RDNA4MTLTexture *t = nil;
-	if ([(id)to isKindOfClass:[RDNA4MTLTexture class]] && to.textureType == MTLTextureType3D && !level && !slice)
-		t = cardOnly((RDNA4MTLTexture *)to);
-	else if (size.depth <= 1)
-		t = cardOnly([cardOnly(to) level:level slice:slice]);
+	RDNA4MTLTexture *t = size.depth <= 1 || to.textureType == MTLTextureType3D ? cardOnly([cardOnly(to) image:level slice:slice]) : nil;
 	if (t) {
 		const NSUInteger depth = MAX(size.depth, (NSUInteger)1);
 		const uint64_t srcAddr = from.gpuAddress + offset, dstAddr = t.gpuBase + origin.z * t.slicePitch + origin.y * t.rowBytes + origin.x * t.bpp;
@@ -10148,8 +10267,8 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 		}
 	}
 
-	RDNA4MTLTexture *host = size.depth <= 1 ? [hostRowsOnCard(to) level:level slice:slice] : nil;
-	const uint64_t src = from.gpuAddress + offset, dst = host ? host.gpuBase + origin.y * host.rowBytes + origin.x * host.bpp : 0;
+	RDNA4MTLTexture *host = size.depth <= 1 ? [hostRowsOnCard(to) image:level slice:slice] : nil;
+	const uint64_t src = from.gpuAddress + offset, dst = host ? host.gpuBase + origin.z * host.slicePitch + origin.y * host.rowBytes + origin.x * host.bpp : 0;
 
 	if (host && from.gpuAddress && offset + bpr * (size.height - 1) + host.bpp * size.width <= from.length &&
 	    !((src | bpr | dst | host.rowBytes | size.width * host.bpp) & 3)) {
@@ -10222,7 +10341,7 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 		if (!slice && level < to.mipmapLevelCount && [(RDNA4MTLTexture *)to mipInVram:level])
 			return [(RDNA4MTLTexture *)to transferMip:region level:level bytes:src rowBytes:bpr upload:YES];
 		if ([(RDNA4MTLTexture *)to vramTarget]) {
-			RDNA4MTLTexture *dst = threeD ? dstTex : [dstTex level:level slice:slice];
+			RDNA4MTLTexture *dst = [dstTex image:level slice:slice];
 			if (!dst)
 				return rdna4Error(@"the destination level of a buffer-to-texture copy", 0);
 			return [dst transferTarget:region bytes:src rowBytes:bpr bytesPerImage:threeD ? bpi : 0 upload:YES];
@@ -10294,11 +10413,8 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 		const MTLRegion r = [(RDNA4MTLTexture *)from units:(MTLRegion){ origin, size }];
 		origin = r.origin, size = r.size;
 	}
-	RDNA4MTLTexture *t = nil;
-	if ([(id)from isKindOfClass:[RDNA4MTLTexture class]] && from.textureType == MTLTextureType3D && !level && !slice)
-		t = cardOnly((RDNA4MTLTexture *)from);
-	else if (size.depth <= 1)
-		t = cardOnly([cardOnly(from) level:level slice:slice]);
+	bpi = bpi ?: bpr * size.height;
+	RDNA4MTLTexture *t = size.depth <= 1 || from.textureType == MTLTextureType3D ? cardOnly([cardOnly(from) image:level slice:slice]) : nil;
 	if (t) {
 		const NSUInteger depth = MAX(size.depth, (NSUInteger)1);
 		const uint64_t srcAddr = t.gpuBase + origin.z * t.slicePitch + origin.y * t.rowBytes + origin.x * t.bpp, dstAddr = to.gpuAddress + offset;
@@ -10338,7 +10454,7 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 		if (!slice && level < from.mipmapLevelCount && [(RDNA4MTLTexture *)from mipInVram:level])
 			why = [(RDNA4MTLTexture *)from transferMip:region level:level bytes:dst rowBytes:bpr upload:NO];
 		else if ([(RDNA4MTLTexture *)from vramTarget]) {
-			RDNA4MTLTexture *src = threeD ? srcTex : [srcTex level:level slice:slice];
+			RDNA4MTLTexture *src = [srcTex image:level slice:slice];
 			why = src ? [src transferTarget:region bytes:dst rowBytes:bpr bytesPerImage:threeD ? bpi : 0 upload:NO]
 			          : rdna4Error(@"the source level of a texture-to-buffer copy", 0);
 		} else
@@ -10401,7 +10517,7 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 	    (size.depth <= 1 || (from.textureType == MTLTextureType3D && to.textureType == MTLTextureType3D)) &&
 	    [(id)from isKindOfClass:[RDNA4MTLTexture class]] &&
 	    [(id)to isKindOfClass:[RDNA4MTLTexture class]]) {
-		RDNA4MTLTexture *f = [(RDNA4MTLTexture *)from level:fromLevel slice:fromSlice], *t = [(RDNA4MTLTexture *)to level:toLevel slice:toSlice];
+		RDNA4MTLTexture *f = [(RDNA4MTLTexture *)from image:fromLevel slice:fromSlice], *t = [(RDNA4MTLTexture *)to image:toLevel slice:toSlice];
 		if (f && t && f.bpp == t.bpp && f.block == t.block && f.samples == 1 && t.samples == 1 && !f.isDepth && !t.isDepth && f.gpuBase && t.gpuBase && !f.shadowed &&
 		    !t.shadowed) {
 			const NSUInteger words = fromOrigin.x || toOrigin.x ? 0 : wholeRowBytes(f, t, size.width);   // (whole narrow rows)
@@ -10442,9 +10558,9 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 			return why;
 		const BOOL from1DArray = from.textureType == MTLTextureType1DArray;
 		RDNA4MTLTexture *f = from1DArray ? (!fromLevel && fromSlice < from.arrayLength ? (RDNA4MTLTexture *)from : nil)
-		                                 : [(RDNA4MTLTexture *)from level:fromLevel slice:fromSlice];
+		                                 : [(RDNA4MTLTexture *)from image:fromLevel slice:fromSlice];
 		const BOOL toTarget = [(RDNA4MTLTexture *)to vramTarget];
-		RDNA4MTLTexture *t = toTarget ? [(RDNA4MTLTexture *)to level:toLevel slice:toSlice] : (RDNA4MTLTexture *)to;
+		RDNA4MTLTexture *t = toTarget ? [(RDNA4MTLTexture *)to image:toLevel slice:toSlice] : (RDNA4MTLTexture *)to;
 		if (!f)
 			return rdna4Error(@"the source level of a texture copy", 0);
 		if (!t)
@@ -10467,6 +10583,8 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 				return nil;
 			if (depth > 1 && (from.textureType != MTLTextureType3D || to.textureType != MTLTextureType3D))
 				return rdna4Error(@"a copy of several images between a 3D texture and one that is not", 0);
+			if (f.bpp != t.bpp || (!from1DArray && ![f fits:MTLRegionMake3D(fromOrigin.x, fromOrigin.y, fromOrigin.z, size.width, size.height, depth) level:0]))
+				return rdna4Error(@"a 3D texture copy past the texture's end, or between different pixel sizes", 0);
 			__attribute__((objc_precise_lifetime)) NSMutableData *stage = [NSMutableData dataWithLength:bpi * depth];
 			if (!stage)
 				return rdna4Error(@"staging a 3D texture copy", kIOReturnNoMemory);
@@ -10550,7 +10668,8 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 	const BOOL depth = copiesDepth(from, to);
 	for (NSUInteger l = 0; l < levels && fromLevel + l < from.mipmapLevelCount && toLevel + l < to.mipmapLevelCount; l++) {
 		const MTLSize size = MTLSizeMake(MIN(levelSide(from.width, fromLevel + l), levelSide(to.width, toLevel + l)),
-		                                 MIN(levelSide(from.height, fromLevel + l), levelSide(to.height, toLevel + l)), 1);
+		                                 MIN(levelSide(from.height, fromLevel + l), levelSide(to.height, toLevel + l)),
+		                                 MIN(levelSide(from.depth, fromLevel + l), levelSide(to.depth, toLevel + l)));
 		for (NSUInteger s = 0; s < slices && fromSlice + s < imageCount(from) && toSlice + s < imageCount(to); s++) {
 			if (depth && copyDepthImage(_commandBuffer, (RDNA4MTLTexture *)from, fromSlice + s, fromLevel + l, (RDNA4MTLTexture *)to,
 			                            toSlice + s, toLevel + l))
@@ -10576,7 +10695,8 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 	[self flushPendingSyncs];
 	[_commandBuffer writesTo:to];
 	NSUInteger fromBase = 0, toBase = 0;
-	if (((copiesImages(from) && copiesImages(to)) || copiesDepth(from, to)) && pairedLevels(from, to, &fromBase, &toBase)) {
+	const BOOL images = copiesImages(from) && copiesImages(to) && (from.textureType == MTLTextureType3D) == (to.textureType == MTLTextureType3D);
+	if ((images || copiesDepth(from, to)) && pairedLevels(from, to, &fromBase, &toBase)) {
 		[self copyFromTexture:from sourceSlice:0 sourceLevel:fromBase toTexture:to destinationSlice:0 destinationLevel:toBase
 		           sliceCount:MIN(imageCount(from), imageCount(to))
 		           levelCount:MIN(from.mipmapLevelCount - fromBase, to.mipmapLevelCount - toBase)];
