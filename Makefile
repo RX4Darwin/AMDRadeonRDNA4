@@ -237,6 +237,7 @@ mesa:
 	@$(MAKE) vulkan-products
 	@otool -l $(RADV_LIB) | grep -A4 LC_BUILD_VERSION | grep -q 'minos $(DEPLOY)' || \
 		{ echo "$(RADV_LIB) is not built for macOS $(DEPLOY)" >&2; exit 1; }
+	@! $(BIN)/vkprobe $(RADV_LIB) 2>&1 | grep '^dlopen:' || { echo "$(RADV_LIB) does not load" >&2; exit 1; }
 	@echo "Built $(RADV_LIB), $(BIN)/vkprobe, $(BIN)/swapprobe, $(BIN)/coopprobe and $(BIN)/winprobe for $(ARCH) (min macOS $(DEPLOY))"
 
 vulkan-products:

@@ -7,7 +7,11 @@
 //  draws each frame on the card, Mesa copies it into the layer's drawable through the Metal device (on the accelerated
 //  desktop the driver's own) and presents it: Vulkan in a window beside the others, not on the display the kext lends.
 //
-//    ./winprobe ./libvulkan_radeon.dylib [seconds]     (built beside the driver, `make mesa`)
+//    ./winprobe ./libvulkan_radeon.dylib [seconds [remake]]     (built beside the driver, `make mesa`)
+//
+//  remake: the swapchain, 3840x2160, destroyed right after every third present and made again, as a game that changes its
+//  resolution does. The memory of its images must outlive the copies into the drawables (mesa-patches/0018).
+//
 //
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -40,9 +44,10 @@ int main(int argc, char **argv) {
 	if (!gip) { printf("no vk_icdGetInstanceProcAddr\n"); return 1; }
 	double length = 5;
 	if (argc > 2 && (length = atof(argv[2])) <= 0) {
-		printf("\"%s\" is not a number of seconds: winprobe <libvulkan_radeon.dylib> [seconds]\n", argv[2]);
+		printf("\"%s\" is not a number of seconds: winprobe <libvulkan_radeon.dylib> [seconds [remake]]\n", argv[2]);
 		return 2;
 	}
+	const bool remake = argc > 3 && !strcmp(argv[3], "remake");
 
 	F(NULL, vkCreateInstance)
 	const char *instanceExtensions[] = { "VK_KHR_surface", "VK_EXT_metal_surface" };
@@ -62,7 +67,7 @@ int main(int argc, char **argv) {
 	VkDevice dev; OK(vkCreateDevice(pd, &dci, 0, &dev));
 #define D(name) PFN_##name name = (PFN_##name)vkGetDeviceProcAddr(dev, #name); if (!name) { printf("no %s\n", #name); return 1; }
 	D(vkGetDeviceQueue) D(vkCreateSwapchainKHR) D(vkGetSwapchainImagesKHR) D(vkAcquireNextImageKHR) D(vkQueuePresentKHR)
-	D(vkDestroySwapchainKHR) D(vkCreateImageView) D(vkCreateShaderModule) D(vkCreatePipelineLayout) D(vkCreateGraphicsPipelines)
+	D(vkDestroySwapchainKHR) D(vkDestroyImageView) D(vkCreateImageView) D(vkCreateShaderModule) D(vkCreatePipelineLayout) D(vkCreateGraphicsPipelines)
 	D(vkCreateCommandPool) D(vkAllocateCommandBuffers) D(vkBeginCommandBuffer) D(vkEndCommandBuffer) D(vkCmdPipelineBarrier)
 	D(vkCmdBeginRendering) D(vkCmdEndRendering) D(vkCmdBindPipeline) D(vkCmdSetViewport) D(vkCmdSetScissor) D(vkCmdDraw)
 	D(vkCreateFence) D(vkQueueSubmit) D(vkWaitForFences) D(vkResetFences) D(vkDeviceWaitIdle)
@@ -88,6 +93,8 @@ int main(int argc, char **argv) {
 	if (vkGetPhysicalDeviceSurfaceFormatsKHR(pd, surface, &formats, &format) < 0 || !formats) { printf("no surface format\n"); return 1; }
 	VkExtent2D extent = caps.currentExtent.width != UINT32_MAX ? caps.currentExtent
 	                                                         : (VkExtent2D) { (uint32_t)layer.drawableSize.width, (uint32_t)layer.drawableSize.height };
+	if (remake)
+		extent = (VkExtent2D) { 3840, 2160 };
 	uint32_t count = caps.minImageCount < 3 ? 3 : caps.minImageCount;
 	if (caps.maxImageCount && count > caps.maxImageCount)
 		count = caps.maxImageCount;
@@ -95,17 +102,24 @@ int main(int argc, char **argv) {
 		.imageFormat = format.format, .imageColorSpace = format.colorSpace, .imageExtent = extent, .imageArrayLayers = 1,
 		.imageUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT, .preTransform = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR,
 		.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = VK_PRESENT_MODE_FIFO_KHR, .clipped = VK_TRUE };
-	VkSwapchainKHR swapchain; OK(vkCreateSwapchainKHR(dev, &sci, 0, &swapchain));
 	enum { kMaxImages = 8 };
-	uint32_t images = kMaxImages; VkImage image[kMaxImages]; VkImageView view[kMaxImages];
-	OK(vkGetSwapchainImagesKHR(dev, swapchain, &images, image));
-	printf("swapchain: %ux%u, format %d, %u images\n", extent.width, extent.height, format.format, images);
+	__block VkSwapchainKHR swapchain; __block uint32_t images;
+	VkImage images_[kMaxImages], *image = images_; VkImageView views_[kMaxImages], *view = views_;
 	const VkImageSubresourceRange whole = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-	for (uint32_t i = 0; i < images; i++) {
-		VkImageViewCreateInfo ivi = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = image[i], .viewType = VK_IMAGE_VIEW_TYPE_2D,
-			.format = format.format, .subresourceRange = whole };
-		OK(vkCreateImageView(dev, &ivi, 0, &view[i]));
-	}
+	int (^make)(void) = ^{
+		images = kMaxImages;
+		OK(vkCreateSwapchainKHR(dev, &sci, 0, &swapchain));
+		OK(vkGetSwapchainImagesKHR(dev, swapchain, &images, image));
+		for (uint32_t i = 0; i < images; i++) {
+			VkImageViewCreateInfo ivi = { .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = image[i], .viewType = VK_IMAGE_VIEW_TYPE_2D,
+				.format = format.format, .subresourceRange = whole };
+			OK(vkCreateImageView(dev, &ivi, 0, &view[i]));
+		}
+		return 0;
+	};
+	if (make())
+		return 1;
+	printf("swapchain: %ux%u, format %d, %u images\n", extent.width, extent.height, format.format, images);
 
 	/* vkprobe's triangle (shaders/vkprobe.vert and .frag), in the swapchain's format. */
 	VkShaderModuleCreateInfo vsi = { VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, 0, 0, sizeof(vkprobe_vert), vkprobe_vert };
@@ -187,6 +201,14 @@ int main(int argc, char **argv) {
 		OK(vkResetFences(dev, 1, &fence));
 		VkPresentInfoKHR pi = { VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, 0, 0, 0, 1, &swapchain, &index };
 		OK(vkQueuePresentKHR(q, &pi));
+		if (remake && frames % 3 == 2) {
+			OK(vkDeviceWaitIdle(dev));
+			for (uint32_t i = 0; i < images; i++)
+				vkDestroyImageView(dev, view[i], 0);
+			vkDestroySwapchainKHR(dev, swapchain, 0);
+			if (make())
+				return 1;
+		}
 	}
 	const double took = seconds() - start;
 	OK(vkDeviceWaitIdle(dev));

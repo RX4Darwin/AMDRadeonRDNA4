@@ -23,6 +23,13 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **OpenGL games run up to 28 % faster.** Since 0.5.5 an OpenGL app's draw thread put its own command buffers together, a job that belongs to
   the driver's thread; a game held up by its draw thread paid for it. OpenMW at Seyda Neen: 89 to 115 fps. Programs that do not use
   OpenGL are as they were. `RDNA4_INPLACE=0`: no program does it.
+- **Vulkan programs no longer crash when they change their resolution.** The picture was handed back to the program while it was still being
+  copied to the window; one that destroyed its swapchain then took the memory away under the copy (vkQuake, with our Vulkan driver). The copy is
+  now waited for, by the driver's present thread. `winprobe <driver> 5 remake` crashed in 3 of 3 runs before, in none of 3 now; vkQuake
+  at 3840x2160 is no slower (69 fps before, 74 now).
+- **The Vulkan driver loads in every program again.** The one in 0.5.10 and 0.5.11 lacked the symbols of a library, libelf, that the build
+  had wrongly found on the build machine. Khronos's loader does not mind, but a program that opens the driver itself and asks for all of
+  its symbols (`RTLD_NOW`, as our own probes do) was refused. The build now checks that the driver loads.
 - **Multisampled drawing no longer stops the card in the middle of a frame.** The resolve of a multisampled target ran apart from the draws,
   the CPU waiting for the card before and after it, and an app's finished frame was copied to the Mac's memory each time. It now runs behind
   the draws, in order. vkQuake with 4x antialiasing went from 115 to 125 fps, and 18 GB of copies in five seconds are gone.

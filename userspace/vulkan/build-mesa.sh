@@ -35,8 +35,10 @@ for p in "$here"/mesa-patches/*.patch; do
 done
 [ -x venv/bin/meson ] || { python3 -m venv venv; venv/bin/pip -q install meson mako pyyaml packaging; }
 export PATH=$W/venv/bin:$PATH MACOSX_DEPLOYMENT_TARGET=11.0
-# Homebrew's libraries on an Apple-silicon Mac are arm64 only: keep pkg-config away from them.
-[ -d build ] || PKG_CONFIG_LIBDIR=/nonexistent meson setup build mesa --cross-file mesa/cross-x86_64.ini \
+# Homebrew's libraries on an Apple-silicon Mac are arm64 only: keep pkg-config away from them. Exported: ninja configures again by
+# itself when a patch changes a meson.build, found Homebrew's libelf then, and the driver of 0.5.10 and 0.5.11 lacked its symbols.
+export PKG_CONFIG_LIBDIR=/nonexistent
+[ -d build ] || meson setup build mesa --cross-file mesa/cross-x86_64.ini \
 	-Dvulkan-drivers=amd -Dgallium-drivers= -Dplatforms=macos -Dglx=disabled -Degl=disabled -Dopengl=false \
 	-Dgles1=disabled -Dgles2=disabled -Dllvm=disabled -Dzstd=disabled -Dexpat=disabled \
 	-Dxmlconfig=disabled -Dbuild-tests=false -Dbuildtype=debugoptimized
@@ -48,4 +50,7 @@ meson configure build -Dvulkan-layers=anti-lag -Dvideo-codecs="${VIDEO_CODECS:-a
 # otherwise builds for the SDK's macOS (26.0, 2026-11-29) and `make mesa` refuses the result.
 min=-mmacosx-version-min=$MACOSX_DEPLOYMENT_TARGET
 meson configure build -Dc_args="$min" -Dcpp_args="$min" -Dobjc_args="$min" -Dc_link_args="$min" -Dcpp_link_args="$min" -Dobjc_link_args="$min"
+if grep -q 'DUSE_LIBELF' build/build.ninja; then   # (a tree that found it: what it found is kept until told otherwise)
+	meson setup --reconfigure --clearcache build mesa
+fi
 ninja -C build
