@@ -32,6 +32,9 @@ enum { kMtlcNext = 0, kMtlcDeliver = 1 };
  * +0 (indices 0-7), texture n's T# (8 dwords) at RDNA4_MTLC_TABLE_TEXTURES + 32 n, sampler n's S# (4 dwords) at RDNA4_MTLC_TABLE_SAMPLERS
  * + 16 n (n 0-15). */
 #define RDNA4_MTLC_TABLE_TEXTURES 64u
+/* The bytes of scratch a lane of a draw's shader may use in the native driver's ring (gfxScratch: a slot of 16 KiB and 256 bytes for a wave
+ * of 32). A shader whose local arrays need more is refused; so is any with one unless the driver says it has the ring (RDNA4_DRAW_SCRATCH). */
+#define RDNA4_MTLC_DRAW_SCRATCH 520u
 /* Textures 16-30 (Metalterm's fragment shader samples 17): their T#s at RDNA4_MTLC_TABLE_TEXTURES_HIGH + 32 (n - 16) of the stage's table,
  * past the levels' T#s (their levels: RDNA4_MTLC_LEVEL_SLOT below). An array of textures is within one of the two ranges. */
 #define RDNA4_MTLC_TABLE_TEXTURES_HIGH 0x4200u

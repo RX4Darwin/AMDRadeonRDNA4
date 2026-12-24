@@ -4133,7 +4133,8 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		}
 	if (code.empty() || !regs[0])
 		return "no code or no register values in the shader object";
-	if (localArrays && scratch)
+	// (the native driver's draws have a scratch ring, the paravirtual host's have none)
+	if (localArrays && scratch > (getenv("RDNA4_DRAW_SCRATCH") ? RDNA4_MTLC_DRAW_SCRATCH : 0u))
 		return "the shader needs " + std::to_string(scratch) + " bytes of scratch memory (a local array not kept in registers)";
 	if (f->hasFnAttribute("rdna4-levels") && (texturesRead & RDNA4_MTLC_TXRD_HANDLES))
 		return "explicit LODs with textures through handles: their levels have no T#s";
