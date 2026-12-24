@@ -4203,9 +4203,10 @@ void RDNA4Compute::gfxClientReset() {
 	for (uint32_t i = 0; i < activeClientHighWater; i++) {
 		RtClient &c = clients[i];
 		c.gfxOutstanding = 0;
+		// The numbers go on: a client kept across a sleep remembers how far the card had come. Started at 1 again, everything it submitted
+		// counted as done at once, and it wrote over command streams the card was still reading (every wake since 0.5.10).
 		if (c.gfxFenceCpu)
-			*c.gfxFenceCpu = 0;
-		c.gfxFence = 0;
+			*c.gfxFenceCpu = c.gfxFence;
 	}
 	if (rtLock)
 		IOLockUnlock(rtLock);
