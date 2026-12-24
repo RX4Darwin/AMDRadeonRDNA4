@@ -515,12 +515,14 @@ void RDNA4Device::smuStarted()
 }
 
 /*
- * UCLK's hard minimum: the top DPM level while an extra display is lit (asleep
- * or not) in a 4K-class mode (its 3840x2160 table, or 500 MHz of pixel clock
+ * UCLK's hard minimum: the top DPM level while an extra display shows a picture
+ * in a 4K-class mode (its 3840x2160 table, or 500 MHz of pixel clock
  * and more) or the boot display runs above 600 MHz, the lowest otherwise, so
  * the firmware scales memory. Not with rdna4-uclk set: raiseDisplayClocks asked for that.
- * ponytail: lit only (not on/off), and no lock against a pipe lit while
- * smuStarted reads the flags; the next lighting or take-down asks again.
+ * A display that sleeps holds nothing: with a 4K144 one asleep the card drew
+ * 46 W, the memory at 2505 MHz (2026-12-24).
+ * ponytail: no lock against a pipe lit while smuStarted reads the flags; the
+ * next lighting or take-down asks again.
  */
 constexpr uint32_t kBootUclkFreeKHz = 600000;   // the boot pipe's fastest pixel clock with memory free
 
@@ -550,10 +552,10 @@ static bool blankTooShort(const Edid::DetailedTiming &t)
 // A lit mode (the boot display's or an extra pipe's) whose blank cannot hide a memory clock switch
 bool RDNA4Device::litBlankTooShort() const
 {
-	bool shortBlank = liveTimingValid && blankTooShort(liveTiming);
+	bool shortBlank = bootStream && liveTimingValid && blankTooShort(liveTiming);
 
 	for (const ExtraPipe &p : extra)
-		shortBlank = shortBlank || (p.lit && blankTooShort(p.target.now));
+		shortBlank = shortBlank || (p.lit && p.stream && blankTooShort(p.target.now));
 
 	return shortBlank;
 }
@@ -604,11 +606,11 @@ void RDNA4Device::memoryClockFollowDisplaysLocked()
 	bool hold = false;
 
 	for (const ExtraPipe &p : extra)
-		hold = hold || (p.lit && (p.uhd || p.target.now.pixelClockKHz >= 500000));
+		hold = hold || (p.lit && p.stream && (p.uhd || p.target.now.pixelClockKHz >= 500000));
 	// The boot display alone above 4K60's 533 MHz: at 4K144 (DSC, 1333 MHz) the plane underflowed with memory free
 	// and ran clean held, as Linux holds it (card, 2026-11-26).
 	// ponytail: a pixel clock line, not DML's p-state check; refine with that if modes between 600 and 1333 MHz underflow.
-	hold = hold || (liveTimingValid && liveTiming.pixelClockKHz > kBootUclkFreeKHz);
+	hold = hold || (bootStream && liveTimingValid && liveTiming.pixelClockKHz > kBootUclkFreeKHz);
 	// A lit mode whose blank is too short for a switch: held, so no switch happens under it and memory clock changes stay allowed
 	// (refused with memory free, the video engine waits 2.7 s on each change, #61). 2560x1440 at 59.951 Hz flickered free and ran
 	// clean held (#104).

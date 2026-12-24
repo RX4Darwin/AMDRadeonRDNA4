@@ -84,6 +84,7 @@ public:
 		Pipe2::Target target {};           // .now: the timing the pipe runs
 		uint16_t      connectorObjId { 0 };
 		bool          lit { false }, on { false };
+		bool          stream { false };    // its stream runs, or is about to (memoryClockFollowDisplays)
 		bool          moveOwed { false };  // secondPipeTo: the move to the connector in use has not completed
 		bool          uhd { false };       // its table lights it at 3840x2160 (Pipe2::isUhd)
 		bool          hdmi { false };      // its table is for an HDMI stream (on a DisplayPort connector: DP++)
@@ -381,7 +382,9 @@ public:
 	// the display pattern generator; on reverses it. "rdna4-nosleep=1"
 	// makes it a no-op.
 	void setDisplayPower(bool on);
+	void switchDisplayPower(bool on);   // the same, the memory clock left as it is: for a moment only
 	bool displayPowerOn { true };
+	bool bootStream { true };   // the boot display's stream runs, or is about to (memoryClockFollowDisplays)
 	// The last 16 display power events (macOS display sleep / wake as the kext handled them), kept in the registry property AMDRadeonRDNA4,DisplayPower
 	// (" ## " separated, newest last): the kernel log wraps, the registry does not. One small string is rebuilt per event (events are rare).
 	void displayPowerNote(bool on, const char *path, const char *result);
