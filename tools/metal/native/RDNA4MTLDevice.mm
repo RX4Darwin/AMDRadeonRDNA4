@@ -6684,6 +6684,7 @@ static uint32_t readCopyMargin(void)
 - (void)releaseCode:(uint64_t)gpu bytes:(uint32_t)bytes;
 - (BOOL)drawnInFlight:(RDNA4MTLTexture *)t;   // a draw not yet waited for draws into it, a view of it or the texture it views
 - (void)trackDrawWrite:(RDNA4MTLTexture *)t;      // (work queue) a draw wrote this texture: later consumers need the same barrier as for colour
+- (NSError *)waitForDraws;                       // (work queue) what the card is given next waits for all it was given before
 - (id)copyPipelineForFormat:(MTLPixelFormat)format;
 // On the card, before the next draw: a wait for the draws in flight, then the copies (none: the wait alone)
 - (NSError *)gpuBarrier:(const RDNA4Copy *)copies count:(uint32_t)count;
@@ -8183,6 +8184,8 @@ struct DispatchStep {
 - (void)recordStagedVramError:(NSError *)error;
 - (void)lacksAddress:(id<MTLBuffer>)buffer;   // (encoding) one bound that the kext refused to map: the command buffer fails
 - (NSError *)flushStagedVramCopies:(RDNA4MTLDevice *)device;
+@property (readonly) NSUInteger steps;   // (encoding) how many are recorded
+- (void)waitForDrawsAt:(NSUInteger)step;   // (encoding) a wait for the draws before it (waitForDraws) recorded ahead of `step`
 @end
 // (encoding) Timestamps: one now; those a pass descriptor asks for at the encoder's start, and at its end (endSamples, from endEncoding)
 @interface RDNA4MTLCommandBuffer (Counters)
@@ -9719,6 +9722,8 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	BOOL _lines, _depthClamp;   // (setTriangleFillMode:, setDepthClipMode:)
 	float _depthBias[3];
 	float _blendColour[4];
+	NSUInteger _firstStep;   // the command buffer's step the pass starts at
+	BOOL _waitsForDraws;     // (waitForFence:) recorded there
 }
 @synthesize label;
 
@@ -9774,6 +9779,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	if (!(self = [super init]))
 		return nil;
 	_commandBuffer = commandBuffer;
+	_firstStep = commandBuffer.steps;
 	_visibility = pass.visibilityResultBuffer;
 	RDNA4MTLTexture *first = nil;
 	NSUInteger clearAt[4], drawClears = 0;   // the colour clears made by draws once the pass is set up
@@ -10215,6 +10221,16 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	}];
 }
 - (void)setLineWidth:(float)width {}                    // ponytail: lines are one pixel wide
+
+// (see RDNA4MTLFence) The wait at the start of the pass, before its clears, wherever it is encoded: Metal lets a driver wait there. One does
+// for every fence and stage.
+- (void)updateFence:(id<MTLFence>)fence afterStages:(MTLRenderStages)stages { }
+- (void)waitForFence:(id<MTLFence>)fence beforeStages:(MTLRenderStages)stages
+{
+	if (!_waitsForDraws)
+		[_commandBuffer waitForDrawsAt:_firstStep];
+	_waitsForDraws = YES;
+}
 
 - (id<MTLDevice>)device { return _commandBuffer.device; }
 
@@ -11127,6 +11143,8 @@ RDNA4_ANSWER_MISSING
 	[self refitAccelerationStructure:source descriptor:descriptor destination:destination scratchBuffer:scratch scratchBufferOffset:offset];
 }
 
+- (void)updateFence:(id<MTLFence>)fence { }   // (see RDNA4MTLFence)
+- (void)waitForFence:(id<MTLFence>)fence { }
 - (void)endEncoding { }
 
 RDNA4_ANSWER_MISSING
@@ -12333,6 +12351,8 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 	}
 }
 - (void)optimizeIndirectCommandBuffer:(id<MTLIndirectCommandBuffer>)commands withRange:(NSRange)range { }   // (nothing to gain: replayed)
+- (void)updateFence:(id<MTLFence>)fence { }   // (see RDNA4MTLFence)
+- (void)waitForFence:(id<MTLFence>)fence { }
 - (void)endEncoding { [self flushPendingSyncs]; [_commandBuffer endSamples]; }
 
 RDNA4_ANSWER_MISSING
@@ -12878,6 +12898,14 @@ static RDNA4Op runsOnlyIf(BOOL (^when)(void), RDNA4Op op)
 		op = runsOnlyIf(_onlyIf, op);
 	[_draws addIndex:_ops.count];
 	[_ops addObject:_leavesOutFailures ? leftOutIfFails(op) : op];
+}
+- (NSUInteger)steps { return _ops.count; }
+- (void)waitForDrawsAt:(NSUInteger)step
+{
+	__unsafe_unretained RDNA4MTLDevice *device = (RDNA4MTLDevice *)self.device;
+	[_draws shiftIndexesStartingAtIndex:step by:1];
+	[_draws addIndex:step];
+	[_ops insertObject:^NSError * { return [device waitForDraws]; } atIndex:step];
 }
 - (void)addCompletedHandler:(MTLCommandBufferHandler)block { [_completed addObject:block]; }
 // Events: what Core Animation synchronises WindowServer's frames with its clients' drawing by (IOSurfaceSharedEvent-backed MTLSharedEvents,
@@ -13673,8 +13701,15 @@ static_assert(0x400 + RDNA4_MTLC_TABLE_LAYER + 4 <= kMiscUsedTo && 0x800 + RDNA4
 enum { kSlots = 512, kBatchSlots = 128 };
 enum { kArgsStep = 256, kArgsBytes = 1 << 20 };   // (whole L2 lines of 128 bytes: a line read by one dispatch holds nothing of the next one's)
 
-// A fence: nothing to wait for, a command buffer's steps run in order on the device's one work queue (VectorKit makes one: Maps,
-// 2026-11-20). Encoders' updateFence: / waitForFence: are answered by RDNA4_ANSWER_MISSING (nothing).
+// A fence keeps no state (VectorKit makes one: Maps, 2026-11-20). The steps of every command buffer go to the card in the order of the
+// commits, on the device's one work queue, so an update that a wait can mean is always ahead of it, and a wait waits for all that is ahead
+// of it, whichever fence it names; one that nothing has updated never hangs. What the card itself overlaps of that:
+//   a kernel, a blit, an acceleration structure's build: nothing before it. On the gfx ring it starts with an idle barrier, unless kernels
+//     alone are before it, each waited for (a concurrent encoder's at its end); else the ring is drained (submit). Its waitForFence: is empty.
+//   a draw after kernels or copies: those are done first (draw:, gpuBarrier:).
+//   a draw after draws: waits only where the driver sees the hazard (another target, a bound texture just drawn). It does not see a buffer
+//     or texture written by a shader, one reached through an argument buffer, or a heap's memory used twice. So a render encoder's
+//     waitForFence: is a barrier (waitForDraws).
 @interface RDNA4MTLFence : NSObject <MTLFence>
 - (instancetype)initWithDevice:(id<MTLDevice>)device;
 @end
@@ -16386,6 +16421,10 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 {
 	return _fencePassed.load(std::memory_order_acquire);
 }
+
+// The draws so far done and the caches written back; the next draw's stream starts with their invalidation. After kernels nothing: the
+// next draw ends their run with the same barrier (draw:). Nor when the last thing on the ring was one.
+- (NSError *)waitForDraws { return _clComputeRun ? nil : [self gpuBarrier:NULL count:0]; }
 
 - (BOOL)indexMemoryBusy:(uint64_t)at bytes:(uint64_t)bytes
 {
