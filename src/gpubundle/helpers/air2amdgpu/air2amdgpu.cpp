@@ -5674,7 +5674,8 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 
 // A render pipeline's linked functions (src/gpubundle/driver/RDNA4MTLDevice.mm, its MTLLinkedFunctions): "RDLK", u32 count, then per entry
 // {u32 name bytes, the name, u32 data bytes, AIR bitcode or a metallib}: the function to translate first, then the functions it calls through
-// `X.MTL_VISIBLE_FN_REF` (RenderBox's custom shaders call their private `custom_fn` so: Tahoe's icons). Empty when malformed.
+// `X.MTL_VISIBLE_FN_REF` (RenderBox's custom shaders call their private `custom_fn` so: Tahoe's icons). An entry without a name
+// is a dynamic library's whole module (linkLibraries). Empty when malformed.
 struct LinkEntry { StringRef name, data; };
 
 static std::vector<LinkEntry> linkEntries(StringRef in) {
@@ -6015,6 +6016,27 @@ static std::string lowerFunctionTables(Module &m, ArrayRef<std::pair<uint64_t, F
 	return "";
 }
 
+// The tables by which Metal's own loader finds a module's dynamic libraries: gone, linkLibraries goes by the names. (Every function of a
+// metallib built against a library has them, one that imports nothing too, and the object writer refuses them.) Whether there were any.
+static bool dropImportTables(Module &m) {
+	bool any = false;
+	for (const char *table : {"air.dyld_lib_table", "air.dyld_str_table", "air.dyld_flat_table"})
+		any |= m.getNamedGlobal(table) != nullptr;
+	if (!any)
+		return false;
+	for (const char *list : {"llvm.used", "llvm.compiler.used"})
+		if (GlobalVariable *g = m.getNamedGlobal(list))
+			g->eraseFromParent();
+	for (const char *table : {"air.dyld_flat_table", "air.dyld_lib_table", "air.dyld_str_table"})
+		if (GlobalVariable *g = m.getNamedGlobal(table)) {
+			g->removeDeadConstantUsers();
+			if (!g->use_empty())
+				g->replaceAllUsesWith(PoisonValue::get(g->getType()));
+			g->eraseFromParent();
+		}
+	return true;
+}
+
 // The linked functions of `linked` (after the first, the translated one) linked into `m`, and each call through `X.MTL_VISIBLE_FN_REF` made
 // a call of X and inlined: the module as plain AIR again, which is what the rest of the translation knows. `kept`: the translated one.
 static std::string linkFunctions(Module &m, const std::vector<LinkEntry> &linked, StringRef kept) {
@@ -6033,6 +6055,7 @@ static std::string linkFunctions(Module &m, const std::vector<LinkEntry> &linked
 		std::unique_ptr<Module> other = parseIR(MemoryBufferRef(bitcode, "linked"), diag, m.getContext());
 		if (!other)
 			return "cannot read the linked function " + fn + ": " + diag.getMessage().str();
+		dropImportTables(*other);
 		other->setTargetTriple(m.getTargetTriple());
 		other->setDataLayout(m.getDataLayout());
 		if (Linker::linkModules(m, std::move(other)))
@@ -6096,6 +6119,60 @@ static std::string linkFunctions(Module &m, const std::vector<LinkEntry> &linked
 			}
 		}
 	}
+	return "";
+}
+
+// What `m` imports, out of the dynamic libraries in their order (the pipeline's preloaded ones first, so that theirs win): the functions and
+// constants it names, those these name in turn, and no more. From there on they are the module's own functions, which compile() inlines.
+static std::string linkLibraries(Module &m, const std::vector<StringRef> &libraries, StringRef kept) {
+	auto imported = [](const GlobalValue &g) {
+		const StringRef n = g.getName();
+		if (!g.isDeclaration())
+			return false;
+		g.removeDeadConstantUsers();
+		return !g.use_empty() && !n.starts_with("air.") && !n.starts_with("llvm.") &&
+		       !n.contains(".MTL_");   // (a visible function's reference, a patch's control points: the rest of the translation knows them)
+	};
+	for (bool more = true; more;) {
+		more = false;
+		for (const StringRef bitcode : libraries) {
+			SMDiagnostic diag;
+			std::unique_ptr<Module> lib = parseIR(MemoryBufferRef(bitcode, "library"), diag, m.getContext());
+			if (!lib)
+				return "cannot read a dynamic library: " + diag.getMessage().str();
+			std::string takes;
+			for (const GlobalValue &g : m.global_values())
+				if (const GlobalValue *def = imported(g) ? lib->getNamedValue(g.getName()) : nullptr; def && !def->isDeclaration() && !def->hasLocalLinkage()) {
+					if (def->getValueType() != g.getValueType())
+						return "the dynamic library's " + g.getName().str() + " has another type";
+					takes = g.getName().str();
+				}
+			if (takes.empty())
+				continue;
+			dropImportTables(*lib);
+			lib->setTargetTriple(m.getTargetTriple());
+			lib->setDataLayout(m.getDataLayout());
+			if (Linker::linkModules(m, std::move(lib), Linker::LinkOnlyNeeded))
+				return "the dynamic library with " + takes + " does not link";
+			if (const GlobalValue *def = m.getNamedValue(takes); !def || def->isDeclaration())
+				return "the dynamic library's " + takes + " does not link";
+			more = true;
+		}
+	}
+	// Only what the function to translate reaches must be there: the module may have other functions.
+	SmallPtrSet<const Function *, 16> reached;
+	SmallVector<const Function *, 16> next;
+	if (const Function *k = m.getFunction(kept))
+		reached.insert(k), next.push_back(k);
+	while (!next.empty())
+		for (const Instruction &i : instructions(*next.pop_back_val()))
+			if (const auto *c = dyn_cast<CallBase>(&i); c && c->getCalledFunction() && !c->getCalledFunction()->isDeclaration() && reached.insert(c->getCalledFunction()).second)
+				next.push_back(c->getCalledFunction());
+	for (const GlobalValue &g : m.global_values())
+		if (imported(g))
+			for (const User *u : g.users())
+				if (const auto *i = dyn_cast<Instruction>(u); !i || reached.count(i->getFunction()))
+					return "undefined symbol " + g.getName().str() + ": in no dynamic library of the pipeline";
 	return "";
 }
 
@@ -6316,11 +6393,19 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 	const bool primitiveId = requested.consume_back(kPrimitiveId);
 	const bool drawsMesh = requested.consume_back(kMeshVertex);   // the vertex function that draws what this mesh function makes
 	std::vector<LinkEntry> linkedFns;
+	std::vector<StringRef> libraries;
 	if (input.starts_with("RDLK")) {
 		linkedFns = linkEntries(input);
 		if (linkedFns.empty())
 			return "a malformed container of linked functions";
 		input = linkedFns[0].data;
+		for (size_t i = 1; i < linkedFns.size();)   // (the dynamic libraries' modules: no functions of the pipeline's)
+			if (linkedFns[i].name.empty()) {
+				libraries.push_back(linkedFns[i].data);
+				linkedFns.erase(linkedFns.begin() + i);
+			} else {
+				i++;
+			}
 	}
 	std::string found = requested.str();
 	const StringRef bitcode = input.starts_with("MTLB") ? functionBitcode(input, requested, found) : input;
@@ -6332,8 +6417,12 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 	std::unique_ptr<Module> m = parseIR(MemoryBufferRef(bitcode, "air"), diag, ctx);
 	if (!m)
 		return "cannot read the AIR: " + diag.getMessage().str();
+	const bool imports = dropImportTables(*m);
 	if (const std::string why = linkFunctions(*m, linkedFns, fname); !why.empty())
 		return why;
+	if (imports || !libraries.empty())
+		if (const std::string why = linkLibraries(*m, libraries, fname); !why.empty())
+			return why;
 	if (const std::string why = lowerIndirectCommands(*m); !why.empty())
 		return why;
 	Function *air = m->getFunction(fname);

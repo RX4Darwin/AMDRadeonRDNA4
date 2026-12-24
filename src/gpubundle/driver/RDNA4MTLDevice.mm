@@ -320,6 +320,11 @@ static void missingCall(id obj, NSInvocation *inv)
 - (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError **)error;
 @end
 
+// Metal's own dynamic library (exported too): what a library imports and exports, its install name, and compiling against it
+@interface _MTLDynamicLibrary : NSObject <MTLDynamicLibrary>
+- (instancetype)initWithLibrary:(id<MTLLibrary>)library binaryData:(NSData *)data device:(id<MTLDevice>)device error:(NSError **)error;
+@end
+
 @class RDNA4MTLBuffer, RDNA4MTLCommandBuffer;
 
 // buffer.contents without its retain and autorelease: Metal declares it NS_RETURNS_INNER_POINTER, so that ARC keeps the buffer until the
@@ -5719,6 +5724,61 @@ RDNA4_ANSWER_MISSING
 RDNA4_ANSWER_MISSING
 @end
 
+// A dynamic library, loaded or made from a library compiled as one: Metal's own object, which the compiler links against, with the module that
+// the pipelines take its functions from
+@interface RDNA4MTLDynamicLibrary : _MTLDynamicLibrary
+- (instancetype)initWithLibrary:(id<MTLLibrary>)library device:(id<MTLDevice>)device why:(NSError **)why;
+@property (readonly) NSData *module;   // AIR bitcode, the whole library's
+@end
+
+static NSError *dynamicLibraryError(MTLDynamicLibraryError code, NSString *text)
+{
+	RLOG(@"RDNA4MTL: dynamic library: %@", text);
+	return [NSError errorWithDomain:MTLDynamicLibraryDomain code:code userInfo:@{ NSLocalizedDescriptionKey : text }];
+}
+
+@implementation RDNA4MTLDynamicLibrary {
+	NSData *_file;   // the metallib
+}
+
+- (instancetype)initWithLibrary:(id<MTLLibrary>)library device:(id<MTLDevice>)device why:(NSError **)why
+{
+	auto data = ^NSData *(NSString *name) {   // (private: _MTLLibrary's)
+		SEL sel = NSSelectorFromString(name);
+		id d = [(id)library respondsToSelector:sel] ? ((id (*)(id, SEL))objc_msgSend)(library, sel) : nil;
+		return [d isKindOfClass:[NSData class]] && [d length] ? d : nil;
+	};
+	if (!library || library.device != device || library.type != MTLLibraryTypeDynamic) {
+		*why = dynamicLibraryError(MTLDynamicLibraryErrorUnsupported, !library ? @"made from no library" : library.device != device ? @"made from a library of another device" :
+		                                                                         @"made from a library not compiled as MTLLibraryTypeDynamic");
+		return nil;
+	}
+	NSData *file = data(@"libraryDataContents"), *module = data(@"bitcodeData");
+	if (!file || !module) {
+		*why = dynamicLibraryError(MTLDynamicLibraryErrorUnsupported, [NSString stringWithFormat:@"%@: a library without its AIR", library.installName]);
+		return nil;
+	}
+	if ((self = [super initWithLibrary:library binaryData:file device:device error:why])) {
+		_file = file;
+		_module = module;
+	}
+	return self;
+}
+
+- (NSString *)name { return self.installName; }   // (as a linked function's, for messages)
+
+// The metallib alone, without code for this GPU: Metal calls that a library to compile when it is loaded, which is what this driver does.
+- (BOOL)serializeToURL:(NSURL *)url error:(NSError **)error
+{
+	NSError *why = nil;
+	const BOOL ok = url.isFileURL && [_file writeToURL:url options:NSDataWritingAtomic error:&why];
+	if (error)
+		*error = ok ? nil : why ?: dynamicLibraryError(MTLDynamicLibraryErrorInvalidFile, [NSString stringWithFormat:@"%@ is no file", url]);
+	return ok;
+}
+- (BOOL)serializeToURL:(NSURL *)url options:(NSUInteger)options error:(NSError **)error { return [self serializeToURL:url error:error]; }
+@end
+
 // ---- translation
 
 // `function` translated by the translator in file mode ($RDNA4_AIR2AMDGPU, the bundle's Contents/Helpers/air2amdgpu, or /usr/local/libexec/rdna4-air2amdgpu): a kernel's code
@@ -5950,7 +6010,8 @@ static NSData *functionAir(id<MTLFunction> function, NSData *stage)
 RDNA4_ANSWER_MISSING
 @end
 
-// One entry of a container of linked functions (air2amdgpu.cpp linkEntries): {u32 name bytes, name, u32 data bytes, data}
+// One entry of a container of linked functions (air2amdgpu.cpp linkEntries): {u32 name bytes, name, u32 data bytes, data};
+// without a name a dynamic library's module
 static BOOL appendLinkEntry(NSMutableData *box, NSString *name, NSData *data)
 {
 	NSData *n = [name dataUsingEncoding:NSUTF8StringEncoding];
@@ -6209,7 +6270,8 @@ static NSError *translateFunctionNow(id<MTLFunction> function, NSArray<id<MTLFun
 		[box appendBytes:&count length:4];
 		BOOL ok = appendLinkEntry(box, function.name, air ?: [NSData dataWithContentsOfFile:input]);
 		for (id<MTLFunction> f in linked)
-			ok = ok && appendLinkEntry(box, f.name, functionAir(f, nil));
+			ok = ok && ([(id)f isKindOfClass:[RDNA4MTLDynamicLibrary class]] ? appendLinkEntry(box, @"", ((RDNA4MTLDynamicLibrary *)f).module)
+			                                                                 : appendLinkEntry(box, f.name, functionAir(f, nil)));
 		NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"rdna4mtl-%d-%@.rdlk", getpid(), fileName]];
 		if (scratch)
 			[NSFileManager.defaultManager removeItemAtPath:scratch error:nil];
@@ -6471,6 +6533,49 @@ RDNA4_ANSWER_MISSING
 
 // ---- compute pipelines
 
+// What the functions of a pipeline import (MTLCompileOptions.libraries, metal's -l), out of dynamic libraries: the preloaded ones, then
+// those named in the functions and in these libraries, found by Metal's own loader (absolute paths, @executable_path, @loader_path; it
+// asks this device for each file). nil with the error if one is missing; empty for functions that import nothing.
+static NSArray<RDNA4MTLDynamicLibrary *> *importedLibraries(RDNA4MTLDevice *device, NSArray<id<MTLFunction>> *functions,
+                                                           NSArray<id<MTLDynamicLibrary>> *preloaded, NSError **error)
+{
+	SEL load = sel_registerName("loadDynamicLibrariesForFunction:insertLibraries:options:error:"), symbols = sel_registerName("importedSymbols");
+	NSMutableArray *found = [NSMutableArray array];
+	for (id f in functions) {
+		if (![f respondsToSelector:symbols] || ![((id (*)(id, SEL))objc_msgSend)(f, symbols) count])
+			continue;
+		if (![device respondsToSelector:load]) {
+			if (error)
+				*error = rdna4Error([NSString stringWithFormat:@"%@: this system's Metal does not load dynamic libraries", [f name]], 0);
+			return nil;
+		}
+		NSError *why = nil;
+		NSArray *libraries = ((id (*)(id, SEL, id, id, unsigned long long, NSError **))objc_msgSend)(device, load, f, preloaded, 0ull, &why);
+		for (id l in libraries)
+			if (![l isKindOfClass:[RDNA4MTLDynamicLibrary class]] || ((RDNA4MTLDynamicLibrary *)l).device != device) {
+				why = [NSError errorWithDomain:MTLDynamicLibraryDomain code:MTLDynamicLibraryErrorUnsupported
+				                      userInfo:@{ NSLocalizedDescriptionKey : [NSString stringWithFormat:@"%@: a dynamic library of another device", [f name]] }];
+				libraries = nil;
+				break;
+			}
+		if (!libraries) {
+			if (error)
+				*error = why ?: rdna4Error([NSString stringWithFormat:@"%@: its dynamic libraries do not load", [f name]], 0);
+			return nil;
+		}
+		for (id l in libraries)
+			if (![found containsObject:l])
+				[found addObject:l];
+	}
+	return found;
+}
+
+@class RDNA4MTLComputePipeline;
+@interface RDNA4MTLDevice (Imports)
+- (RDNA4MTLComputePipeline *)computePipelineWithFunction:(id<MTLFunction>)function linked:(NSArray<id<MTLFunction>> *)linked
+                                               preloaded:(NSArray<id<MTLDynamicLibrary>> *)preloaded error:(NSError **)error;
+@end
+
 enum RDNA4IndexKind { kIndexTriSeq = 1, kIndexQuadSeq = 2, kIndexTri16 = 4, kIndexStripSeq = 8, kIndexFanSeq = 16, kIndexKindLast = kIndexFanSeq };
 
 @interface RDNA4MTLComputePipeline : NSObject <MTLComputePipelineState>
@@ -6673,12 +6778,13 @@ static std::vector<__unsafe_unretained RDNA4MTLComputePipeline *> &gLoadedComput
 	rdna4_buffer_t _codeBuf;
 	BOOL _codeCached;
 	NSArray<id<MTLFunction>> *_linked;   // (their numbers in a visible function table: 1 .., in this order)
+	NSArray *_libraries;                 // the RDNA4MTLDynamicLibrary its functions import from
 	id<MTLFunction> _function;
 }
 - (MTLResourceID)gpuResourceID { return stateHandle(self); }   // (for a shader's compute_command)
 
-// Translate `function`, with the functions linked into it (`linked`: linkedFunctions; MPS's depthwise convolution calls its steps through
-// private ones), and load its code object; nil and *error on failure.
+// Translate `function`, with what is linked into it (`linked`: linkedFunctions, then importedLibraries; MPS's depthwise convolution calls its
+// steps through private functions), and load its code object; nil and *error on failure.
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device function:(id<MTLFunction>)function linked:(NSArray<id<MTLFunction>> *)linked
                          error:(NSError **)error
 {
@@ -6687,7 +6793,10 @@ static std::vector<__unsafe_unretained RDNA4MTLComputePipeline *> &gLoadedComput
 	_device = device;
 	_indicesOnly = [function.name isEqualToString:@"fixIndexBuffer"];
 	_functionName = function.name;
-	_linked = linked;
+	// (the dynamic libraries among them apart: the translator does not number them)
+	NSPredicate *library = [NSPredicate predicateWithBlock:^BOOL(id f, NSDictionary *) { return [f isKindOfClass:[RDNA4MTLDynamicLibrary class]]; }];
+	_libraries = [linked filteredArrayUsingPredicate:library] ?: @[];
+	_linked = [linked filteredArrayUsingPredicate:[NSCompoundPredicate notPredicateWithSubpredicate:library]];
 	_function = function;
 	_indexKinds = kIndexTriSeq | kIndexQuadSeq | kIndexTri16 | kIndexStripSeq | kIndexFanSeq;
 	NSError *why = [self loadFunction:function linked:linked];
@@ -6854,7 +6963,7 @@ static std::vector<__unsafe_unretained RDNA4MTLComputePipeline *> &gLoadedComput
 {
 	MTLLinkedFunctions *all = [MTLLinkedFunctions linkedFunctions];
 	all.functions = [_linked ?: @[] arrayByAddingObjectsFromArray:functions];
-	RDNA4MTLComputePipeline *state = [[RDNA4MTLComputePipeline alloc] initWithDevice:_device function:_function linked:linkedFunctions(all) error:error];
+	RDNA4MTLComputePipeline *state = [_device computePipelineWithFunction:_function linked:linkedFunctions(all) preloaded:_libraries error:error];
 	state.supportIndirectCommandBuffers = self.supportIndirectCommandBuffers;
 	return state;
 }
@@ -15950,6 +16059,9 @@ static NSString *functionKey(id<MTLFunction> function, NSData *stage)
 	if (linked.functions.count || linked.privateFunctions.count)
 		return refused(error, MTLBinaryArchiveErrorUnexpectedElement,
 		               [NSString stringWithFormat:@"%@: a function with linked functions is not archived", function.name]);
+	if ([(id)function respondsToSelector:sel_registerName("importedSymbols")] && [[(id)function valueForKey:@"importedSymbols"] count])
+		return refused(error, MTLBinaryArchiveErrorUnexpectedElement,
+		               [NSString stringWithFormat:@"%@: a function that imports from dynamic libraries is not archived", function.name]);
 	NSData *blob = nil;
 	uint32_t buffers = 0;
 	NSError *why = translateFunction(function, nil, stage, &blob, &buffers);
@@ -19177,14 +19289,46 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	return [[RDNA4MTLLibrary alloc] initWithDevice:self path:path];
 }
 
-- (id<MTLComputePipelineState>)computePipelineWithFunction:(id<MTLFunction>)function linked:(NSArray<id<MTLFunction>> *)linked
-                                                     error:(NSError **)error
+// A dynamic library stays AIR: a pipeline that imports from it has the functions it uses translated into it, as linked functions are. Metal's
+// own way (its loader, a file with this GPU's code in it) ends in an assertion for a device without a "target architecture".
+- (id<MTLDynamicLibrary>)newDynamicLibrary:(id<MTLLibrary>)library error:(NSError **)error
+{
+	NSError *why = nil;
+	RDNA4MTLDynamicLibrary *d = [[RDNA4MTLDynamicLibrary alloc] initWithLibrary:library device:self why:&why];
+	if (error)
+		*error = d ? nil : why;
+	return d;
+}
+- (id<MTLDynamicLibrary>)newDynamicLibraryWithURL:(NSURL *)url error:(NSError **)error
+{
+	NSError *why = nil;
+	id<MTLLibrary> library = [self newLibraryWithURL:url error:&why];
+	if (library)
+		return [self newDynamicLibrary:library error:error];
+	if (error)
+		*error = [NSError errorWithDomain:MTLDynamicLibraryDomain code:MTLDynamicLibraryErrorInvalidFile userInfo:@{
+			NSLocalizedDescriptionKey : [NSString stringWithFormat:@"no dynamic library at %@: %@", url, why.localizedDescription] }];
+	return nil;
+}
+// (private: Metal's loader asks for the libraries a function names this way)
+- (id<MTLDynamicLibrary>)newDynamicLibraryWithURL:(NSURL *)url options:(NSUInteger)options error:(NSError **)error
+{
+	return [self newDynamicLibraryWithURL:url error:error];
+}
+
+- (RDNA4MTLComputePipeline *)computePipelineWithFunction:(id<MTLFunction>)function linked:(NSArray<id<MTLFunction>> *)linked
+                                               preloaded:(NSArray<id<MTLDynamicLibrary>> *)preloaded error:(NSError **)error
 {
 	if (function.device != self) {
 		if (error)
 			*error = rdna4Error(@"a function of another device", 0);
 		return nil;
 	}
+	NSArray *libraries = importedLibraries(self, [@[ function ] arrayByAddingObjectsFromArray:linked ?: @[]], preloaded, error);
+	if (!libraries)
+		return nil;
+	if (libraries.count)
+		linked = (NSArray<id<MTLFunction>> *)[linked ?: @[] arrayByAddingObjectsFromArray:libraries];
 	return [[RDNA4MTLComputePipeline alloc] initWithDevice:self function:function linked:linked error:error];
 }
 
@@ -19192,7 +19336,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 {
 	if (error)
 		*error = nil;
-	return [self computePipelineWithFunction:function linked:nil error:error];
+	return [self computePipelineWithFunction:function linked:nil preloaded:nil error:error];
 }
 
 // Core Animation's compute pipelines (calculate_average_luma, which picks the menu bar's text colour) come with a descriptor; _MTLDevice's own
@@ -19204,6 +19348,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		*error = nil;
 	RDNA4MTLComputePipeline *state = (RDNA4MTLComputePipeline *)[self computePipelineWithFunction:descriptor.computeFunction
 	                                                                                       linked:linkedFunctions(descriptor.linkedFunctions)
+	                                                                                    preloaded:descriptor.preloadedLibraries
 	                                                                                        error:error];
 	state.supportIndirectCommandBuffers = descriptor.supportIndirectCommandBuffers;
 	return state;
@@ -19368,10 +19513,11 @@ static dispatch_queue_t pipelineQueue(void) { return dispatch_get_global_queue(Q
 	id<MTLFunction> function = descriptor.computeFunction;   // read now: the caller may reuse its descriptor
 	NSArray<id<MTLFunction>> *linked = linkedFunctions(descriptor.linkedFunctions);
 	const BOOL indirect = descriptor.supportIndirectCommandBuffers;
+	NSArray<id<MTLDynamicLibrary>> *preloaded = descriptor.preloadedLibraries;
 	NSError *miss = archiveMiss(descriptor, options);
 	dispatch_async(pipelineQueue(), ^{
 		NSError *error = miss;
-		id<MTLComputePipelineState> state = miss ? nil : [self computePipelineWithFunction:function linked:linked error:&error];
+		id<MTLComputePipelineState> state = miss ? nil : [self computePipelineWithFunction:function linked:linked preloaded:preloaded error:&error];
 		((RDNA4MTLComputePipeline *)state).supportIndirectCommandBuffers = indirect;
 		id reflection = state ? computeReflection(self, function, options) : nil;
 		handler(state, reflection, error);
