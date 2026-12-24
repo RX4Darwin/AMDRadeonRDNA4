@@ -3335,7 +3335,7 @@ static uint64_t shaderScratch(ArrayRef<char> object) {
 // u32 SPI_PS_INPUT_ENA, u32 SPI_PS_INPUT_ADDR, u32 attributes (bits 0-15 the values between the stages; bit 16 its textures' levels read
 // (RDNA4_MTLC_LEVEL_FIRST); bit 17 it writes a buffer/texture or reads colour attachment 0 (framebuffer fetch); bit 18 dual-source blending (the colour and [[color(0), index(1)]] to the dual-source targets); bit 19 the depth
 // exported (MRTZ, 32_R); bits 20-27 the colour attachments
-// written when several, chosen by the host; bits 28-30 the one attachment other than 0 written; bit 31: a fragment shader without a colour)}, then the code
+// written when several, chosen by the host, or a vertex function's number of clip distances (bits 20-23); bits 28-30 the one attachment other than 0 written; bit 31: a fragment shader without a colour)}, then the code
 // (relocation-free, the entry at its start), then per attribute
 // {u32 hash of its AIR name (FNV-1a), u32 flags: bit 0 flat, bit 1 the point's coordinate (no name)}: the vertex function's outputs in ring-slot order, the fragment function's
 // inputs in hardware-input order; the host matches them by name (SPI_PS_INPUT_CNTL_n). Then {"TXRD", u32 bit n: texture n is used}, and for a
@@ -3530,6 +3530,8 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	int layerMember = -1;   // the vertex output that is [[render_target_array_index]] (header bit 18; RDNA4_MTLC_TABLE_LAYER)
 	int viewportMember = -1;   // the vertex output that is [[viewport_array_index]] (header bit 29; RDNA4_MTLC_TABLE_VIEWPORT)
 	int pointSizeMember = -1;   // the vertex output that is [[point_size]] (header bit 30): exported to pos1.x
+	int clipMember = -1;   // the vertex output that is [[clip_distance]] (their number in header bits 20-23): exported after the point size
+	unsigned clipDistances = 0;
 	int depthMember = -1;   // the struct member that is the fragment's depth
 	for (unsigned k = 0; k < outputs->getNumOperands(); k++) {
 		const auto *o = cast<MDNode>(outputs->getOperand(k));
@@ -3542,10 +3544,10 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		// than there are, and refused the draw)
 		else if (vertex && kind == "air.point_size")
 			pointSizeMember = getenv("RDNA4_DRAW_SCRATCH") ? static_cast<int>(k) : -1;
-		// ponytail: clip distances dropped: what a user clip plane would cut is drawn (OpenMW's water reflection draws what is under the
-		// water too); the hardware's (POS1 export, PA_CL_VS_OUT_CNTL CLIP_DIST_ENA) when that shows
-		else if (vertex && kind == "air.clip_distance")
-			continue;
+		else if (vertex && kind == "air.clip_distance") {   // (for the native driver only, as the point size)
+			if (getenv("RDNA4_DRAW_SCRATCH"))
+				clipMember = static_cast<int>(k);
+		}
 		// The layer: the host runs the draw once for each layer of a layered pass, and a primitive of another layer is put outside the
 		// view (MetalGraphicsPlayground's cube faces, a draw of six instances). ponytail: the vertex work six times over; the hardware's
 		// own (the misc position export, PA_CL_VS_OUT_CNTL, slices in the colour block) when that shows.
@@ -3968,13 +3970,23 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			Value *outside = b.CreateInsertElement(b.CreateVectorSplat(4, away), w, 3);
 			p = b.CreateSelect(other, outside, p);
 		}
-		if (pointSizeMember >= 0) {   // pos1.x: a point's diameter in pixels
+		std::vector<Value *> positions {p};   // pos0, then those there are of: the point size, clip distances 0-3, 4-7
+		if (pointSizeMember >= 0) {   // x: a point's diameter in pixels
 			Value *size = b.CreateFPExt(b.CreateExtractValue(r, static_cast<unsigned>(pointSizeMember)), b.getFloatTy());
-			exportF32(12, p, false, false);
-			exportF32(13, b.CreateInsertElement(ConstantAggregateZero::get(v4f32), size, uint64_t(0)), false);
-		} else {
-			exportF32(12, p, false);   // pos0
+			positions.push_back(b.CreateInsertElement(ConstantAggregateZero::get(v4f32), size, uint64_t(0)));
 		}
+		if (clipMember >= 0) {
+			Value *all = b.CreateExtractValue(r, static_cast<unsigned>(clipMember));
+			clipDistances = all->getType()->isArrayTy() ? static_cast<unsigned>(all->getType()->getArrayNumElements()) : 1;
+			for (unsigned k = 0; k < clipDistances; k++) {
+				if (k % 4 == 0)
+					positions.push_back(ConstantAggregateZero::get(v4f32));
+				Value *distance = all->getType()->isArrayTy() ? b.CreateExtractValue(all, k) : all;
+				positions.back() = b.CreateInsertElement(positions.back(), distance, uint64_t(k % 4));
+			}
+		}
+		for (unsigned k = 0; k < positions.size(); k++)
+			exportF32(12 + k, positions[k], false, k + 1 == positions.size());
 		std::vector<Value *> values;
 		for (const Var &v : vars)
 			values.push_back(toVec4(b.CreateExtractValue(r, v.index)));
@@ -4185,7 +4197,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	const uint32_t head[8] = {0x58464752 /* "RGFX" */, vertex ? 1u : 2u, static_cast<uint32_t>(code.size()), regs[0], regs[1], regs[2], regs[3],
 	                          static_cast<uint32_t>(vars.size()) | writes << 20 | (attachment > 0 ? static_cast<uint32_t>(attachment) << 28 : 0) |
 	                          (noColour ? 1u << 31 : 0) | (f->hasFnAttribute("rdna4-levels") ? 1u << 16 : 0) | (dualMember >= 0 || layerMember >= 0 ? 1u << 18 : 0) |
-	                          (viewportMember >= 0 ? 1u << 29 : 0) | (pointSizeMember >= 0 ? 1u << 30 : 0) | (depthMember >= 0 ? 1u << 19 : 0) |
+	                          (viewportMember >= 0 ? 1u << 29 : 0) | (pointSizeMember >= 0 ? 1u << 30 : 0) | clipDistances << 20 | (depthMember >= 0 ? 1u << 19 : 0) |
 	                          (written || writesTexture || readsFramebuffer ? 1u << 17 : 0)};
 	out.hsaco.assign(reinterpret_cast<const char *>(head), sizeof(head));
 	out.hsaco += code.str();

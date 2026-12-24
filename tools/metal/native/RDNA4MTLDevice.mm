@@ -7330,8 +7330,8 @@ static BOOL integerFormat(MTLPixelFormat f)
 		    4ull * kHead + h[2] + 8ull * (h[7] & 0xffff) > _blob[k].length)
 			return rdna4Error([NSString stringWithFormat:@"%@: not a %s shader that fits its slot", fn[k].name, k ? "fragment" : "vertex"], 0);
 		// (several attachments: the PV host's choice; bit 17 writes memory, 18 dual source (vertex: picks its layer), 19 depth; the vertex
-		// stage's 29: picks its viewport, 30: exports a point's size)
-		if (h[7] & 0x7fff0000u & ~(k ? 0x7fff0000u : 0x60070000u))
+		// stage's 20-23: its clip distances, 29: picks its viewport, 30: exports a point's size)
+		if (h[7] & 0x7fff0000u & ~(k ? 0x7fff0000u : 0x60f70000u))
 			return rdna4Error([NSString stringWithFormat:@"%@: attributes 0x%x not supported yet", fn[k].name, h[7]], 0);
 	}
 	const uint32_t *vs = (const uint32_t *)_blob[0].bytes, *ps = (const uint32_t *)_blob[1].bytes;
@@ -14961,13 +14961,18 @@ enum { kCopyLayouts = 2 * kSlots };
 		for (uint32_t k = 0; k < ins; k++)
 			PUT(p.inputCntl[k]);
 	}
-	// A vertex shader that exports [[point_size]] (pos1.x): SPI_SHADER_POS_FORMAT with pos1 whatever is drawn; for points PA_CL_VS_OUT_CNTL
-	// VS_OUT_MISC_VEC_ENA and USE_VTX_POINT_SIZE (its other bits as the stream's) and PA_SU_POINT_MINMAX open (halves in 1/16 pixels). A point
-	// of a shader without one is the stream's one pixel.
-	if (vs[7] >> 30 & 1) {
-		PUT(0xc0016900u), PUT(0x193), PUT(0x44);
-		PUT(0xc0016900u), PUT(0x206), PUT(0x60000000u | 1u << 21 | (d->type ? 0 : 1u << 16));
-		if (!d->type)
+	// A vertex shader that exports more than its position, [[point_size]] (x of the next export) or clip distances (four an export, after it):
+	// SPI_SHADER_POS_FORMAT with every export whatever is drawn, and PA_CL_VS_OUT_CNTL (its other bits as the stream's): VS_OUT_MISC_VEC_ENA
+	// and for points USE_VTX_POINT_SIZE, with PA_SU_POINT_MINMAX open (halves in 1/16 pixels), a point of a shader without a size being the
+	// stream's one pixel; VS_OUT_CCDIST0 and 1_VEC_ENA, CLIP_DIST_ENA and CULL_DIST_ENA of each distance, VS_OUT_MISC_SIDE_BUS_ENA (RADV's).
+	const uint32_t pointSize = vs[7] >> 30 & 1, clips = vs[7] >> 20 & 15, clipMask = (1u << clips) - 1;
+	if (pointSize || clips) {
+		const uint32_t exports = 1 + pointSize + (clips + 3) / 4;
+		PUT(0xc0016900u), PUT(0x193), PUT(0x4444u & ((1u << 4 * exports) - 1));
+		PUT(0xc0016900u), PUT(0x206);
+		PUT(0x60000000u | (pointSize ? 1u << 21 | (d->type ? 0 : 1u << 16) : 0) |
+		    (clips ? 1u << 24 | (clips > 4 ? 3u : 1u) << 22 | clipMask << 8 | clipMask : 0));
+		if (pointSize && !d->type)
 			PUT(0xc0016900u), PUT(0x281), PUT(0x40000000u);
 	}
 	PUT(0xc0016900u), PUT(0x191), PUT(p.sprite ? 0x86bu : 0x869u);   // SPI_INTERP_CONTROL_0

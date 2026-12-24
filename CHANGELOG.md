@@ -60,6 +60,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
   Metal apps, `[[point_size]]` drew one pixel, and of several viewports only the first was used. Samplers now take border colours and
   LOD clamps, and render targets may be 8-, 16- and 32-bit integer, 16-bit unorm and alpha-only formats. Four probes: 0 of 123 cases wrong on
   an RX 9070 XT. A draw takes about 0.03 us more of the CPU's time.
+- **Clip distances cut.** What a Metal vertex shader's `[[clip_distance]]` puts on the far side of a plane was drawn all the same (reflections
+  in water, cross-sections). `test/clip-distance-probe.m`: 0 of 36 cases wrong on an RX 9070 XT, 16 before.
 - **Draws whose shaders keep a local array in memory are drawn (#149, by @shaderforge).** They were left out without a word. In apps
   whose sandbox lets them start no translator (web pages in Safari and Chrome) too.
 - **Kernels with local arrays of different sizes can run at the same time (#152, by @shaderforge).** One could write over the other's.
