@@ -6620,6 +6620,7 @@ static uint32_t readCopyMargin(void)
 - (NSError *)flushConcurrentCompute;
 - (uint64_t)rereadCopy:(uint32_t)slot bytes:(uint64_t)bytes;   // (work queue) VRAM for runRereading's copy of an input, 0: none to be had
 - (BOOL)indicesOnCpu:(RDNA4MTLComputePipeline *)k job:(const RDNA4IndexJob &)j;
+- (BOOL)indexMemoryBusy:(uint64_t)at bytes:(uint64_t)bytes;   // (work queue) work given to the card and not done may write it, or reads indices there
 - (NSError *)learnIndices:(RDNA4MTLComputePipeline *)k job:(const RDNA4IndexJob &)j;
 @end
 
@@ -8060,13 +8061,15 @@ struct DispatchStep {
 - (instancetype)initWithCommandBuffer:(RDNA4MTLCommandBuffer *)commandBuffer dispatchType:(MTLDispatchType)type;
 @end
 
-// (work queue) What the card was given before may have written: `bytes` at `offset` of `b`, once that has run.
+// (work queue) What the card was given before may have written: `bytes` at `offset` of `b`, once that has run. Waited for only while some of
+// it may still write there: a game's indirect draws after its culling kernel wait once, not each for the draw before it.
 static NSError *readIndirect(RDNA4MTLDevice *device, id<MTLBuffer> b, NSUInteger offset, void *into, NSUInteger bytes, NSString *what)
 {
 	if (offset > b.length || bytes > b.length - offset)
 		return rdna4Error([what stringByAppendingString:@" outside its buffer"], 0);
-	if (NSError *drained = [device drainGfx])
-		return drained;
+	if ([device indexMemoryBusy:b.gpuAddress + offset bytes:bytes])
+		if (NSError *drained = [device drainGfx])
+			return drained;
 	if ([(id)b isKindOfClass:[RDNA4MTLBuffer class]] && ((RDNA4MTLBuffer *)b).vram) {
 		if (const kern_return_t kr = [(RDNA4MTLBuffer *)b readVramAt:offset into:into length:bytes])
 			return rdna4Error([NSString stringWithFormat:@"reading %@ from VRAM", what], kr);
@@ -10063,26 +10066,12 @@ static NSArray<RDNA4MTLTexture *> *depthLayers(MTLRenderPassAttachmentDescriptor
 			static const BOOL tinyScissor = getenv("RDNA4_TINYSCISSOR") != nullptr;   // (diagnostic) a pixel a draw: what the card's shading costs
 			if (tinyScissor)
 				dd.scissor[2] = dd.scissor[3] = dd.covered[2] = dd.covered[3] = 1;
-			// An indirect draw's arguments, as the PV host's: what wrote them (MoltenVK's culling kernels in vkQuake) ran before this step,
-			// dispatches being waited for. MTLDraw(Indexed)PrimitivesIndirectArguments.
+			// An indirect draw's arguments (MTLDraw(Indexed)PrimitivesIndirectArguments), as the PV host's. The kernel that wrote them may still
+			// run: read without waiting for it from a buffer in the Mac's memory, vkQuake's walls went missing for a frame (2026-12-24).
 			if (indirect) {
-				const NSUInteger argsBytes = dd.indexGpu ? 20 : 16;
-				if (indirectOffset + argsBytes > indirect.length)
-					return rdna4Error(@"an indirect draw's arguments outside its buffer", 0);
-				uint32_t argsBuf[5] = {};
-				const uint32_t *a = NULL;
-				if ([(id)indirect isKindOfClass:[RDNA4MTLBuffer class]] && ((RDNA4MTLBuffer *)indirect).vram) {
-					if (NSError *drainErr = [device drainGfx])
-						return drainErr;
-					const kern_return_t kr = [(RDNA4MTLBuffer *)indirect readVramAt:indirectOffset into:argsBuf length:argsBytes];
-					if (kr)
-						return rdna4Error(@"reading an indirect draw's arguments from VRAM", kr);
-					a = argsBuf;
-				} else {
-					if (!cpuOf(indirect))
-						return rdna4Error(@"an indirect draw's arguments outside its buffer", 0);
-					a = (const uint32_t *)((const uint8_t *)cpuOf(indirect) + indirectOffset);
-				}
+				uint32_t a[5] = {};
+				if (NSError *why = readIndirect(device, indirect, indirectOffset, a, dd.indexGpu ? 20 : 16, @"an indirect draw's arguments"))
+					return why;
 				dd.count = a[0], dd.instances = a[1];
 				if (dd.indexGpu) {
 					dd.indexGpu += (uint64_t)a[2] * dd.indexBytes;

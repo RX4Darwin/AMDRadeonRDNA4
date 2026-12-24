@@ -10,8 +10,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
   RX 9070 XT, 4096x4096, in billions of pixels a second: RGBA8 99 to 399, blended with an alpha equation of its own 49 to 209, RGBA16Float
   55 to 209, a draw that writes no colour 209 to 3350, one hidden by the depth test 209 to 404. Copies between such targets are faster (4K:
   0.44 to 0.04 ms), and so are small uploads (5.7 to 2.7 us); copying a 4K one to a buffer takes 0.2 to 0.3 ms longer. vkQuake went from
-  86 to 99 fps, vkQuake2 from 195 to 200. `RDNA4_TILED=0` in a program's environment turns the tiles
+  86 to 92 fps (with the fix below, which costs it 7), vkQuake2 from 195 to 200. `RDNA4_TILED=0` in a program's environment turns the tiles
   off. `test/tiled-target-probe.m`: 0 of 747 cases wrong; `test/fillrate.m` measures.
+- **vkQuake no longer loses walls and floors for a frame.** The game's culling kernel writes how much each draw draws, and the driver could
+  read that before the kernel had finished, where the buffer was in the Mac's memory. An indirect draw now waits for work that may still
+  write its arguments, and for nothing else. `test/indirect-args-probe.m`: 4 of 6 cases wrong before, 0 now.
 - **Apps' private textures with mip levels are in the card's memory.** Only those that shaders write, arrays, 3D and BC ones were; the
   others, a game's ordinary textures, were read over PCIe. Making the mip levels of a 2048x2048 one is 15 times faster.
 - **Indirect command buffers** (#154, by @shaderforge): draws and dispatches encoded by the CPU, with the range read from a buffer the card
