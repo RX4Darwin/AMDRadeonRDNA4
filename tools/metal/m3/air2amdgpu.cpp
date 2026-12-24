@@ -2730,7 +2730,7 @@ static std::string legalize(Function &k) {
 			r = b.CreateExtractElement(p, uint64_t(0));
 			for (unsigned k = 1; k < cast<FixedVectorType>(p->getType())->getNumElements(); k++)
 				r = b.CreateFAdd(r, b.CreateExtractElement(p, k));
-		} else if (op == "fmod") {   // C's fmod, as Metal's: x - y * trunc(x / y)
+		} else if (op == "fmod") {   // C's fmod, as Metal's: x - y * trunc(x / y) (16-bit ones: remaindersOf16)
 			r = b.CreateFRem(c->getArgOperand(0), c->getArgOperand(1));
 		} else if (op == "rsqrt") {
 			Type *t = c->getType(), *st = t->getScalarType();
@@ -3361,6 +3361,46 @@ static void noHelperWrites(Function &f) {
 	}
 }
 
+// The remainders of 16-bit floats, which the optimiser also makes of a float's between conversions (MLX's and PyTorch's fmod of bfloats).
+// Of bfloats the backend has none (it asked for a library's and left the result undefined): as a float's, which holds it exactly.
+// Of halves its short form divides in half: the quotient rounded up to a whole number (2y less one ulp by y) or past 65504 gave a wrong
+// remainder, and Metal wants 0 ulp. In float: first by 2^20 y, then by y, each quotient (2^20 at most) one off at the worst, and then one
+// y more or less: right for every pair of halves. After the optimiser, which would narrow them again.
+static void remaindersOf16(Function &f) {
+	SmallVector<BinaryOperator *, 8> found;
+	for (Instruction &i : instructions(f))
+		if (auto *o = dyn_cast<BinaryOperator>(&i); o && o->getOpcode() == Instruction::FRem && o->getType()->getScalarType()->is16bitFPTy())
+			found.push_back(o);
+	for (BinaryOperator *o : found) {
+		IRBuilder<> b(o);
+		Type *wide = o->getType()->getWithNewType(b.getFloatTy());
+		Value *x = b.CreateFPExt(o->getOperand(0), wide), *y = b.CreateFPExt(o->getOperand(1), wide), *r;
+		if (o->getType()->getScalarType()->isBFloatTy()) {
+			r = b.CreateFRemFMF(x, y, o);
+		} else {
+			auto k = [&](double v) { return ConstantFP::get(wide, v); };
+			auto less = [&](Value *v, Value *q, Value *by) {   // v - trunc(q) * by
+				q = b.CreateFNeg(b.CreateUnaryIntrinsic(Intrinsic::trunc, q));
+				return b.CreateIntrinsic(Intrinsic::fma, {wide}, {q, by, v});
+			};
+			Value *ax = b.CreateUnaryIntrinsic(Intrinsic::fabs, x), *ay = b.CreateUnaryIntrinsic(Intrinsic::fabs, y);
+			FastMathFlags approx;
+			approx.setApproxFunc(), approx.setAllowReciprocal();   // (one ulp off: the instruction alone)
+			b.setFastMathFlags(approx);
+			Value *inverse = b.CreateFDiv(k(1.0), ay);
+			b.clearFastMathFlags();
+			r = less(ax, b.CreateFMul(ax, b.CreateFMul(inverse, k(0x1p-20))), b.CreateFMul(ay, k(0x1p20)));
+			r = less(r, b.CreateFMul(r, inverse), ay);
+			r = b.CreateSelect(b.CreateFCmpOLT(r, k(0.0)), b.CreateFAdd(r, ay), r);
+			r = b.CreateSelect(b.CreateFCmpOGE(r, ay), b.CreateFSub(r, ay), r);
+			r = b.CreateSelect(b.CreateFCmpOLT(ax, ay), ax, r);   // (y infinite too)
+			r = b.CreateIntrinsic(Intrinsic::copysign, {wide}, {r, x});
+		}
+		o->replaceAllUsesWith(b.CreateFPTrunc(r, o->getType()));
+		o->eraseFromParent();
+	}
+}
+
 static std::string compile(Module &m, Function *entry, Function *air, bool pal, SmallVectorImpl<char> &object, bool *localArrays = nullptr,
                            unsigned guardTable = ~0u, unsigned guardMaxInstrs = ~0u, bool *guarded = nullptr, bool allowWave64 = false) {
 	// The AIR function and whatever it calls inlined into the entry; the module's other entry points go (they need not translate).
@@ -3596,6 +3636,7 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 	}
 	if (entry->getCallingConv() == CallingConv::AMDGPU_PS)
 		noHelperWrites(*entry);
+	remaindersOf16(*entry);
 	if (getenv("RDNA4_AIR2AMDGPU_IR"))   // the module as it goes to the code generator (llc takes it)
 		entry->getParent()->print(errs(), nullptr);
 
