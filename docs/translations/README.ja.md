@@ -74,7 +74,7 @@ macOS 26 では Lilu **1.7.1 以降**が必要です（それより古い Lilu �
 ### ディスプレイ
 
 - ファームウェア（GOP）が点灯させたディスプレイを、ちらつきもリセットもなしに引き継ぎます。EDID を DisplayPort AUX または HDMI DDC で読み取り、そのモードを macOS に提示し、システム設定にモニター名を表示します。
-- モニターの EDID に含まれるモードによる、DisplayPort と HDMI での**モード切り替え**：HDMI は最大 600 MHz（HDMI 2.0、スクランブリングあり。SCDC 対応を通知するモニター向け）。DisplayPort では、ファームウェアがトレーニングした以上のモード（2560x1440 144 Hz、3840x2160 60 Hz）向けに kext がリンクを再トレーニングします。高リフレッシュレート（1920x1080 120 Hz・144 Hz）にも対応。
+- モニターの EDID に含まれるモードによる、DisplayPort と HDMI での**モード切り替え**：HDMI は最大 600 MHz（HDMI 2.0、スクランブリングあり。SCDC 対応を通知するモニター向け）。DisplayPort では、ファームウェアがトレーニングした以上のモード（2560x1440 144 Hz、3840x2160 60 Hz）向けに kext がリンクを再トレーニングします。高リフレッシュレート（1920x1080 120 Hz・144 Hz）にも対応。カードの最初の DisplayPort コネクタに接続したブートディスプレイについては、3840x2160、ピクセルクロック 1080 MHz までのどのモードでも、kext がディスプレイエンジンのタイミングを自ら計算します。
 - **マルチディスプレイ**：ブートディスプレイに加えて最大 3 台（`rdna4-heads`）、同時 2 台までテスト済み。追加のパイプは kext 自身が点灯させ、そのレジスタシーケンスは Linux 本体の DCN 4.01 コードから生成しています。HDMI はどちらの HDMI コネクターでも、DisplayPort は kext 独自のリンクトレーニングで（`rdna4-head2dp=1`）、パッシブ DP++ アダプター経由の HDMI モニターにも対応します。
 - 2 台目のディスプレイの**ホットプラグ**：抜くと macOS 上でオフラインになり、挿すと再び点灯します。もう一方の HDMI コネクターに差し替えた場合も同様です。Tahoe では、ディスプレイが起動時に接続されている必要があります（[既知の問題](#既知の問題)）。
 - モニターより大きい **HiDPI およびスケーリングモード**（4K モニターで「2560x1440 相当」）。スケーリングはカード上で行います。
@@ -92,7 +92,8 @@ macOS 26 では Lilu **1.7.1 以降**が必要です（それより古い Lilu �
 - デスクトップ：WindowServer はカード上で合成し、カードのディスプレイエンジンがスキャンアウトします。ログインウインドウ、Dock、ぼかしガラスを含む Liquid Glass、アプリのウインドウ、アニメーション壁紙。
 - コンピュート（間接ディスパッチを含む）とブリット。あらゆる形式の描画（インデックス、インスタンス、間接、プリミティブリスタート）、頂点ディスクリプタ（動的ストライドを含む）、最大 8 個のカラーアタッチメント、ブレンディング（デュアルソースブレンディングを含む）、深度テストとステンシルテスト、2x・4x マルチサンプリング、sRGB、ミップレベル付きテクスチャ、テクスチャビューと配列、3D テクスチャ、IOSurface。
 - **レイトレーシング**：アクセラレーション構造（プリミティブとインスタンス）とシェーダー内のレイクエリ。MetalQuake のレイトレーシングシャドウが動作します。
-- 3D ゲーム：MetalQuake が 3840x1878・HDR で 60 fps。
+- 3D ゲーム：MetalQuake が 4K ディスプレイの HDR で約 100 fps。
+- メッシュシェーダーとオブジェクトシェーダー、CPU がエンコードする間接コマンドバッファ、オクルージョンクエリ、ラスターオーダーグループ、バッファ用のプレースメントヒープ、BC 圧縮テクスチャ、GPU タイムスタンプ。
 - Safari と Chrome での WebGL（Safari のサンドボックス化された GPU プロセスは `rdna4-webkitgpu` によってバンドルの読み込みが許可されます。デフォルトで有効）。
 - 動作確認には `tools/metal/m1/mtlprobe.m` を使います（`mtlprobe all`）。
 
@@ -104,8 +105,8 @@ macOS の OpenGL 4.1 は Metal 上で動作します（`AppleMetalOpenGLRenderer
 
 ### Vulkan
 
-- Metal 上の **MoltenVK 経由**：Vulkan アプリやゲームは通常の Mac と同じように動作します（vkQuake が 3840x2160 で約 44 fps）。ドライバー独自の Metal デバイスは Metal 引数バッファに対応しているため、MoltenVK はそのまま動作します。Apple の準仮想化ドライバー（引数バッファ非対応）上では、`userspace/moltenvk/install.sh`（ユーザーごとに 1 回）で引数バッファを無効にします。
-- macOS 向けにビルドした Mesa の Vulkan ドライバー **RADV**（`make mesa`、`userspace/vulkan/`）：Metal を介さずにカード上で Vulkan が動作し、ウインドウ表示（`VK_EXT_metal_surface`）、最大 3 プログラムの同時実行に対応します。Khronos のローダーを使うプログラムは、ドライバーバンドル内のマニフェスト（後述）から RADV を見つけます。`userspace/vulkan/radv-app.sh` は、MoltenVK 向けにビルドされたアプリを RADV で動かすコピーを作成します（vkQuake が 3840x2160 で約 84 fps）。
+- Metal 上の **MoltenVK 経由**：Vulkan アプリやゲームは通常の Mac と同じように動作します（vkQuake が 3840x2160 で約 82 fps）。ドライバー独自の Metal デバイスは Metal 引数バッファに対応しているため、MoltenVK はそのまま動作します。Apple の準仮想化ドライバー（引数バッファ非対応）上では、`userspace/moltenvk/install.sh`（ユーザーごとに 1 回）で引数バッファを無効にします。
+- macOS 向けにビルドした Mesa の Vulkan ドライバー **RADV**（`make mesa`、`userspace/vulkan/`）：Metal を介さずにカード上で Vulkan が動作し、ウインドウ表示（`VK_EXT_metal_surface`）、最大 6 プログラムの同時実行に対応します。Khronos のローダーを使うプログラムは、ドライバーバンドル内のマニフェスト（後述）から RADV を見つけます。`userspace/vulkan/radv-app.sh` は、MoltenVK 向けにビルドされたアプリを RADV で動かすコピーを作成します（vkQuake が 3840x2160 で約 87 fps）。
 
 ### ビデオ
 
@@ -128,11 +129,11 @@ macOS の OpenGL 4.1 は Metal 上で動作します（`AppleMetalOpenGLRenderer
 
 ### コンピュート
 
-`rdna4-run` と `librdna4` は、root で実行したプログラムからカード上で gfx1201 カーネル（clang でビルドしたもの）を実行します。VRAM 上のバッファ、DMA 転送、3 次元ディスパッチ、クライアントごとに独立したアドレス空間。SGEMM は 10-12 TFLOPS、行列ユニット（WMMA）は FP16 で 53 TFLOPS。後述の「*コンピュートランタイム*」を参照してください。
+`rdna4-run` と `librdna4` は、root で実行したプログラムからカード上で gfx1201 カーネル（clang でビルドしたもの）を実行します。VRAM 上のバッファ、DMA 転送、3 次元ディスパッチ、クライアントごとに独立したアドレス空間。SGEMM は 10-12 TFLOPS、行列ユニット（WMMA）は FP16 で 99 TFLOPS。後述の「*コンピュートランタイム*」を参照してください。
 
 ### 機械学習（MLX）
 
-**実験的、0.5.10 から。** Apple の [MLX](https://github.com/ml-explore/mlx) を Metal バックエンド有効（`CMakeLists.txt` の 1 行）で x86_64 向けにビルドすると、ドライバーの Metal デバイス上で動作します。要素ごとの演算、リダクション、softmax、ソート、RMS norm、RoPE、行列積、scaled dot-product attention は、いずれも CPU 上の MLX と結果が一致します（`test/mlx-ops.cpp`）。行列積は現時点ではカードの行列ユニットではなく SIMD グループのシャッフルを使うため遅く（FP32 で約 0.6 TFLOPS）、4096x4096 の行列積を繰り返すと、再起動するまでカードがハングすることがあります（調査中）。MLX の乱数（`mx.random`）はまだ変換できません。
+**実験的機能（0.5.10 以降）。** Apple の [MLX](https://github.com/ml-explore/mlx) を、Metal バックエンドを有効にして（`CMakeLists.txt` の 1 行）x86_64 向けにビルドすると、ドライバーの Metal デバイス上で動作します。`test/mlx-ops.cpp` が検査する 72 の演算はすべて正しい結果になり、乱数（`mx.random`）も動作します。4096x4096 の行列乗算は FP32 で約 14 TFLOPS、カードの行列ユニットを使う FP16 で 66 TFLOPS です。
 
 ### 電源
 
@@ -157,7 +158,7 @@ macOS の OpenGL 4.1 は Metal 上で動作します（`AppleMetalOpenGLRenderer
 - **Tweaks**：Super Resolution（AMD FSR 1、レンダースケールとシャープネスの指定付き）、AMD FSR による MetalFX、Wine 上の Windows ゲーム向けの FSR 4、Anti-Lag と Anti-Lag 2。
 - **Fans**：カード標準のファンカーブまたは 5 点のカスタムカーブと、カードの温度が低いときにファンを止めるかどうか（ゼロ RPM）。
 - **その他の GPU プラグイン**：VirtualSMC の GPU プラグインがある場合は、その SMC キー（`TGDD`、`TG0P` など）を表示します。
-- **言語**（次のリリースから）：アプリは macOS の言語に従い、この README と同じ 18 言語に対応します。
+- **言語**：アプリは macOS の言語に従い、この README と同じ 18 言語に対応します。
 
 ## インストール
 
@@ -255,7 +256,8 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 | `MacOS/AMDRadeonRDNA4MTLDriver` | Metal ドライバー本体。kext が Metal にその名前を伝えます（`MetalPluginName`） |
 | `Frameworks/AMDRadeonRDNA4.framework` | `librdna4`（kext のランタイムクライアント）。ヘッダーと、ビルド対象の kext ABI を含む |
 | `Frameworks/libvulkan_radeon.dylib` | RADV。`Resources/radeon_icd.json` が Khronos の Vulkan ローダー用マニフェスト |
-| `Helpers/` | シェーダートランスレーター `air2amdgpu`、`rdna4-run`、`rdna4-iop`、`rdna4-logd` |
+| `Helpers/` | シェーダートランスレーター `air2amdgpu`、`rdna4-run`、`rdna4-iop`、`rdna4-logd`、`rdna4-fan-apply` |
+| `PlugIns/RDNA4VideoDecoders.bundle` | VideoToolbox が読み込むビデオデコーダー |
 
 すべてバンドル内に収まっています。WindowServer のサンドボックスでは `/Library/Frameworks` のライブラリをマップできないためです。Metal は SIP のファイルシステム保護がオフ（`csr-active-config` のビット 1）の場合にのみ `/Library/GPUBundles` からバンドルを読み込みます。kext とバンドルは同じリリースのものでなければなりません（0.4.0 でバンドル名が `AMDRadeonRDNA4Metal.bundle` から変わりました）。
 
@@ -329,7 +331,7 @@ macOS ドライバーのないカードでは、macOS は Apple の汎用 `IONDR
 3. **応答**（`src/ndrv.cpp`）：モード、タイミング、接続状態、EDID、ディスプレイ電源には kext の状態から応答します。IOFramebuffer 側（モードのキャッシュ、コンソール、電源管理）は Apple のコードが引き続き担当します。
 4. **ディスプレイ**：モード切り替え、追加パイプ、リンクトレーニング、スリープはディスプレイエンジンに送られます。その多くはディスプレイマイクロコントローラー（DMUB）のコマンド経由で、`amdgpu` と同じ方法で行います（`src/modeset.cpp`、`src/pipe2.cpp`、`src/dptrain.cpp`）。
 5. **コンピュート**（`src/compute.cpp`、`src/runtime.cpp`）：PSP がファームウェアを読み込み、続いて SMU、グラフィックスエンジンとコンピュートエンジン、コピーエンジン、GPU のページテーブルが立ち上がります。
-6. **Metal**（`make PVGPU=1`）：デフォルトでは kext が独自のアクセラレーター（`src/rdna4accel.cpp`、`src/ioaccel_thunks.cpp`）を公開し、Metal にその Metal ドライバーバンドルの名前を伝えます。WindowServer とアプリはその上で動作し、コマンドストリームは kext のランタイム（`src/n48nkext.cpp`）経由でサブミットされ、シェーダーは `air2amdgpu` によって AIR から変換されます。`rdna4-accel=0 rdna4-pvgpu=1` の場合は、kext が代わりに Apple の `AppleParavirtGPU` のホスト役を務め（`src/pvgpu.cpp`）、そのコマンドストリームをカード上で実行します。どちらの場合も、ディスプレイのスキャンアウトはカードのディスプレイエンジンが行います（`src/pvscanout.hpp`）。
+6. **Metal**（`make PVGPU=1`）：デフォルトでは kext が独自のアクセラレーター（`src/rdna4accel.cpp`、`src/ioaccel_thunks.S`）を公開し、Metal にその Metal ドライバーバンドルの名前を伝えます。WindowServer とアプリはその上で動作し、コマンドストリームは kext のランタイム（`src/n48nkext.cpp`）経由でサブミットされ、シェーダーは `air2amdgpu` によって AIR から変換されます。`rdna4-accel=0 rdna4-pvgpu=1` の場合は、kext が代わりに Apple の `AppleParavirtGPU` のホスト役を務め（`src/pvgpu.cpp`）、そのコマンドストリームをカード上で実行します。どちらの場合も、ディスプレイのスキャンアウトはカードのディスプレイエンジンが行います（`src/pvscanout.hpp`）。
 
 各レイヤーが取得した情報はレジストリに公開され（`AtomBIOS,*`、`Discovery,*`、`Pipe,*`、`Modes,Count`、`VRAM,TotalMB` など）、`ioreg` で確認できます。
 
@@ -359,7 +361,7 @@ rdna4_read(&gpu, &c, 0, host, n * 4);
 rdna4_close(&gpu);
 ```
 
-カーネルには kernarg と、ワークグループあたり最大 64 KiB の LDS が渡されます。スクラッチメモリ、またはディスパッチポインターやキューポインターを必要とするカーネルはロード時に拒否され、その理由がカーネルログに出力されます。
+カーネルには kernarg と、ワークグループあたり最大 64 KiB の LDS、レーンあたり最大 16 KiB のスクラッチメモリが渡されます。ディスパッチポインターやキューポインターを要求するカーネルはロード時に拒否され、その理由がカーネルログに出力されます。
 
 ## ビルド
 
@@ -404,32 +406,29 @@ tools/vm/vm-opencore.sh --kext "$(make -s product-dir VMTEST=1)"/AMDRadeonRDNA4.
 ### モニターとモード
 
 - Tahoe では、起動時に接続されていなかったディスプレイを後から接続しても点灯しません。接続した状態で再起動してください。（`rdna4-accelbare=0` にすると Tahoe より前と同様に未使用ポートを WindowServer に見せます。Tahoe より前ではこれで動作しますが、Tahoe では未試行です。）
-- 一部の高速な DisplayPort モードは拒否され、ディスプレイはより遅いモードのままになります。DSC を使わない場合、ブートディスプレイには kext 自身のテーブルにあるタイミングが必要なためです。モニター名とログの `modes:` 行を添えて issue を立てれば、モードが追加されます（issue #107、#127、#132 と同様）。
+- DSC を使わない高速な DisplayPort モードのタイミングを計算できるのは、カードの最初の DisplayPort コネクタに接続したブートディスプレイだけで、3840x2160 までです。ほかのコネクタや、より幅の広いモードでは、kext 自身のテーブルにタイミングがなければ、ディスプレイは低速なモードのままになります。モニター名とログの `modes:` 行を添えた issue があれば追加します。
 - Display Stream Compression（DSC。3840x2160 の 120 Hz、144 Hz、240 Hz などのモード向け）は、カードの 1 番目の DisplayPort コネクターに接続した DisplayPort ブートディスプレイで、OpenCore コンソールがそのモードと同じサイズの場合にのみ動作します。2 台目のディスプレイがあると、4K 240 Hz が表示されないことがあります。2 台目のディスプレイでは DSC は動作しません。
-- DisplayPort ブートディスプレイは、ケーブルが抜けただけでなく電源が切れた場合、0.5.11 まではディスプレイモードを変更するまで真っ黒のままです（次のリリースで修正）。Samsung Odyssey G70D では、その後 144 Hz の HDR が、ディスプレイがいったんスリープして復帰するまで白っぽく表示されます。
 - OpenCore コンソールより大きいモードは、DisplayPort ブートディスプレイだけが接続されている場合に限り動作します。HDMI ブートディスプレイは、パッシブ DP++ アダプター経由の 4K モニターを除き、コンソールのサイズのままです。OpenCore の `Resolution` を `Max` に設定すれば、どちらの問題も避けられます。
 - DisplayPort MST（デイジーチェーン接続のモニター、MST ハブやドック）には対応していません。
 - HDMI 2.1（FRL）には対応していません。HDMI は 600 MHz、3840x2160 60 Hz までです。
 - HDR は、EDID が HDR10 に対応する DisplayPort ブートディスプレイでのみ動作し、マスタリングデータはモニター任せです。
 - HDMI 経由のオーディオには対応していません。
-- HDR ディスプレイでは、「ディスプレイ」設定で選んだ固定リフレッシュレートが、再起動後に「可変」に戻ることがあります（issue #52）。
 
 ### グラフィックス、コンピュート、ビデオ
 
-- Metal のテッセレーション、間接コマンドバッファ、プレースメントヒープには対応していません。オクルージョンクエリは常に「可視」を返すため、オクルージョンカリングを行っても全部描画されます。
-- 準仮想化モード（`rdna4-accel=0 rdna4-pvgpu=1`）にはレイトレーシング、Metal ヒープ、引数バッファ、間接コマンドバッファがなく、テクスチャはステージあたり最大 16 枚のため、Chrome の WebGL は動作しません。ネイティブドライバー（デフォルト）には、間接コマンドバッファ以外のすべてがあります。
+- Metal にはテッセレーションがありません。次のものも拒否されます：シェーダーが間接コマンドバッファにエンコードするコマンド、プレースメントヒープ内のテクスチャ、マルチサンプル深度のコピーと解決、メッシュシェーダーの頂点増幅。オブジェクトシェーダーまたは間接グリッドを使うと、メッシュ描画のたびに CPU がカードを待ちます。
+- 準仮想化モード（`rdna4-accel=0 rdna4-pvgpu=1`）にはレイトレーシング、Metal ヒープ、引数バッファ、間接コマンドバッファがなく、テクスチャはステージあたり最大 16 枚のため、Chrome の WebGL は動作しません。ネイティブドライバー（デフォルト）には、これらすべてがあります。
 - カード上の OpenGL には Tahoe 26.6.2 のレンダラーが必要です。それ以外の Tahoe バージョンでは、OpenGL はソフトウェアで動作します。
 - すでに実行中のフレームは中断できません。カードがアプリ間でグラフィックス処理を切り替えるのはジョブの合間だけなので、重いゲームによってデスクトップがカクつくことがあります。描画がハングした場合は再起動が必要です。
 - Chromium や Electron のウインドウに、古い画面の 64 ピクセルのブロックが表示されることがあります（issue #114）。
 - ブラウザーのビデオでコマ落ちすることがあります。ディスプレイ 1 台の構成で確認されています（issue #112）。報告者の環境では `rdna4-headvbl=1` で改善しました。
 - キーフレームとキーフレームの間でサイズが変わる VP9 や AV1 のストリーム（参照スケーリング）はデコードできません。AV1 の super-resolution も同様です。キーフレームでのサイズ変更には追従します。
-- MLX：4096x4096 の行列積を繰り返すと、再起動するまでカードがハングすることがあります。また、`mx.random` は変換できません。
-- HDCP：保護されたコンテンツ（Apple TV アプリでの購入・レンタル作品、Safari の DRM ストリーム）は再生できません。`rdna4-hdcp=1` は、テストとして DisplayPort 上で HDCP 1.4 と 2.2 のハンドシェイクを実行します（`debug.rdna4_hdcp`、[docs/hdcp-plan.md](../hdcp-plan.md)）。0.5.11 までは、リンクの暗号化は報告されませんでした。いずれにせよ、FairPlay がドライバー独自のビデオデコードを受け入れる可能性は低いと考えられます（issue #109）。
+- HDCP：保護されたコンテンツ（Apple TV アプリでの購入・レンタル作品、Safari の DRM ストリーム）は再生できません。`rdna4-hdcp=1` は、テストとして DisplayPort 上で HDCP 1.4 と 2.2 のハンドシェイクを実行します（`debug.rdna4_hdcp`、[docs/hdcp-plan.md](../hdcp-plan.md)）。このときリンクは暗号化されます。いずれにせよ、FairPlay がドライバー独自のビデオデコードを受け入れる可能性は低いと考えられます（issue #109）。
 
 ### マシンとカード
 
 - このカードがファームウェアのプライマリディスプレイになっている必要があります。別の GPU（Intel iGPU など）がプライマリだと、ドライバーのコンピュートと Metal は起動しません。
-- 次の場合、メモリクロックは最上位レベルのままになり、アイドル時の消費電力が増えます：ブートディスプレイ以外のディスプレイが 4K で動作しているとき、ブートディスプレイのモードが 600 MHz を超えるとき（4K 144 Hz）、垂直ブランクが 600 us より短いモード（ほとんどの高リフレッシュレートと、リデュースドブランキングの 60 Hz モードの多く）のとき。
+- 次の場合、メモリクロックは最上位レベルのままになり、アイドル時の消費電力が増えます：ブートディスプレイ以外のディスプレイが 4K で動作しているとき、ブートディスプレイのモードが 600 MHz を超えるとき（4K 144 Hz）、垂直ブランクが 600 us より短いモード（ほとんどの高リフレッシュレートと、リデュースドブランキングの 60 Hz モードの多く）のとき。ディスプレイのスリープ中は解放されます。
 - Navi 44 カード（RX 9060 XT、RX 9060）はユーザーのマシンでしか動かしたことがありません。そのうち 1 台では、WindowServer がディスプレイのセットアップ中に停止します（issue #42）。
 - Sequoia 15.8.3 の RX 9070 GRE では、Weather.app が開くと同時に終了します（issue #108）。
 - VM にパススルーした場合（Proxmox、VFIO）、macOS をシステム終了または再起動した後に VM が再び起動すると、カードが原因でホストがフリーズすることがあります（issue #130）。

@@ -74,7 +74,7 @@ macOS 没有 RDNA 3 或 RDNA 4 的驱动：Apple 对 AMD 的支持止步于 RDNA
 ### 显示
 
 - 固件（GOP）点亮的显示器会被无闪屏、无重置地接管：通过 DisplayPort AUX 或 HDMI DDC 读取其 EDID，将其模式提供给 macOS，并在系统设置中显示显示器名称。
-- 在 DisplayPort 和 HDMI 上根据显示器 EDID 中的模式**切换分辨率**：HDMI 最高 600 MHz（HDMI 2.0，加扰，适用于声明支持 SCDC 的显示器）；DisplayPort 上，对于超出固件链路训练能力的模式，由 kext 重新训练链路（2560x1440 144 Hz、3840x2160 60 Hz）。支持高刷新率（1920x1080 120 Hz 与 144 Hz）。
+- 在 DisplayPort 和 HDMI 上根据显示器 EDID 中的模式**切换分辨率**：HDMI 最高 600 MHz（HDMI 2.0，加扰，适用于声明支持 SCDC 的显示器）；DisplayPort 上，对于超出固件链路训练能力的模式，由 kext 重新训练链路（2560x1440 144 Hz、3840x2160 60 Hz）。支持高刷新率（1920x1080 120 Hz 与 144 Hz）。对于接在显卡第一个 DisplayPort 接口上的启动显示器，kext 会自行计算显示引擎的时序，适用于 3840x2160、像素时钟 1080 MHz 以内的任何模式。
 - **多显示器**：除启动显示器外最多再接三台（`rdna4-heads`），已测试同时使用两台。kext 自行点亮额外的 pipe，所用寄存器序列由 Linux 自身的 DCN 4.01 代码生成：任一 HDMI 接口上的 HDMI、使用 kext 自己的链路训练的 DisplayPort（`rdna4-head2dp=1`），以及接在被动 DP++ 转接头后面的 HDMI 显示器。
 - 第二台显示器的**热插拔**：拔出后它在 macOS 中下线，插回后重新点亮，换到另一个 HDMI 接口也一样。在 Tahoe 上，显示器必须在启动时就已接好（[已知问题](#已知问题)）。
 - **HiDPI 和缩放模式**，可大于显示器原生分辨率（在 4K 显示器上"看起来像 2560x1440"），在显卡上缩放。
@@ -92,7 +92,8 @@ macOS 没有 RDNA 3 或 RDNA 4 的驱动：Apple 对 AMD 的支持止步于 RDNA
 - 桌面：WindowServer 在显卡上合成，由显卡的显示引擎扫描输出。登录窗口、程序坞、带模糊玻璃效果的 Liquid Glass、应用窗口、动态壁纸。
 - 计算（包括间接调度）和 blit；各种形式的绘制（索引、实例化、间接、图元重启），顶点描述符（包括动态步长），最多八个颜色附件，混合（包括双源混合），深度和模板测试，2x 与 4x 多重采样，sRGB，带 mip 层级的纹理，纹理视图和纹理数组，3D 纹理，IOSurface。
 - **光线追踪**：加速结构（图元和实例）以及着色器中的光线查询——MetalQuake 的光线追踪阴影。
-- 3D 游戏：MetalQuake 以 3840x1878、HDR、每秒 60 帧运行。
+- 3D 游戏：MetalQuake 在 4K 显示器上以 HDR、每秒约 100 帧运行。
+- 网格着色器和对象着色器、由 CPU 编码的间接命令缓冲区、遮挡查询、光栅顺序组、用于缓冲区的 placement heap、BC 压缩纹理以及 GPU 时间戳。
 - Safari 和 Chrome 中的 WebGL（`rdna4-webkitgpu` 允许 Safari 沙盒化的 GPU 进程加载该 bundle，默认开启）。
 - 用 `tools/metal/m1/mtlprobe.m` 进行检查（`mtlprobe all`）。
 
@@ -104,8 +105,8 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 
 ### Vulkan
 
-- **通过 MoltenVK** 运行在 Metal 上：Vulkan 应用和游戏的运行方式与在任何 Mac 上相同（vkQuake 在 3840x2160 下约每秒 44 帧）。驱动自己的 Metal 设备支持 Metal 参数缓冲区，因此 MoltenVK 可以不加修改地在其上运行；在 Apple 的半虚拟化驱动上（它不支持参数缓冲区），`userspace/moltenvk/install.sh`（每个用户运行一次）会将其关闭。
-- **RADV**，Mesa 的 Vulkan 驱动，为 macOS 构建（`make mesa`、`userspace/vulkan/`）：不经 Metal 直接在显卡上运行 Vulkan，可以在窗口中运行（`VK_EXT_metal_surface`），最多同时运行三个程序。使用 Khronos 加载器的程序通过驱动 bundle 中的清单文件找到它（见下文）；`userspace/vulkan/radv-app.sh` 可以为一个基于 MoltenVK 构建的应用制作一份运行在 RADV 上的副本（vkQuake 在 3840x2160 下约每秒 84 帧）。
+- **通过 MoltenVK** 运行在 Metal 上：Vulkan 应用和游戏的运行方式与在任何 Mac 上相同（vkQuake 在 3840x2160 下约每秒 82 帧）。驱动自己的 Metal 设备支持 Metal 参数缓冲区，因此 MoltenVK 可以不加修改地在其上运行；在 Apple 的半虚拟化驱动上（它不支持参数缓冲区），`userspace/moltenvk/install.sh`（每个用户运行一次）会将其关闭。
+- **RADV**，Mesa 的 Vulkan 驱动，为 macOS 构建（`make mesa`、`userspace/vulkan/`）：不经 Metal 直接在显卡上运行 Vulkan，可以在窗口中运行（`VK_EXT_metal_surface`），最多同时运行六个程序。使用 Khronos 加载器的程序通过驱动 bundle 中的清单文件找到它（见下文）；`userspace/vulkan/radv-app.sh` 可以为一个基于 MoltenVK 构建的应用制作一份运行在 RADV 上的副本（vkQuake 在 3840x2160 下约每秒 87 帧）。
 
 ### 视频
 
@@ -128,11 +129,11 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 
 ### 计算
 
-`rdna4-run` 和 `librdna4` 可以从以 root 身份运行的程序在显卡上执行 gfx1201 内核（即 clang 构建的形式）：缓冲区位于显存中，DMA 传输，三维调度，每个客户端拥有独立的地址空间。SGEMM 可达 10-12 TFLOPS，矩阵单元（WMMA）在 FP16 下可达 53 TFLOPS。见下文 *计算运行时*。
+`rdna4-run` 和 `librdna4` 可以从以 root 身份运行的程序在显卡上执行 gfx1201 内核（即 clang 构建的形式）：缓冲区位于显存中，DMA 传输，三维调度，每个客户端拥有独立的地址空间。SGEMM 可达 10-12 TFLOPS，矩阵单元（WMMA）在 FP16 下可达 99 TFLOPS。见下文 *计算运行时*。
 
 ### 机器学习（MLX）
 
-**实验性，自 0.5.10 起。** Apple 的 [MLX](https://github.com/ml-explore/mlx) 为 x86_64 构建并开启 Metal 后端（改动其 `CMakeLists.txt` 中的一行）后，可以在驱动的 Metal 设备上运行：逐元素运算、归约、softmax、排序、RMS norm、RoPE、矩阵乘法以及 scaled dot-product attention 的结果都与 CPU 上的 MLX 一致（`test/mlx-ops.cpp`）。矩阵乘法目前使用 SIMD-group shuffle，而不是显卡的矩阵单元，因此速度较慢（FP32 下约 0.6 TFLOPS），并且重复进行 4096x4096 矩阵乘法可能使显卡挂起，直到重启（正在调查）。MLX 的随机数（`mx.random`）尚无法转换。
+**实验性功能，自 0.5.10 起。** Apple 的 [MLX](https://github.com/ml-explore/mlx) 在启用 Metal 后端（`CMakeLists.txt` 中的一行）并为 x86_64 构建后，可在驱动的 Metal 设备上运行。`test/mlx-ops.cpp` 检查的 72 种运算全部给出正确结果，随机数（`mx.random`）也可用。4096x4096 矩阵乘法在 FP32 下约为 14 TFLOPS，在 FP16 下使用显卡的矩阵单元可达 66 TFLOPS。
 
 ### 电源
 
@@ -157,7 +158,7 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 - **Tweaks**：Super Resolution（AMD FSR 1），可设置渲染比例和锐度；通过 AMD FSR 实现的 MetalFX；用于 Wine 下 Windows 游戏的 FSR 4；Anti-Lag 和 Anti-Lag 2。
 - **Fans**：使用显卡自带的风扇曲线或自定义五点曲线，并可设置显卡温度较低时风扇是否停转（零转速）。
 - **其他 GPU 插件**：如果有 VirtualSMC GPU 插件，会显示它的 SMC 键（`TGDD`、`TG0P` 等）。
-- **语言**（自下一个发布版本起）：应用跟随 macOS 的语言，支持与本 README 相同的 18 种语言。
+- **语言**：应用跟随 macOS 的语言，支持与本 README 相同的 18 种语言。
 
 ## 安装
 
@@ -255,7 +256,8 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 | `MacOS/AMDRadeonRDNA4MTLDriver` | Metal 驱动；kext 会把它告知 Metal（`MetalPluginName`） |
 | `Frameworks/AMDRadeonRDNA4.framework` | `librdna4`，kext 运行时的客户端，附带头文件以及它所针对的 kext ABI |
 | `Frameworks/libvulkan_radeon.dylib` | RADV；`Resources/radeon_icd.json` 是它供 Khronos Vulkan 加载器使用的清单文件 |
-| `Helpers/` | 着色器翻译器 `air2amdgpu`、`rdna4-run`、`rdna4-iop`、`rdna4-logd` |
+| `Helpers/` | 着色器翻译器 `air2amdgpu`、`rdna4-run`、`rdna4-iop`、`rdna4-logd`、`rdna4-fan-apply` |
+| `PlugIns/RDNA4VideoDecoders.bundle` | 供 VideoToolbox 加载的视频解码器 |
 
 所有内容都放在 bundle 内部：WindowServer 的沙盒不允许它从 `/Library/Frameworks` 映射库。Metal 只有在 SIP 的文件系统保护关闭时（`csr-active-config` 位 1）才会从 `/Library/GPUBundles` 加载 bundle。kext 和 bundle 必须来自同一发布版本（0.4.0 将 bundle 从 `AMDRadeonRDNA4Metal.bundle` 改了名）。
 
@@ -329,7 +331,7 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 3. **应答**（`src/ndrv.cpp`）：模式、时序、连接状态、EDID 和显示器电源都根据 kext 的状态应答；IOFramebuffer 这一侧（模式缓存、控制台、电源管理）仍由 Apple 的代码负责。
 4. **显示**：分辨率切换、额外的 pipe、链路训练和睡眠交由显示引擎处理，主要通过显示微控制器（DMUB）的命令，做法与 `amdgpu` 相同（`src/modeset.cpp`、`src/pipe2.cpp`、`src/dptrain.cpp`）。
 5. **计算**（`src/compute.cpp`、`src/runtime.cpp`）：PSP 加载固件，随后 SMU、图形和计算引擎、复制引擎以及 GPU 的页表依次启动。
-6. **Metal**（`make PVGPU=1`）：默认情况下，kext 发布它自己的加速器（`src/rdna4accel.cpp`、`src/ioaccel_thunks.cpp`），并把它的 Metal 驱动 bundle 告知 Metal，WindowServer 和应用都运行在其上，命令流通过 kext 的运行时提交（`src/n48nkext.cpp`），着色器由 `air2amdgpu` 从 AIR 翻译。使用 `rdna4-accel=0 rdna4-pvgpu=1` 时，kext 则改为充当 Apple 的 `AppleParavirtGPU` 的宿主（`src/pvgpu.cpp`），在显卡上执行它的命令流。无论哪种方式，显示画面都由显卡的显示引擎扫描输出（`src/pvscanout.hpp`）。
+6. **Metal**（`make PVGPU=1`）：默认情况下，kext 发布它自己的加速器（`src/rdna4accel.cpp`、`src/ioaccel_thunks.S`），并把它的 Metal 驱动 bundle 告知 Metal，WindowServer 和应用都运行在其上，命令流通过 kext 的运行时提交（`src/n48nkext.cpp`），着色器由 `air2amdgpu` 从 AIR 翻译。使用 `rdna4-accel=0 rdna4-pvgpu=1` 时，kext 则改为充当 Apple 的 `AppleParavirtGPU` 的宿主（`src/pvgpu.cpp`），在显卡上执行它的命令流。无论哪种方式，显示画面都由显卡的显示引擎扫描输出（`src/pvscanout.hpp`）。
 
 每一层探测到的信息都发布在注册表中（`AtomBIOS,*`、`Discovery,*`、`Pipe,*`、`Modes,Count`、`VRAM,TotalMB` 等），可以用 `ioreg` 查看。
 
@@ -359,7 +361,7 @@ rdna4_read(&gpu, &c, 0, host, n * 4);
 rdna4_close(&gpu);
 ```
 
-内核可以获得其 kernargs，以及每个工作组最多 64 KiB 的 LDS；需要 scratch 内存或调度、队列指针的内核会在加载时被拒绝，原因记录在内核日志中。
+内核可以获得其 kernargs、每个工作组最多 64 KiB 的 LDS，以及每个通道（lane）最多 16 KiB 的 scratch 内存；要求调度指针或队列指针的内核会在加载时被拒绝，原因记录在内核日志中。
 
 ## 构建
 
@@ -404,32 +406,29 @@ tools/vm/vm-opencore.sh --kext "$(make -s product-dir VMTEST=1)"/AMDRadeonRDNA4.
 ### 显示器与模式
 
 - 在 Tahoe 上，启动时未连接的显示器在之后接入时不会点亮：请接好它再重启。（`rdna4-accelbare=0` 会像 Tahoe 之前那样把未使用的端口展示给 WindowServer，那时这样是可行的；尚未在 Tahoe 上尝试。）
-- 部分高速 DisplayPort 模式会被拒绝，显示器停留在较慢的模式：不使用 DSC 时，启动显示器需要 kext 自带表格中的时序。提交一个 issue，附上显示器名称和日志中的 `modes:` 行，相应的模式就会被加入（如 issue #107、#127 和 #132）。
+- 不使用 DSC 的高速 DisplayPort 模式只会为接在显卡第一个 DisplayPort 接口上的启动显示器计算，最高 3840x2160。在其他接口上，或使用更宽的模式时，如果 kext 自己的表中没有相应时序，显示器会停留在较慢的模式。提交一个包含显示器名称和日志中 `modes:` 行的 issue，即可添加。
 - 显示流压缩（DSC，用于 3840x2160 120 Hz、144 Hz 和 240 Hz 等模式）只能在 DisplayPort 启动显示器上工作，该显示器须接在显卡的第一个 DisplayPort 接口上，且 OpenCore 控制台的尺寸须与该模式一致。接有第二台显示器时，4K 240 Hz 可能不会出现。DSC 在第二台显示器上不可用。
-- 在 0.5.11 及更早版本中，DisplayPort 启动显示器如果断电（而不只是拔掉线缆），会一直黑屏，直到更改其显示模式（下一版本已修复）。在 Samsung Odyssey G70D 上，此后 144 Hz 的 HDR 会显得发白，直到显示器睡眠并唤醒一次。
 - DisplayPort 启动显示器上大于 OpenCore 控制台的模式仅在它是唯一连接的显示器时可用。HDMI 启动显示器保持控制台的尺寸，接在被动 DP++ 转接头后面的 4K 显示器除外。将 OpenCore 的 `Resolution` 设为 `Max` 可以避免这两个问题。
 - 不支持 DisplayPort MST（菊花链显示器、MST 集线器和扩展坞）。
 - 不支持 HDMI 2.1（FRL）：HDMI 最高 600 MHz，即 3840x2160 60 Hz。
 - HDR 只能在 EDID 声明支持 HDR10 的 DisplayPort 启动显示器上运行，mastering 数据交由显示器处理。
 - 不支持 HDMI 音频。
-- 在 HDR 显示器上，于"显示器"设置中选定的固定刷新率在重启后可能变回"可变"（issue #52）。
 
 ### 图形、计算与视频
 
-- Metal 不支持曲面细分、间接命令缓冲区和 placement heap。遮挡查询总是返回"可见"，因此遮挡剔除会绘制所有内容。
-- 半虚拟化模式下（`rdna4-accel=0 rdna4-pvgpu=1`）不支持光线追踪、Metal 堆、参数缓冲区和间接命令缓冲区，每个阶段最多 16 个纹理，因此 Chrome 的 WebGL 无法运行。除间接命令缓冲区外，原生驱动（默认）支持以上全部功能。
+- Metal 不支持曲面细分。以下内容也会被拒绝：由着色器编码到间接命令缓冲区的命令、placement heap 中的纹理、多重采样深度的复制与解析，以及网格着色器中的顶点放大。使用对象着色器或间接网格时，每次网格绘制都会让 CPU 等待显卡。
+- 半虚拟化模式下（`rdna4-accel=0 rdna4-pvgpu=1`）不支持光线追踪、Metal 堆、参数缓冲区和间接命令缓冲区，每个阶段最多 16 个纹理，因此 Chrome 的 WebGL 无法运行。原生驱动（默认）支持以上全部功能。
 - 显卡上的 OpenGL 需要 Tahoe 26.6.2 的渲染器；在其他 Tahoe 版本上，OpenGL 以软件方式运行。
 - 已经在运行的帧无法中断：显卡只能在任务与任务之间切换各应用的图形工作，因此负载很重的游戏可能使桌面卡顿。挂起的绘制需要重启才能恢复。
 - Chromium 和 Electron 窗口有时会出现 64 像素的方块，显示较早的画面（issue #114）。
 - 浏览器中的视频可能丢帧，见于只接一台显示器的情况（issue #112）；`rdna4-headvbl=1` 对报告者有所帮助。
 - 在关键帧之间改变尺寸的 VP9 或 AV1 码流（参考帧缩放）无法解码，AV1 super-resolution 也无法解码。在关键帧处改变尺寸则已支持。
-- MLX：重复进行 4096x4096 矩阵乘法可能使显卡挂起，直到重启；`mx.random` 无法转换。
-- HDCP：受保护内容（Apple TV 应用中购买和租借的内容、Safari 中的 DRM 流）无法播放。`rdna4-hdcp=1` 会以测试方式在 DisplayPort 上执行 HDCP 1.4 和 2.2 握手（`debug.rdna4_hdcp`，[docs/hdcp-plan.md](../hdcp-plan.md)）；截至 0.5.11，链路未报告已加密。而且无论如何 FairPlay 都不太可能接受驱动自己的视频解码（issue #109）。
+- HDCP：受保护内容（Apple TV 应用中购买和租借的内容、Safari 中的 DRM 流）无法播放。`rdna4-hdcp=1` 会以测试方式在 DisplayPort 上执行 HDCP 1.4 和 2.2 握手（`debug.rdna4_hdcp`，[docs/hdcp-plan.md](../hdcp-plan.md)），此时链路会被加密。而且无论如何 FairPlay 都不太可能接受驱动自己的视频解码（issue #109）。
 
 ### 机器与显卡
 
 - 这张显卡必须是固件的主显示设备。如果以另一块 GPU（例如 Intel 核显）为主显示设备，驱动的计算和 Metal 不会启动。
-- 在以下情况下显存频率保持在最高档，从而增加空闲功耗：启动显示器以外的某台显示器以 4K 运行时；启动显示器的模式超过 600 MHz 时（4K 144 Hz）；以及使用垂直消隐短于 600 us 的模式时（大多数高刷新率，以及许多带缩减消隐的 60 Hz 模式）。
+- 在以下情况下显存频率保持在最高档，从而增加空闲功耗：启动显示器以外的某台显示器以 4K 运行时；启动显示器的模式超过 600 MHz 时（4K 144 Hz）；以及使用垂直消隐短于 600 us 的模式时（大多数高刷新率，以及许多带缩减消隐的 60 Hz 模式）。显示器睡眠期间会释放。
 - Navi 44 显卡（RX 9060 XT、RX 9060）只在用户的机器上运行过。在其中一台上，WindowServer 在设置显示器时停止（issue #42）。
 - 在 Sequoia 15.8.3 下的 RX 9070 GRE 上，Weather.app 一打开就会退出（issue #108）。
 - 直通给虚拟机（Proxmox、VFIO）时，如果 macOS 关机或重启后虚拟机再次启动，显卡可能使宿主机死机（issue #130）。

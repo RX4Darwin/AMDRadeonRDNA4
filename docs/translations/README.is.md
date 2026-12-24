@@ -94,6 +94,8 @@ Lilu **1.7.1 eða nýrra** þarf á macOS 26 (eldra Lilu slekkur á sjálfu sér
 - **Skipti milli skjáhama** á DisplayPort og HDMI, úr EDID-skjáhömum skjásins: HDMI upp í 600 MHz (HDMI 2.0, með ruglun
   (scrambling), fyrir skjá sem gefur upp SCDC), DisplayPort með tenginguna (link) endurþjálfaða af kextinu fyrir skjáhami umfram
   það sem fastbúnaðurinn þjálfaði (2560x1440 á 144 Hz, 3840x2160 á 60 Hz). Háar endurnýjunartíðnir (1920x1080 á 120 og 144 Hz).
+  Fyrir ræsiskjá á fyrsta DisplayPort-tengi kortsins reiknar kext-inn sjálfur tímasetningar skjávélarinnar, fyrir hvaða skjáham
+  sem er upp að 3840x2160 og 1080 MHz pixlaklukku.
 - **Fleiri skjáir**: allt að þrír auk ræsiskjásins (`rdna4-heads`), tveir prófaðir í einu. Kextið kveikir sjálft á aukapípunum
   (pipes), með gistaröðum sem eru búnar til úr DCN 4.01-kóða Linux sjálfs: HDMI á hvoru HDMI-tenginu sem er, DisplayPort með eigin
   tengiþjálfun kextsins (link training) (`rdna4-head2dp=1`), HDMI-skjáir á bak við óvirk DP++-millistykki.
@@ -130,7 +132,9 @@ og hjálparforrit þýðir þá yfir í gfx1201 (`tools/metal/m3/air2amdgpu.cpp`
   (multisampling), sRGB, áferðir (textures) með mip-stigum, áferðarsýnir og -fylki, þrívíðar áferðir, IOSurfaces.
 - **Geislarakning**: hröðunarformgerðir (acceleration structures, bæði fyrir frumform og tilvik) og geislafyrirspurnir (ray
   queries) í shaderum — geislaraktir skuggar MetalQuake.
-- Þrívíddarleikir: MetalQuake í 3840x1878 með HDR á 60 römmum á sekúndu.
+- Þrívíddarleikir: MetalQuake með HDR á 4K-skjá á um 100 römmum á sekúndu.
+- Mesh- og object-skyggingarforrit, indirect command buffers sem örgjörvinn kóðar, occlusion queries, raster order groups,
+  placement heaps fyrir biðminni, BC-þjappaðar áferðir og tímastimplar GPU.
 - WebGL í Safari og Chrome (GPU-ferli Safari í sandkassa fær að hlaða knippið (bundle) inn þökk sé `rdna4-webkitgpu`, sem er
   sjálfgefið á).
 - `tools/metal/m1/mtlprobe.m` prófar þetta (`mtlprobe all`).
@@ -149,13 +153,13 @@ OpenGL 4.1 í macOS keyrir á Metal (`AppleMetalOpenGLRenderer`), og þar með �
 
 ### Vulkan
 
-- **Í gegnum MoltenVK** á Metal: Vulkan-forrit og -leikir keyra eins og á hvaða Mac sem er (vkQuake í 3840x2160, um 44 rammar á
+- **Í gegnum MoltenVK** á Metal: Vulkan-forrit og -leikir keyra eins og á hvaða Mac sem er (vkQuake í 3840x2160, um 82 rammar á
   sekúndu). Eigið Metal-tæki rekilsins hefur Metal argument buffers, svo MoltenVK keyrir óbreytt á því; á hálfsýndarrekli Apple
   (sem vantar þá) slekkur `userspace/moltenvk/install.sh` (einu sinni fyrir hvern notanda) á þeim.
 - **RADV**, Vulkan-rekill Mesa, smíðaður fyrir macOS (`make mesa`, `userspace/vulkan/`): Vulkan á kortinu án Metal, í gluggum
-  (`VK_EXT_metal_surface`), allt að þrjú forrit í einu. Forrit sem nota hleðsluforrit Khronos (loader) finna hann í gegnum
+  (`VK_EXT_metal_surface`), allt að sex forrit í einu. Forrit sem nota hleðsluforrit Khronos (loader) finna hann í gegnum
   lýsiskrána (manifest) í rekilsknippinu (sjá neðar); `userspace/vulkan/radv-app.sh` býr til afrit af forriti sem smíðað er gegn
-  MoltenVK og keyrir afritið á RADV (vkQuake í 3840x2160, um 84 rammar á sekúndu).
+  MoltenVK og keyrir afritið á RADV (vkQuake í 3840x2160, um 87 rammar á sekúndu).
 
 ### Myndskeið
 
@@ -190,17 +194,15 @@ sysctl debug.rdna4_n48nmes=1` (eða `rdna4-n48nmes`) gefur Vulkan-forritum eigin
 ### Reiknivinnsla
 
 `rdna4-run` og `librdna4` keyra gfx1201-reiknikjarna (eins og clang smíðar þá) á kortinu úr forritum sem keyrð eru sem root:
-biðminni (buffers) í VRAM, DMA-flutningar, þrívíð sending (3-D dispatch), hver biðlari í eigin vistfangarými. SGEMM á 10-12 TFLOPS,
-fylkjaeiningarnar (WMMA) á 53 TFLOPS í FP16. Sjá *Keyrsluumhverfi fyrir reiknivinnslu* hér að neðan.
+biðminni (buffers) í VRAM, DMA-flutningar, þrívíð sending (3-D dispatch), hver biðlari í eigin vistfangarými. SGEMM á 10-12
+TFLOPS, fylkjaeiningarnar (WMMA) á 99 TFLOPS í FP16. Sjá *Keyrsluumhverfi fyrir reiknivinnslu* hér að neðan.
 
 ### Vélnám (MLX)
 
-**Á tilraunastigi, frá og með 0.5.10.** [MLX](https://github.com/ml-explore/mlx) frá Apple, smíðað fyrir x86_64 með Metal-bakendann
-virkan (ein lína í `CMakeLists.txt` þess), keyrir á Metal-tæki rekilsins: stak-fyrir-stak reikningur, smækkanir (reductions),
-softmax, röðun, RMS norm, RoPE, fylkjamargföldun og scaled dot-product attention gefa allt sömu niðurstöður og MLX á örgjörvanum
-(`test/mlx-ops.cpp`). Fylkjamargfaldanir nota í bili SIMD-group shuffles, ekki fylkjaeiningar kortsins, svo þær eru hægar
-(um 0,6 TFLOPS í FP32), og endurteknar 4096x4096-margfaldanir geta fryst kortið þangað til endurræst er (í rannsókn).
-Slembitölur MLX (`mx.random`) þýðast ekki enn.
+**Á tilraunastigi, frá 0.5.10.** [MLX](https://github.com/ml-explore/mlx) frá Apple, byggt fyrir x86_64 með Metal-bakendann virkan
+(ein lína í `CMakeLists.txt`), keyrir á Metal-tæki rekilsins. Allar 72 aðgerðirnar sem `test/mlx-ops.cpp` prófar gefa réttar
+niðurstöður og slembitölur (`mx.random`) virka. 4096x4096 fylkjamargföldun keyrir á um 14 TFLOPS í FP32 og, á fylkjaeiningum
+kortsins, á 66 TFLOPS í FP16.
 
 ### Orkustjórnun
 
@@ -240,7 +242,7 @@ Valmyndastikuforrit fyrir kortið og rekilinn. Uppsetningarforritið setur `RDNA
 - **Fans**: eigin viftukúrfa kortsins eða sérsniðin fimm punkta kúrfa, og hvort viftan stöðvast þegar kortið er svalt (zero RPM).
 - **Aðrar GPU-viðbætur**: SMC-lyklar (`TGDD`, `TG0P`, ...) GPU-viðbótar fyrir VirtualSMC eru sýndir þar sem slík viðbót er til
   staðar.
-- **Tungumál** (frá og með næstu útgáfu): forritið fylgir tungumáli macOS, á sömu 18 tungumálum og þessi README-skrá.
+- **Tungumál**: forritið fylgir tungumáli macOS, á sömu 18 tungumálum og þessi README-skrá.
 
 ## Uppsetning
 
@@ -370,7 +372,8 @@ hleður inn rekil frá þriðja aðila úr:
 | `MacOS/AMDRadeonRDNA4MTLDriver` | Metal-rekillinn; kextið vísar Metal á hann (`MetalPluginName`) |
 | `Frameworks/AMDRadeonRDNA4.framework` | `librdna4`, keyrsluumhverfisbiðlari kextsins, með hausskrám sínum og kext-ABI-inu sem hann var smíðaður fyrir |
 | `Frameworks/libvulkan_radeon.dylib` | RADV; `Resources/radeon_icd.json` er lýsiskrá hans fyrir Vulkan-hleðsluforrit Khronos |
-| `Helpers/` | shader-þýðandinn `air2amdgpu`, `rdna4-run`, `rdna4-iop`, `rdna4-logd` |
+| `Helpers/` | shader-þýðandinn `air2amdgpu`, `rdna4-run`, `rdna4-iop`, `rdna4-logd`, `rdna4-fan-apply` |
+| `PlugIns/RDNA4VideoDecoders.bundle` | myndskeiðaafkóðararnir sem VideoToolbox hleður |
 
 Allt helst inni í knippinu: sandkassi WindowServer leyfir því ekki að varpa forritasöfnum úr `/Library/Frameworks`. Metal hleður
 knippi úr `/Library/GPUBundles` aðeins þegar skráakerfisvörn SIP er af (`csr-active-config` biti 1). Kextið og knippið verða að
@@ -464,7 +467,7 @@ Greiningar- og tilraunavalkostum (`rdna4-modedump`, `rdna4-dmubping`, `rdna4-dmu
    `src/dptrain.cpp`).
 5. **Reiknivinnsla** (`src/compute.cpp`, `src/runtime.cpp`): PSP hleður inn fastbúnaðinum, svo koma SMU, grafík- og reiknivélarnar,
    afritunarvélarnar og síðutöflur GPU-sins upp.
-6. **Metal** (`make PVGPU=1`): sjálfgefið birtir kextið eigin hraðal (`src/rdna4accel.cpp`, `src/ioaccel_thunks.cpp`) og vísar
+6. **Metal** (`make PVGPU=1`): sjálfgefið birtir kextið eigin hraðal (`src/rdna4accel.cpp`, `src/ioaccel_thunks.S`) og vísar
    Metal á Metal-rekilsknippi sitt, og WindowServer og forrit keyra á honum, þar sem skipanastraumurinn er sendur í gegnum
    keyrsluumhverfi kextsins (`src/n48nkext.cpp`) og `air2amdgpu` þýðir shaderana úr AIR. Með `rdna4-accel=0 rdna4-pvgpu=1` leikur
    kextið í staðinn hýsil fyrir `AppleParavirtGPU` frá Apple (`src/pvgpu.cpp`) og keyrir skipanastraum hans á kortinu. Í báðum
@@ -500,8 +503,8 @@ rdna4_read(&gpu, &c, 0, host, n * 4);
 rdna4_close(&gpu);
 ```
 
-Reiknikjarnar fá kernargs sín og allt að 64 KiB af LDS á hvern vinnuhóp (work-group); reiknikjörnum sem þurfa scratch-minni eða
-dispatch- og queue-bendla er hafnað við hleðslu, með ástæðuna í kjarnaannálnum.
+Reiknikjarnar fá kernargs sín, allt að 64 KiB af LDS á hvern vinnuhóp (work-group) og allt að 16 KiB af scratch-minni á hverja
+braut (lane); þeim sem biðja um dispatch- eða queue-bendla er hafnað við hleðslu, með ástæðuna í kjarnaannálnum.
 
 ## Smíði
 
@@ -555,15 +558,12 @@ Hvað hver mappa og hver frumkóðaskrá er: [docs/index.md](../index.md). Hönn
 
 - Á Tahoe kviknar ekki á skjá sem var ótengdur við ræsingu þegar honum er stungið í samband síðar: endurræsið með hann tengdan.
   (`rdna4-accelbare=0` sýnir WindowServer ónotuðu tengin eins og fyrir daga Tahoe, þar sem þetta virkar; ekki prófað á Tahoe.)
-- Sumum hröðum DisplayPort-skjáhömum er hafnað og skjárinn helst á hægari ham: án DSC þarf ræsiskjárinn tímasetningu (timing) úr
-  eigin töflu kextsins. Ef skráð er issue með nafni skjásins og `modes:`-línunum úr annálnum er skjáhamnum bætt við (eins og í issue
-  #107, #127 og #132).
+- Hraðir DisplayPort-skjáhamir án DSC eru aðeins reiknaðir fyrir ræsiskjá á fyrsta DisplayPort-tengi kortsins, upp að 3840x2160. Á
+  öðrum tengjum, og í breiðari skjáhömum, helst skjárinn í hægari ham nema tímasetningin sé í töflu kext-ins. Issue með nafni
+  skjásins og `modes:`-línum annálsins nægir til að fá henni bætt við.
 - Display Stream Compression (DSC, fyrir skjáhami eins og 3840x2160 á 120, 144 og 240 Hz) virkar aðeins á DisplayPort-ræsiskjánum,
   á fyrsta DisplayPort-tengi kortsins, með OpenCore-stjórnborðið (console) í sömu stærð og skjáhamurinn. 4K á 240 Hz getur vantað
   þegar annar skjár er tengdur. DSC virkar ekki á öðrum skjánum.
-- DisplayPort-ræsiskjár sem missir rafmagnið, en ekki bara snúruna, helst svartur til og með 0.5.11 þar til skjáhamnum
-  er breytt (lagað fyrir næstu útgáfu). Á Samsung Odyssey G70D virðist HDR á 144 Hz svo upplitað þar til skjárinn hefur
-  sofnað og vaknað aftur.
 - Skjáhamir stærri en OpenCore-stjórnborðið virka á DisplayPort-ræsiskjá aðeins þegar hann er eini tengdi skjárinn. HDMI-ræsiskjár
   helst í stærð stjórnborðsins, nema 4K-skjár á bak við óvirkt DP++-millistykki. Sé `Resolution` í OpenCore stillt á `Max` er
   komist hjá hvoru tveggja.
@@ -571,16 +571,15 @@ Hvað hver mappa og hver frumkóðaskrá er: [docs/index.md](../index.md). Hönn
 - Ekkert HDMI 2.1 (FRL): HDMI nær aðeins upp í 600 MHz, 3840x2160 á 60 Hz.
 - HDR keyrir aðeins á DisplayPort-ræsiskjá þar sem EDID styður HDR10, og mastering-gögnin eru látin skjánum eftir.
 - Ekkert hljóð yfir HDMI.
-- Á HDR-skjá getur föst endurnýjunartíðni sem valin er í stillingunum Skjáir komið til baka sem breytileg (Variable) eftir
-  endurræsingu (issue #52).
 
 ### Grafík, reiknivinnsla og myndskeið
 
-- Metal hefur enga tessellation, indirect command buffers eða placement heaps. Occlusion queries svara alltaf „sýnilegt“, svo
-  occlusion culling teiknar allt.
+- Metal hefur enga tessellation. Einnig er hafnað: skipunum sem skyggingarforrit kóðar í indirect command buffer, áferðum í
+  placement heaps, afritun og resolve á multisampled dýpt og vertex amplification í mesh-skyggingarforritum. Með
+  object-skyggingarforriti eða óbeinu grid lætur hver mesh-teikning örgjörvann bíða eftir kortinu.
 - Í hálfsýndarhamnum (`rdna4-accel=0 rdna4-pvgpu=1`) er engin geislarakning, og þar eru engin Metal heaps, argument buffers eða
   indirect command buffers, og mest 16 áferðir á hvert stig, svo WebGL Chrome keyrir ekki. Innfæddi rekillinn (sjálfgefinn) hefur
-  allt þetta nema indirect command buffers.
+  allt þetta.
 - OpenGL á kortinu þarf teiknara (renderer) Tahoe 26.6.2; á öðrum útgáfum Tahoe keyrir OpenGL í hugbúnaði.
 - Ekki er hægt að grípa fram í fyrir ramma sem þegar er í keyrslu: kortið skiptir aðeins milli grafíkvinnu forrita á milli verka
   (jobs), svo þungur leikur getur látið skjáborðið hiksta. Teikning sem hangir þarfnast endurræsingar.
@@ -588,11 +587,9 @@ Hvað hver mappa og hver frumkóðaskrá er: [docs/index.md](../index.md). Hönn
 - Myndskeið í vöfrum geta misst ramma, sem sást með einn skjá (issue #112); `rdna4-headvbl=1` hjálpaði þeim sem tilkynnti það.
 - VP9- eða AV1-straumur sem breytir um stærð milli lykilramma (tilvísunarskölun) er ekki afkóðaður, og AV1 super-resolution ekki
   heldur. Stærðarbreytingu við lykilramma er fylgt.
-- MLX: endurteknar 4096x4096-fylkjamargfaldanir geta fryst kortið þangað til endurræst er, og `mx.random` þýðist ekki.
 - HDCP: varið efni (kaup og leiga í Apple TV-forritinu, DRM-straumar í Safari) spilast ekki. `rdna4-hdcp=1` keyrir HDCP 1.4- og
-  2.2-handaböndin til prófunar yfir DisplayPort (`debug.rdna4_hdcp`, [docs/hdcp-plan.md](../hdcp-plan.md)); til og með 0.5.11
-  tilkynnti tengingin ekki um dulkóðun. Ólíklegt er hvort sem er að FairPlay samþykki eigin myndskeiðaafkóðun rekilsins
-  (issue #109).
+  2.2-handaböndin til prófunar yfir DisplayPort (`debug.rdna4_hdcp`, [docs/hdcp-plan.md](../hdcp-plan.md)), og tengingin er þá
+  dulkóðuð. Ólíklegt er hvort sem er að FairPlay samþykki eigin myndskeiðaafkóðun rekilsins (issue #109).
 
 ### Vélar og kort
 
@@ -600,7 +597,7 @@ Hvað hver mappa og hver frumkóðaskrá er: [docs/index.md](../index.md). Hönn
   reiknivinnsla og Metal rekilsins ekki í gang.
 - Minnisklukkan helst í efsta þrepi, sem kostar afl í lausagangi, meðan annar skjár en ræsiskjárinn keyrir í 4K, meðan skjáhamur
   ræsiskjásins er yfir 600 MHz (4K á 144 Hz), og í skjáhömum þar sem lóðrétta auðbilið er styttra en 600 µs (flestar háar
-  endurnýjunartíðnir, og margir 60 Hz-skjáhamir með reduced blanking).
+  endurnýjunartíðnir, og margir 60 Hz-skjáhamir með reduced blanking). Henni er sleppt meðan skjáirnir sofa.
 - Navi 44-kortin (RX 9060 XT, RX 9060) hafa aðeins keyrt á vélum notenda. Á einni þeirra stöðvast WindowServer meðan það setur upp
   skjáina (issue #42).
 - Á RX 9070 GRE undir Sequoia 15.8.3 lokast Weather.app um leið og það er opnað (issue #108).

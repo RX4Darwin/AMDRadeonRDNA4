@@ -90,9 +90,11 @@ Lilu **1.7.1 eller senare** krävs på macOS 26 (äldre Lilu stänger av sig sj�
 
 - Skärmen som firmware (GOP) tände tas över utan blinkning eller återställning: dess EDID läses via DisplayPort AUX eller
   HDMI DDC, dess lägen erbjuds macOS, bildskärmen visas med namn i Systeminställningar.
-- **Lägesbyten** via DisplayPort och HDMI, från bildskärmens EDID-lägen: HDMI upp till 600 MHz (HDMI 2.0, med scrambling,
-  för en bildskärm som annonserar SCDC), DisplayPort med länken omtränad av kexten för lägen över det som firmware tränade
-  (2560x1440 i 144 Hz, 3840x2160 i 60 Hz). Höga uppdateringsfrekvenser (1920x1080 i 120 och 144 Hz).
+- **Lägesbyten** via DisplayPort och HDMI, från bildskärmens EDID-lägen: HDMI upp till 600 MHz (HDMI 2.0, med scrambling, för en
+  bildskärm som annonserar SCDC), DisplayPort med länken omtränad av kexten för lägen över det som firmware tränade (2560x1440 i
+  144 Hz, 3840x2160 i 60 Hz). Höga uppdateringsfrekvenser (1920x1080 i 120 och 144 Hz). För en boot-skärm på kortets första
+  DisplayPort-kontakt räknar kexten själv ut skärmmotorns timingar, för alla lägen upp till 3840x2160 och en pixelklocka på 1080
+  MHz.
 - **Flera skärmar**: upp till tre utöver boot-skärmen (`rdna4-heads`), två testade samtidigt. Kexten tänder de extra
   pipes själv, med registersekvenser genererade från Linux egen DCN 4.01-kod: HDMI på båda HDMI-kontakterna, DisplayPort
   med kextens egen länkträning (`rdna4-head2dp=1`), HDMI-bildskärmar bakom passiva DP++-adaptrar.
@@ -130,7 +132,9 @@ som Apples AIR och översätts till gfx1201 av ett hjälpprogram (`tools/metal/m
   multisampling, sRGB, texturer med mip-nivåer, texturvyer och -arrayer, 3D-texturer, IOSurfaces.
 - **Ray tracing**: accelerationsstrukturer (primitiv och instans) och ray queries i shaders — MetalQuakes
   ray-tracade skuggor.
-- 3D-spel: MetalQuake i 3840x1878 med HDR i 60 bildrutor per sekund.
+- 3D-spel: MetalQuake med HDR på en 4K-skärm i omkring 100 bildrutor per sekund.
+- Mesh- och object-shaders, indirect command buffers som processorn kodar, occlusion queries, raster order groups, placement heaps
+  för buffertar, BC-komprimerade texturer och GPU-tidsstämplar.
 - WebGL i Safari och Chrome (Safaris sandlådade GPU-process får ladda bundlen tack vare `rdna4-webkitgpu`, påslaget som
   standard).
 - `tools/metal/m1/mtlprobe.m` kontrollerar det (`mtlprobe all`).
@@ -149,13 +153,13 @@ Bara med renderaren i Tahoe 26.6.2 (kexten patchar den när den laddas).
 
 ### Vulkan
 
-- **Via MoltenVK** på Metal: Vulkan-appar och -spel körs som på vilken Mac som helst (vkQuake i 3840x2160, ungefär 44
-  bildrutor per sekund). Drivrutinens egen Metal-enhet har Metal argument buffers, så MoltenVK körs på den utan ändringar;
-  på Apples paravirtuella drivrutin (som saknar dem) stänger `userspace/moltenvk/install.sh` (en gång per användare) av dem.
-- **RADV**, Mesas Vulkan-drivrutin, byggd för macOS (`make mesa`, `userspace/vulkan/`): Vulkan på kortet utan Metal, i
-  fönster (`VK_EXT_metal_surface`), upp till tre program samtidigt. Program som använder Khronos loader hittar den via
-  manifestet i drivrutinsbundlen (se nedan); `userspace/vulkan/radv-app.sh` gör en kopia av en app byggd mot MoltenVK som
-  körs på RADV (vkQuake i 3840x2160, ungefär 84 bildrutor per sekund).
+- **Via MoltenVK** på Metal: Vulkan-appar och -spel körs som på vilken Mac som helst (vkQuake i 3840x2160, ungefär 82 bildrutor
+  per sekund). Drivrutinens egen Metal-enhet har Metal argument buffers, så MoltenVK körs på den utan ändringar; på Apples
+  paravirtuella drivrutin (som saknar dem) stänger `userspace/moltenvk/install.sh` (en gång per användare) av dem.
+- **RADV**, Mesas Vulkan-drivrutin, byggd för macOS (`make mesa`, `userspace/vulkan/`): Vulkan på kortet utan Metal, i fönster
+  (`VK_EXT_metal_surface`), upp till sex program samtidigt. Program som använder Khronos loader hittar den via manifestet i
+  drivrutinsbundlen (se nedan); `userspace/vulkan/radv-app.sh` gör en kopia av en app byggd mot MoltenVK som körs på RADV (vkQuake
+  i 3840x2160, ungefär 87 bildrutor per sekund).
 
 ### Video
 
@@ -189,18 +193,16 @@ sysctl debug.rdna4_n48nmes=1` (eller `rdna4-n48nmes`) ger i stället Vulkan-appa
 
 ### Compute
 
-`rdna4-run` och `librdna4` kör gfx1201-kernels (så som clang bygger dem) på kortet från program som körs som root:
-buffertar i VRAM, DMA-överföringar, en 3D-dispatch, varje klient i ett eget adressutrymme. SGEMM med 10-12 TFLOPS,
-matrisenheterna (WMMA) med 53 TFLOPS i FP16. Se *Compute-körmiljö* nedan.
+`rdna4-run` och `librdna4` kör gfx1201-kernels (så som clang bygger dem) på kortet från program som körs som root: buffertar i
+VRAM, DMA-överföringar, en 3D-dispatch, varje klient i ett eget adressutrymme. SGEMM med 10-12 TFLOPS, matrisenheterna (WMMA) med
+99 TFLOPS i FP16. Se *Compute-körmiljö* nedan.
 
 ### Maskininlärning (MLX)
 
-**Experimentellt, sedan 0.5.10.** Apples [MLX](https://github.com/ml-explore/mlx), byggt för x86_64 med sin Metal-backend
-påslagen (en rad i dess `CMakeLists.txt`), körs på drivrutinens Metal-enhet: elementvis matematik, reduktioner, softmax,
-sortering, RMS norm, RoPE, matrismultiplikation och scaled dot-product attention stämmer alla överens med MLX på CPU:n
-(`test/mlx-ops.cpp`). Matrismultiplikationer använder tills vidare SIMD-group shuffles, inte kortets matrisenheter, så de
-är långsamma (ungefär 0,6 TFLOPS i FP32), och upprepade 4096x4096-multiplikationer kan få kortet att hänga sig fram till en
-omstart (undersöks). MLX slumptal (`mx.random`) översätts inte än.
+**Experimentellt, sedan 0.5.10.** Apples [MLX](https://github.com/ml-explore/mlx), byggt för x86_64 med Metal-backenden påslagen
+(en rad i dess `CMakeLists.txt`), körs på drivrutinens Metal-enhet. Alla 72 operationer som `test/mlx-ops.cpp` kontrollerar ger
+rätt resultat, och slumptal (`mx.random`) fungerar. En matrismultiplikation på 4096x4096 går i omkring 14 TFLOPS i FP32 och, på
+kortets matrisenheter, i 66 TFLOPS i FP16.
 
 ### Energihantering
 
@@ -242,7 +244,7 @@ bygger den från `userspace/gadget`. Den kräver macOS 13 eller senare.
   under Wine, Anti-Lag och Anti-Lag 2.
 - **Fans**: kortets egen fläktkurva eller en anpassad med fem punkter, och om fläkten stannar när kortet är svalt (zero RPM).
 - **Andra GPU-plugin**: SMC-nycklarna från ett VirtualSMC GPU-plugin (`TGDD`, `TG0P`, ...) visas där det finns ett.
-- **Språk** (från nästa release): appen följer språket i macOS, på samma 18 språk som denna README.
+- **Språk**: appen följer språket i macOS, på samma 18 språk som denna README.
 
 ## Installation
 
@@ -374,7 +376,8 @@ det enda ställe som Metal laddar en drivrutin från tredje part från:
 | `MacOS/AMDRadeonRDNA4MTLDriver` | Metal-drivrutinen; kexten anger den för Metal (`MetalPluginName`) |
 | `Frameworks/AMDRadeonRDNA4.framework` | `librdna4`, kextens körmiljöklient, med sina headerfiler och det kext-ABI den byggdes för |
 | `Frameworks/libvulkan_radeon.dylib` | RADV; `Resources/radeon_icd.json` är dess manifest för Khronos Vulkan-loader |
-| `Helpers/` | shaderöversättaren `air2amdgpu`, `rdna4-run`, `rdna4-iop`, `rdna4-logd` |
+| `Helpers/` | shaderöversättaren `air2amdgpu`, `rdna4-run`, `rdna4-iop`, `rdna4-logd`, `rdna4-fan-apply` |
+| `PlugIns/RDNA4VideoDecoders.bundle` | videoavkodarna som VideoToolbox läser in |
 
 Allt stannar inuti bundlen: WindowServers sandlåda låter den inte mappa bibliotek från `/Library/Frameworks`. Metal laddar
 en bundle från `/Library/GPUBundles` bara med SIP:s filsystemskydd avstängt (`csr-active-config` bit 1). Kexten och bundlen
@@ -470,7 +473,7 @@ går genom `IONDRVFramebuffer::doDriverIO`.
 5. **Compute** (`src/compute.cpp`, `src/runtime.cpp`): PSP:n laddar firmware, sedan startas SMU:n, grafik- och
    compute-motorerna, kopieringsmotorerna och GPU:ns sidtabeller.
 6. **Metal** (`make PVGPU=1`): som standard publicerar kexten sin egen accelerator (`src/rdna4accel.cpp`,
-   `src/ioaccel_thunks.cpp`) och anger sin Metal-drivrutinsbundle för Metal, och WindowServer och appar körs på den, med
+   `src/ioaccel_thunks.S`) och anger sin Metal-drivrutinsbundle för Metal, och WindowServer och appar körs på den, med
    kommandoströmmen inlämnad via kextens körmiljö (`src/n48nkext.cpp`) och shaders översatta från AIR av
    `air2amdgpu`. Med `rdna4-accel=0 rdna4-pvgpu=1` spelar kexten i stället värd åt Apples `AppleParavirtGPU`
    (`src/pvgpu.cpp`) och kör dess kommandoström på kortet. I båda fallen sker skärmarnas scanout från kortets
@@ -506,8 +509,8 @@ rdna4_read(&gpu, &c, 0, host, n * 4);
 rdna4_close(&gpu);
 ```
 
-Kernels får sina kernargs och upp till 64 KiB LDS per arbetsgrupp; kernels som behöver scratch-minne eller dispatch- och
-kö-pekare vägras vid laddning, med orsaken i kernelloggen.
+Kernels får sina kernargs, upp till 64 KiB LDS per arbetsgrupp och upp till 16 KiB scratch-minne per lane; de som begär dispatch-
+eller kö-pekare vägras vid laddning, med orsaken i kernelloggen.
 
 ## Bygga
 
@@ -562,15 +565,12 @@ paravirtuella GPU:n finns i `docs/m0-pvgpu.md` och `docs/m1-stream.md`, den nati
 
 - På Tahoe tänds inte en skärm som inte var ansluten vid uppstart när den kopplas in senare: starta om med den ansluten.
   (`rdna4-accelbare=0` visar WindowServer de oanvända portarna som före Tahoe, där detta fungerar; inte provat på Tahoe.)
-- Vissa snabba DisplayPort-lägen avvisas och skärmen stannar i ett långsammare: utan DSC behöver boot-skärmen en timing från
-  kextens egen tabell. En issue med bildskärmens namn och loggens `modes:`-rader leder till att läget läggs till (som i
-  issue #107, #127 och #132).
+- Snabba DisplayPort-lägen utan DSC räknas ut bara för en boot-skärm på kortets första DisplayPort-kontakt, upp till 3840x2160. På
+  andra kontakter, och i bredare lägen, stannar skärmen i ett långsammare läge om kextens egen tabell saknar timingen. Ett issue
+  med skärmens namn och loggens `modes:`-rader räcker för att få den tillagd.
 - Display Stream Compression (DSC, för lägen som 3840x2160 i 120, 144 och 240 Hz) fungerar bara på DisplayPort-boot-skärmen,
   på kortets första DisplayPort-kontakt, med OpenCore-konsolen i lägets egen storlek. 4K i 240 Hz kan saknas bredvid en
   andra skärm. DSC fungerar inte på en andra skärm.
-- En DisplayPort-boot-skärm som blir av med strömmen, inte bara kabeln, förblir svart till och med 0.5.11 tills dess
-  skärmläge ändras (åtgärdat till nästa utgåva). På en Samsung Odyssey G70D ser HDR i 144 Hz sedan urblekt ut tills
-  skärmen har sovit och vaknat igen.
 - Lägen större än OpenCore-konsolen fungerar på en DisplayPort-boot-skärm bara när den är den enda anslutna skärmen. En
   HDMI-boot-skärm stannar i konsolens storlek, utom en 4K-bildskärm bakom en passiv DP++-adapter. Med OpenCores `Resolution`
   satt till `Max` undviks båda.
@@ -578,16 +578,15 @@ paravirtuella GPU:n finns i `docs/m0-pvgpu.md` och `docs/m1-stream.md`, den nati
 - Ingen HDMI 2.1 (FRL): HDMI tar slut vid 600 MHz, 3840x2160 i 60 Hz.
 - HDR körs bara på en DisplayPort-boot-skärm vars EDID anger HDR10, och mastering-data lämnas åt bildskärmen.
 - Inget ljud över HDMI.
-- På en HDR-skärm kan en fast uppdateringsfrekvens som valts under Skärmar komma tillbaka som Variabel efter en omstart
-  (issue #52).
 
 ### Grafik, compute och video
 
-- Metal har ingen tessellering, inga indirect command buffers och inga placement heaps. Occlusion queries svarar alltid
-  "synlig", så occlusion culling ritar allt.
-- I det paravirtuella läget (`rdna4-accel=0 rdna4-pvgpu=1`) finns ingen ray tracing, inga Metal heaps, argument buffers
-  eller indirect command buffers, och högst 16 texturer per steg, så Chromes WebGL körs inte. Den nativa drivrutinen
-  (standard) har alla dessa utom indirect command buffers.
+- Metal har ingen tessellering. Även detta vägras: kommandon som en shader kodar i en indirect command buffer, texturer i
+  placement heaps, kopior och resolves av multisamplat djup samt vertex amplification i mesh-shaders. Med en object-shader eller
+  ett indirekt grid får varje mesh-ritning processorn att vänta på kortet.
+- I det paravirtuella läget (`rdna4-accel=0 rdna4-pvgpu=1`) finns ingen ray tracing, inga Metal heaps, argument buffers eller
+  indirect command buffers, och högst 16 texturer per steg, så Chromes WebGL körs inte. Den nativa drivrutinen (standard) har alla
+  dessa.
 - OpenGL på kortet kräver renderaren i Tahoe 26.6.2; på andra Tahoe-versioner körs OpenGL i mjukvara.
 - En bildruta som redan körs kan inte avbrytas: kortet växlar mellan apparnas grafikarbete bara mellan jobb, så ett tungt
   spel kan få skrivbordet att hacka. Ett ritanrop som hänger sig kräver en omstart.
@@ -596,20 +595,17 @@ paravirtuella GPU:n finns i `docs/m0-pvgpu.md` och `docs/m1-stream.md`, den nati
   det.
 - En VP9- eller AV1-ström som byter storlek mellan nyckelbildrutor (referensskalning) avkodas inte, och inte heller AV1
   super-resolution. En storleksändring vid en nyckelbildruta följs.
-- MLX: upprepade 4096x4096-matrismultiplikationer kan få kortet att hänga sig fram till en omstart, och `mx.random` översätts
-  inte.
-- HDCP: skyddat innehåll (köp och hyrfilmer i Apple TV-appen, DRM-strömmar i Safari) spelas inte upp. `rdna4-hdcp=1` kör
-  HDCP 1.4- och 2.2-handskakningarna som ett test över DisplayPort (`debug.rdna4_hdcp`,
-  [docs/hdcp-plan.md](../hdcp-plan.md)); till och med 0.5.11 rapporterade länken ingen kryptering. FairPlay lär ändå
-  knappast godta drivrutinens egen videoavkodning (issue #109).
+- HDCP: skyddat innehåll (köp och hyrfilmer i Apple TV-appen, DRM-strömmar i Safari) spelas inte upp. `rdna4-hdcp=1` kör HDCP 1.4-
+  och 2.2-handskakningarna som ett test över DisplayPort (`debug.rdna4_hdcp`, [docs/hdcp-plan.md](../hdcp-plan.md)), och länken är
+  då krypterad. FairPlay lär ändå knappast godta drivrutinens egen videoavkodning (issue #109).
 
 ### Datorer och kort
 
 - Kortet måste driva firmwarens primära skärm. Med en annan GPU som primär (till exempel en Intel-iGPU) startar inte
   drivrutinens compute och Metal.
-- Minnesklockan stannar på sin högsta nivå, vilket kostar effekt i viloläge, medan en annan skärm än boot-skärmen körs i 4K,
-  medan boot-skärmens läge ligger över 600 MHz (4K i 144 Hz), och i lägen vars vertikala släckintervall är kortare än 600 us
-  (de flesta höga uppdateringsfrekvenser, och många 60 Hz-lägen med reducerad blanking).
+- Minnesklockan stannar på sin högsta nivå, vilket kostar effekt i viloläge, medan en annan skärm än boot-skärmen körs i 4K, medan
+  boot-skärmens läge ligger över 600 MHz (4K i 144 Hz), och i lägen vars vertikala släckintervall är kortare än 600 us (de flesta
+  höga uppdateringsfrekvenser, och många 60 Hz-lägen med reducerad blanking). Den släpps medan skärmarna sover.
 - Navi 44-korten (RX 9060 XT, RX 9060) har bara körts på användares datorer. På en av dem stannar WindowServer medan den
   sätter upp skärmarna (issue #42).
 - På ett RX 9070 GRE under Sequoia 15.8.3 avslutas Weather.app när den öppnas (issue #108).

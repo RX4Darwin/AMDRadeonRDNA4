@@ -89,9 +89,11 @@ macOS 26'da Lilu **1.7.1 veya daha yenisi** gerekir (daha eski Lilu orada kendin
 
 - Bellenimin (GOP) açtığı ekran, titreme ya da sıfırlama olmadan devralınır: EDID'si DisplayPort AUX veya HDMI DDC üzerinden
   okunur, modları macOS'e sunulur, monitör Sistem Ayarları'nda adıyla görünür.
-- DisplayPort ve HDMI üzerinde, monitörün EDID modlarından **mod değiştirme**: HDMI 600 MHz'e kadar (HDMI 2.0, scrambling ile, SCDC
-  bildiren monitörler için), DisplayPort'ta bellenimin eğittiğinin üzerindeki modlar için bağlantıyı kext yeniden eğitir (144 Hz'de
-  2560x1440, 60 Hz'de 3840x2160). Yüksek yenileme hızları (120 ve 144 Hz'de 1920x1080).
+- DisplayPort ve HDMI üzerinde, monitörün EDID modlarından **mod değiştirme**: HDMI 600 MHz'e kadar (HDMI 2.0, scrambling ile,
+  SCDC bildiren monitörler için), DisplayPort'ta bellenimin eğittiğinin üzerindeki modlar için bağlantıyı kext yeniden eğitir (144
+  Hz'de 2560x1440, 60 Hz'de 3840x2160). Yüksek yenileme hızları (120 ve 144 Hz'de 1920x1080). Kartın ilk DisplayPort
+  konektöründeki açılış ekranı için kext, 3840x2160'a ve 1080 MHz piksel saatine kadar her modda ekran motorunun zamanlamalarını
+  kendisi hesaplar.
 - **Birden çok ekran**: önyükleme ekranının yanında üçe kadar (`rdna4-heads`), ikisi aynı anda test edildi. Kext ek pipe'ları
   kendisi açar; register dizileri Linux'un kendi DCN 4.01 kodundan üretilir: iki HDMI konnektöründen herhangi birinde HDMI, kext'in
   kendi bağlantı eğitimiyle (link training) DisplayPort (`rdna4-head2dp=1`), pasif DP++ adaptörlerinin arkasında HDMI monitörler.
@@ -127,7 +129,9 @@ gelir ve bir yardımcı program tarafından gfx1201'e çevrilir (`tools/metal/m3
   sRGB, mip seviyeli dokular, doku görünümleri ve dizileri, 3D dokular, IOSurface'ler.
 - **Işın izleme**: hızlandırma yapıları (primitive ve instance) ve shader'larda ışın sorguları (ray query) — MetalQuake'in ışın
   izlemeli gölgeleri.
-- 3D oyunlar: 3840x1878'de HDR ile saniyede 60 karede MetalQuake.
+- 3D oyunlar: 4K ekranda HDR ile saniyede yaklaşık 100 karede MetalQuake.
+- Mesh ve object shader'ları, CPU'nun kodladığı dolaylı komut arabellekleri, occlusion query'ler, raster order group'lar,
+  arabellekler için placement heap'ler, BC sıkıştırmalı dokular ve GPU zaman damgaları.
 - Safari ve Chrome'da WebGL (Safari'nin sandbox'lı GPU işleminin bundle'ı yüklemesine `rdna4-webkitgpu` izin verir, varsayılan
   olarak açık).
 - `tools/metal/m1/mtlprobe.m` bunu denetler (`mtlprobe all`).
@@ -147,13 +151,13 @@ Yalnızca Tahoe 26.6.2'nin renderer'ı ile (kext onu yüklenirken yamalar).
 ### Vulkan
 
 - Metal üzerinde **MoltenVK aracılığıyla**: Vulkan uygulamaları ve oyunları her Mac'te olduğu gibi çalışır (3840x2160'ta vkQuake,
-  saniyede yaklaşık 44 kare). Sürücünün kendi Metal aygıtında Metal argument buffer'ları vardır, bu yüzden MoltenVK onda
-  değiştirilmeden çalışır; Apple'ın paravirtual sürücüsünde (bunlar onda yoktur) `userspace/moltenvk/install.sh` (kullanıcı başına bir
-  kez) onları kapatır.
+  saniyede yaklaşık 82 kare). Sürücünün kendi Metal aygıtında Metal argument buffer'ları vardır, bu yüzden MoltenVK onda
+  değiştirilmeden çalışır; Apple'ın paravirtual sürücüsünde (bunlar onda yoktur) `userspace/moltenvk/install.sh` (kullanıcı başına
+  bir kez) onları kapatır.
 - **RADV**, Mesa'nın Vulkan sürücüsü, macOS için derlenmiş (`make mesa`, `userspace/vulkan/`): Metal olmadan kartta Vulkan,
-  pencerelerde (`VK_EXT_metal_surface`), aynı anda üç programa kadar. Khronos'un loader'ını kullanan programlar onu sürücü
+  pencerelerde (`VK_EXT_metal_surface`), aynı anda altı programa kadar. Khronos'un loader'ını kullanan programlar onu sürücü
   bundle'ındaki manifest aracılığıyla bulur (aşağıda); `userspace/vulkan/radv-app.sh`, MoltenVK'ya karşı derlenmiş bir uygulamanın
-  RADV üzerinde çalışan bir kopyasını oluşturur (3840x2160'ta vkQuake, saniyede yaklaşık 84 kare).
+  RADV üzerinde çalışan bir kopyasını oluşturur (3840x2160'ta vkQuake, saniyede yaklaşık 87 kare).
 
 ### Video
 
@@ -188,17 +192,15 @@ amacıyla kendi MES kuyruklarını verir. `tools/rig/gpu-timeline.py` kartta ney
 ### Hesaplama
 
 `rdna4-run` ve `librdna4`, root olarak çalışan programlardan kartta gfx1201 kernel'lerini (clang'ın derlediği biçimde) çalıştırır:
-VRAM'de arabellekler, DMA aktarımları, 3 boyutlu bir dispatch, her istemci kendi adres alanında. SGEMM 10-12 TFLOPS, matris birimleri
-(WMMA) FP16'da 53 TFLOPS. Aşağıdaki *Hesaplama çalışma zamanı* bölümüne bakın.
+VRAM'de arabellekler, DMA aktarımları, 3 boyutlu bir dispatch, her istemci kendi adres alanında. SGEMM 10-12 TFLOPS, matris
+birimleri (WMMA) FP16'da 99 TFLOPS. Aşağıdaki *Hesaplama çalışma zamanı* bölümüne bakın.
 
 ### Makine öğrenimi (MLX)
 
-**Deneysel, 0.5.10'dan beri.** Apple'ın [MLX](https://github.com/ml-explore/mlx) kütüphanesi, Metal arka ucu açık olarak x86_64
-için derlendiğinde (`CMakeLists.txt` dosyasında bir satır) sürücünün Metal aygıtında çalışır: eleman bazlı matematik, indirgemeler,
-softmax, sıralama, RMS norm, RoPE, matris çarpımı ve scaled dot-product attention, CPU'daki MLX ile aynı sonuçları verir
-(`test/mlx-ops.cpp`). Matris çarpımları şimdilik kartın matris birimlerini değil SIMD-group shuffle'larını kullanır, bu yüzden
-yavaştır (FP32'de yaklaşık 0,6 TFLOPS) ve tekrarlanan 4096x4096 çarpımlar kartı yeniden başlatmaya kadar kilitleyebilir
-(inceleniyor). MLX'in rastgele sayıları (`mx.random`) henüz çevrilmiyor.
+**Deneysel, 0.5.10'dan beri.** Apple'ın [MLX](https://github.com/ml-explore/mlx) kitaplığı, Metal arka ucu açık olarak x86_64 için
+derlendiğinde (`CMakeLists.txt` dosyasında tek satır), sürücünün Metal aygıtında çalışır. `test/mlx-ops.cpp` ile denetlenen 72
+işlemin hepsi doğru sonuç verir ve rastgele sayılar (`mx.random`) çalışır. 4096x4096 matris çarpımı FP32'de yaklaşık 14 TFLOPS,
+kartın matris birimlerinde FP16'da 66 TFLOPS hızında çalışır.
 
 ### Güç yönetimi
 
@@ -238,7 +240,7 @@ onu `userspace/gadget` içinden derler. macOS 13 veya daha yenisi gerekir.
   oyunları için FSR 4, Anti-Lag ve Anti-Lag 2.
 - **Fans**: kartın kendi fan eğrisi veya beş noktalı özel bir eğri ve kart serinken fanın durup durmayacağı (sıfır RPM).
 - **Diğer GPU eklentileri**: bir VirtualSMC GPU eklentisi varsa onun SMC anahtarları (`TGDD`, `TG0P`, ...) gösterilir.
-- **Diller** (bir sonraki sürümden itibaren): uygulama macOS'in dilini izler; bu README ile aynı 18 dilde.
+- **Diller**: uygulama macOS'in dilini izler; bu README ile aynı 18 dilde.
 
 ## Kurulum
 
@@ -370,7 +372,8 @@ olan `/Library/GPUBundles` içine kurulur:
 | `MacOS/AMDRadeonRDNA4MTLDriver` | Metal sürücüsü; kext onu Metal'e bildirir (`MetalPluginName`) |
 | `Frameworks/AMDRadeonRDNA4.framework` | `librdna4`, kext'in çalışma zamanı istemcisi; başlık dosyaları ve derlendiği kext ABI'si ile |
 | `Frameworks/libvulkan_radeon.dylib` | RADV; `Resources/radeon_icd.json` onun Khronos'un Vulkan loader'ı için manifest'idir |
-| `Helpers/` | shader çevirici `air2amdgpu`, `rdna4-run`, `rdna4-iop`, `rdna4-logd` |
+| `Helpers/` | shader çevirici `air2amdgpu`, `rdna4-run`, `rdna4-iop`, `rdna4-logd`, `rdna4-fan-apply` |
+| `PlugIns/RDNA4VideoDecoders.bundle` | VideoToolbox'ın yüklediği video kod çözücüler |
 
 Her şey bundle'ın içinde kalır: WindowServer'ın sandbox'ı, `/Library/Frameworks` içinden kütüphane eşlemesine izin vermez. Metal,
 `/Library/GPUBundles` içinden bir bundle'ı yalnızca SIP'in dosya sistemi koruması kapalıyken yükler (`csr-active-config` bit 1). Kext
@@ -466,7 +469,7 @@ ile sürer; bu NDRV tek bir mod bilir ve monitör hakkında hiçbir şey bilmez.
 5. **Hesaplama** (`src/compute.cpp`, `src/runtime.cpp`): PSP bellenimi yükler, ardından SMU, grafik ve hesaplama motorları,
    kopyalama motorları ve GPU'nun sayfa tabloları ayağa kalkar.
 6. **Metal** (`make PVGPU=1`): varsayılan olarak kext kendi hızlandırıcısını yayımlar (`src/rdna4accel.cpp`,
-   `src/ioaccel_thunks.cpp`) ve Metal sürücü bundle'ını Metal'e bildirir; WindowServer ve uygulamalar bunun üzerinde çalışır, komut
+   `src/ioaccel_thunks.S`) ve Metal sürücü bundle'ını Metal'e bildirir; WindowServer ve uygulamalar bunun üzerinde çalışır, komut
    akışı kext'in çalışma zamanı üzerinden gönderilir (`src/n48nkext.cpp`) ve shader'lar `air2amdgpu` tarafından AIR'den çevrilir.
    `rdna4-accel=0 rdna4-pvgpu=1` ile kext bunun yerine Apple'ın `AppleParavirtGPU`'su için host rolünü oynar (`src/pvgpu.cpp`) ve
    onun komut akışını kartta çalıştırır. Her iki durumda da ekranları kartın ekran motoru tarar (`src/pvscanout.hpp`).
@@ -501,8 +504,8 @@ rdna4_read(&gpu, &c, 0, host, n * 4);
 rdna4_close(&gpu);
 ```
 
-Kernel'ler kernarg'larını ve iş grubu (work-group) başına 64 KiB'a kadar LDS alır; scratch belleği veya dispatch ve kuyruk
-işaretçileri gerektiren kernel'ler yüklenirken reddedilir, nedeni çekirdek logunda yazar.
+Kernel'ler kernarg'larını, iş grubu (work-group) başına 64 KiB'a kadar LDS ve lane başına 16 KiB'a kadar scratch belleği alır;
+dispatch veya kuyruk işaretçisi isteyenler yüklenirken reddedilir, nedeni çekirdek logunda yazar.
 
 ## Derleme
 
@@ -557,15 +560,12 @@ Her dizinin ve kaynak dosyanın ne olduğu: [docs/index.md](../index.md). Paravi
 - Tahoe'da önyüklemede bağlı olmayan bir ekran, sonradan takıldığında açılmaz: ekran bağlıyken yeniden başlatın.
   (`rdna4-accelbare=0` WindowServer'a kullanılmayan bağlantı noktalarını Tahoe öncesindeki gibi gösterir, orada bu çalışır;
   Tahoe'da denenmedi.)
-- Bazı hızlı DisplayPort modları reddedilir ve ekran daha yavaş bir modda kalır: DSC olmadan önyükleme ekranı, kext'in kendi
-  tablosundan bir zamanlamaya ihtiyaç duyar. Monitörün adını ve logdaki `modes:` satırlarını içeren bir issue açıldığında mod
-  eklenir (issue #107, #127 ve #132'de olduğu gibi).
+- DSC'siz hızlı DisplayPort modları yalnızca kartın ilk DisplayPort konektöründeki açılış ekranı için, 3840x2160'a kadar
+  hesaplanır. Diğer konektörlerde ve daha geniş modlarda, kext'in kendi tablosunda zamanlama yoksa ekran daha yavaş bir modda
+  kalır. Monitörün adını ve logdaki `modes:` satırlarını içeren bir issue, eklenmesi için yeterlidir.
 - Display Stream Compression (DSC; 120, 144 ve 240 Hz'de 3840x2160 gibi modlar için) yalnızca DisplayPort önyükleme ekranında,
   kartın ilk DisplayPort konnektöründe ve OpenCore konsolu modun kendi boyutundayken çalışır. İkinci bir ekranın yanında 240 Hz'de
   4K eksik olabilir. DSC ikinci bir ekranda çalışmaz.
-- Yalnızca kablosu değil elektriği kesilen bir DisplayPort önyükleme ekranı, 0.5.11 dahil bu sürüme kadar, görüntü modu
-  değiştirilene kadar siyah kalır (sonraki sürüm için düzeltildi). Samsung Odyssey G70D'de 144 Hz HDR bundan sonra,
-  ekran uyuyup uyanana kadar soluk görünür.
 - OpenCore konsolundan büyük modlar DisplayPort önyükleme ekranında yalnızca bağlı tek ekran o olduğunda çalışır. HDMI önyükleme
   ekranı, pasif bir DP++ adaptörünün arkasındaki 4K monitör dışında, konsolun boyutunda kalır. OpenCore'un `Resolution` ayarını
   `Max` yapmak ikisini de önler.
@@ -573,16 +573,15 @@ Her dizinin ve kaynak dosyanın ne olduğu: [docs/index.md](../index.md). Paravi
 - HDMI 2.1 (FRL) yok: HDMI'nin üst sınırı 600 MHz, yani 60 Hz'de 3840x2160'tır.
 - HDR yalnızca EDID'si HDR10 kabul eden bir DisplayPort önyükleme ekranında çalışır ve mastering verisi monitöre bırakılır.
 - HDMI üzerinden ses yok.
-- HDR'li bir ekranda, Ekranlar'da seçilen sabit bir yenileme hızı yeniden başlatmadan sonra Değişken olarak geri gelebilir
-  (issue #52).
 
 ### Grafik, hesaplama ve video
 
-- Metal'de tessellation, dolaylı komut arabellekleri ve placement heap'leri yok. Occlusion query'leri her zaman “görünür” yanıtını
-  verir, bu yüzden occlusion culling her şeyi çizer.
+- Metal'de tessellation yok. Şunlar da reddedilir: bir shader'ın dolaylı komut arabelleğine kodladığı komutlar, placement
+  heap'lerdeki dokular, çok örneklemeli derinliğin kopyaları ve resolve'ları, mesh shader'larında vertex amplification. Object
+  shader veya dolaylı grid kullanılırsa her mesh çizimi CPU'yu kartı beklemek zorunda bırakır.
 - Paravirtual modda (`rdna4-accel=0 rdna4-pvgpu=1`) ışın izleme, Metal heap'leri, argument buffer'lar ve dolaylı komut
   arabellekleri yoktur ve aşama başına en fazla 16 doku vardır; bu yüzden Chrome'un WebGL'i çalışmaz. Yerel sürücüde (varsayılan)
-  dolaylı komut arabellekleri dışında bunların hepsi var.
+  bunların hepsi var.
 - Kartta OpenGL, Tahoe 26.6.2'nin renderer'ını gerektirir; diğer Tahoe sürümlerinde OpenGL yazılımda çalışır.
 - Zaten çalışmakta olan bir kare kesilemez: kart bir uygulamanın grafik işinden diğerininkine yalnızca bir iş (job) bittiğinde
   geçer, bu yüzden ağır bir oyun masaüstünün takılmasına yol açabilir. Takılıp kalan bir çizim yeniden başlatma gerektirir.
@@ -590,11 +589,10 @@ Her dizinin ve kaynak dosyanın ne olduğu: [docs/index.md](../index.md). Paravi
 - Tarayıcılardaki video kare atlayabilir; bu, tek ekranla görüldü (issue #112); `rdna4-headvbl=1` bildiren kişide işe yaradı.
 - Anahtar kareler arasında boyut değiştiren bir VP9 veya AV1 akışının (referans ölçekleme) kodu çözülmez; AV1 super-resolution için
   de aynısı geçerlidir. Bir anahtar karede boyut değişikliği izlenir.
-- MLX: tekrarlanan 4096x4096 matris çarpımları kartı yeniden başlatmaya kadar kilitleyebilir ve `mx.random` çevrilmiyor.
 - HDCP: korumalı içerik (Apple TV uygulamasındaki satın almalar ve kiralamalar, Safari'deki DRM yayınları) oynatılmaz.
   `rdna4-hdcp=1`, HDCP 1.4 ve 2.2 el sıkışmalarını DisplayPort üzerinden deneme olarak çalıştırır (`debug.rdna4_hdcp`,
-  [docs/hdcp-plan.md](../hdcp-plan.md)); 0.5.11'a kadar (0.5.11 dahil) bağlantı şifreleme bildirmedi. FairPlay'in sürücünün kendi
-  video kod çözmesini kabul etmesi zaten pek olası değil (issue #109).
+  [docs/hdcp-plan.md](../hdcp-plan.md)); bu durumda bağlantı şifrelenir. FairPlay'in sürücünün kendi video kod çözmesini kabul
+  etmesi zaten pek olası değil (issue #109).
 
 ### Makineler ve kartlar
 
@@ -602,7 +600,7 @@ Her dizinin ve kaynak dosyanın ne olduğu: [docs/index.md](../index.md). Paravi
   hesaplaması ve Metal'i başlamaz.
 - Bellek saat hızı şu durumlarda en üst seviyesinde kalır ve bu, boşta güç tüketimini artırır: önyükleme ekranı dışındaki bir
   ekran 4K'da çalışırken, önyükleme ekranının modu 600 MHz'in üzerindeyken (144 Hz'de 4K) ve dikey boşluğu 600 µs'den kısa
-  modlarda (çoğu yüksek yenileme hızı ve reduced blanking kullanan birçok 60 Hz modu).
+  modlarda (çoğu yüksek yenileme hızı ve reduced blanking kullanan birçok 60 Hz modu). Ekranlar uyurken serbest bırakılır.
 - Navi 44 kartları (RX 9060 XT, RX 9060) yalnızca kullanıcıların makinelerinde çalıştı. Bunlardan birinde WindowServer ekranları
   kurarken duruyor (issue #42).
 - Sequoia 15.8.3 altında bir RX 9070 GRE üzerinde Weather.app açılırken kapanıyor (issue #108).

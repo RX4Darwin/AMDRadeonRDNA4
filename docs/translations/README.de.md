@@ -90,9 +90,11 @@ Unter macOS 26 wird Lilu **1.7.1 oder neuer** benötigt (ältere Lilu-Versionen 
 
 - Das Display, das die Firmware (GOP) eingeschaltet hat, wird ohne Flackern oder Reset übernommen: seine EDID wird über DisplayPort-AUX oder
   HDMI-DDC gelesen, seine Modi werden macOS angeboten, der Monitor erscheint mit Namen in den Systemeinstellungen.
-- **Moduswechsel** über DisplayPort und HDMI, aus den EDID-Modi des Monitors: HDMI bis 600 MHz (HDMI 2.0, mit Scrambling,
-  für Monitore, die SCDC melden), DisplayPort mit vom Kext neu trainiertem Link für Modi oberhalb dessen, was die Firmware
-  trainiert hat (2560x1440 mit 144 Hz, 3840x2160 mit 60 Hz). Hohe Bildwiederholraten (1920x1080 mit 120 und 144 Hz).
+- **Moduswechsel** über DisplayPort und HDMI, aus den EDID-Modi des Monitors: HDMI bis 600 MHz (HDMI 2.0, mit Scrambling, für
+  Monitore, die SCDC melden), DisplayPort mit vom Kext neu trainiertem Link für Modi oberhalb dessen, was die Firmware trainiert
+  hat (2560x1440 mit 144 Hz, 3840x2160 mit 60 Hz). Hohe Bildwiederholraten (1920x1080 mit 120 und 144 Hz). Für einen
+  Boot-Bildschirm am ersten DisplayPort-Anschluss der Karte berechnet der Kext die Timings der Display-Engine selbst, für jeden
+  Modus bis 3840x2160 und einen Pixeltakt von 1080 MHz.
 - **Mehrere Displays**: bis zu drei neben dem Boot-Display (`rdna4-heads`), zwei gleichzeitig getestet. Der Kext schaltet die
   zusätzlichen Pipes selbst ein, mit Registersequenzen, die aus Linux' eigenem DCN-4.01-Code generiert werden: HDMI an beiden HDMI-Anschlüssen,
   DisplayPort mit dem eigenen Link-Training des Kexts (`rdna4-head2dp=1`), HDMI-Monitore hinter passiven DP++-Adaptern.
@@ -129,7 +131,9 @@ AIR an und werden von einem Hilfsprogramm nach gfx1201 übersetzt (`tools/metal/
   sRGB, Texturen mit Mip-Levels, Textur-Views und -Arrays, 3D-Texturen, IOSurfaces.
 - **Raytracing**: Beschleunigungsstrukturen (Primitive und Instanzen) und Ray Queries in Shadern — die per Raytracing
   berechneten Schatten von MetalQuake.
-- 3D-Spiele: MetalQuake in 3840x1878 mit HDR bei 60 Bildern pro Sekunde.
+- 3D-Spiele: MetalQuake in HDR auf einem 4K-Bildschirm mit etwa 100 Bildern pro Sekunde.
+- Mesh- und Object-Shader, von der CPU kodierte Indirect Command Buffer, Occlusion Queries, Raster Order Groups, Placement Heaps
+  für Buffer, BC-komprimierte Texturen und GPU-Zeitstempel.
 - WebGL in Safari und Chrome (der sandboxed GPU-Prozess von Safari darf das Bundle laden, dank `rdna4-webkitgpu`, standardmäßig
   aktiv).
 - `tools/metal/m1/mtlprobe.m` prüft das (`mtlprobe all`).
@@ -148,13 +152,13 @@ mit dem Renderer von Tahoe 26.6.2 (der Kext patcht ihn beim Laden).
 
 ### Vulkan
 
-- **Über MoltenVK** auf Metal: Vulkan-Apps und -Spiele laufen wie auf jedem Mac (vkQuake in 3840x2160, etwa 44 Bilder pro
+- **Über MoltenVK** auf Metal: Vulkan-Apps und -Spiele laufen wie auf jedem Mac (vkQuake in 3840x2160, etwa 82 Bilder pro
   Sekunde). Das eigene Metal-Device des Treibers hat Metal-Argument-Buffer, daher läuft MoltenVK unverändert darauf; auf Apples
   paravirtuellem Treiber (dem sie fehlen) schaltet `userspace/moltenvk/install.sh` (einmal pro Benutzer) sie ab.
-- **RADV**, der Vulkan-Treiber von Mesa, gebaut für macOS (`make mesa`, `userspace/vulkan/`): Vulkan auf der Karte ohne
-  Metal, in Fenstern (`VK_EXT_metal_surface`), bis zu drei Programme gleichzeitig. Programme, die den Loader von Khronos nutzen, finden ihn
+- **RADV**, der Vulkan-Treiber von Mesa, gebaut für macOS (`make mesa`, `userspace/vulkan/`): Vulkan auf der Karte ohne Metal, in
+  Fenstern (`VK_EXT_metal_surface`), bis zu sechs Programme gleichzeitig. Programme, die den Loader von Khronos nutzen, finden ihn
   über das Manifest im Treiber-Bundle (siehe unten); `userspace/vulkan/radv-app.sh` erstellt aus einer gegen MoltenVK gebauten App
-  eine Kopie, die auf RADV läuft (vkQuake in 3840x2160, etwa 84 Bilder pro Sekunde).
+  eine Kopie, die auf RADV läuft (vkQuake in 3840x2160, etwa 87 Bilder pro Sekunde).
 
 ### Video
 
@@ -189,18 +193,16 @@ sysctl debug.rdna4_n48nmes=1` (oder `rdna4-n48nmes`) gibt Vulkan-Apps stattdesse
 
 ### Compute
 
-`rdna4-run` und `librdna4` führen gfx1201-Kernels (so, wie clang sie baut) auf der Karte aus, aus Programmen, die als root laufen: Buffer
-im VRAM, DMA-Transfers, ein 3D-Dispatch, jeder Client in einem eigenen Adressraum. SGEMM mit 10-12 TFLOPS, die Matrix-Einheiten
-(WMMA) mit 53 TFLOPS in FP16. Siehe *Compute-Laufzeit* weiter unten.
+`rdna4-run` und `librdna4` führen gfx1201-Kernels (so, wie clang sie baut) auf der Karte aus, aus Programmen, die als root laufen:
+Buffer im VRAM, DMA-Transfers, ein 3D-Dispatch, jeder Client in einem eigenen Adressraum. SGEMM mit 10-12 TFLOPS, die
+Matrix-Einheiten (WMMA) mit 99 TFLOPS in FP16. Siehe *Compute-Laufzeit* weiter unten.
 
 ### Maschinelles Lernen (MLX)
 
 **Experimentell, seit 0.5.10.** Apples [MLX](https://github.com/ml-explore/mlx), für x86_64 mit eingeschaltetem Metal-Backend
-gebaut (eine Zeile in seiner `CMakeLists.txt`), läuft auf dem Metal-Gerät des Treibers: elementweise Mathematik, Reduktionen,
-Softmax, Sortieren, RMS-Norm, RoPE, Matrixmultiplikation und Scaled Dot-Product Attention stimmen alle mit MLX auf der CPU
-überein (`test/mlx-ops.cpp`). Matrixmultiplikationen nutzen vorerst SIMD-Group-Shuffles statt der Matrix-Einheiten der Karte und
-sind daher langsam (etwa 0,6 TFLOPS in FP32); wiederholte 4096x4096-Multiplikationen können die Karte bis zu einem Neustart
-hängen lassen (wird untersucht). Die Zufallszahlen von MLX (`mx.random`) werden noch nicht übersetzt.
+gebaut (eine Zeile in seiner `CMakeLists.txt`), läuft auf dem Metal-Gerät des Treibers. Alle 72 Operationen, die
+`test/mlx-ops.cpp` prüft, liefern die richtigen Ergebnisse, und Zufallszahlen (`mx.random`) funktionieren. Eine
+4096x4096-Matrixmultiplikation läuft mit etwa 14 TFLOPS in FP32 und, auf den Matrixeinheiten der Karte, mit 66 TFLOPS in FP16.
 
 ### Energieverwaltung
 
@@ -238,7 +240,7 @@ aus `userspace/gadget`. Sie benötigt macOS 13 oder neuer.
   unter Wine, Anti-Lag und Anti-Lag 2.
 - **Fans**: die eigene Lüfterkurve der Karte oder eine benutzerdefinierte mit fünf Punkten, und ob der Lüfter stillsteht, wenn die Karte kühl ist (Zero RPM).
 - **Andere GPU-Plug-ins**: Die SMC-Schlüssel eines VirtualSMC-GPU-Plug-ins (`TGDD`, `TG0P`, ...) werden angezeigt, wo eines vorhanden ist.
-- **Sprachen** (ab dem nächsten Release): Die App folgt der Sprache von macOS, in denselben 18 Sprachen wie diese README.
+- **Sprachen**: Die App folgt der Sprache von macOS, in denselben 18 Sprachen wie diese README.
 
 ## Installation
 
@@ -368,7 +370,8 @@ von dem Metal einen Treiber von Drittanbietern lädt:
 | `MacOS/AMDRadeonRDNA4MTLDriver` | der Metal-Treiber; der Kext nennt ihn Metal (`MetalPluginName`) |
 | `Frameworks/AMDRadeonRDNA4.framework` | `librdna4`, der Runtime-Client des Kexts, mit seinen Headern und der Kext-ABI, für die er gebaut wurde |
 | `Frameworks/libvulkan_radeon.dylib` | RADV; `Resources/radeon_icd.json` ist sein Manifest für den Vulkan-Loader von Khronos |
-| `Helpers/` | der Shader-Übersetzer `air2amdgpu`, `rdna4-run`, `rdna4-iop`, `rdna4-logd` |
+| `Helpers/` | der Shader-Übersetzer `air2amdgpu`, `rdna4-run`, `rdna4-iop`, `rdna4-logd`, `rdna4-fan-apply` |
+| `PlugIns/RDNA4VideoDecoders.bundle` | die Videodecoder, die VideoToolbox lädt |
 
 Alles bleibt innerhalb des Bundles: Die Sandbox von WindowServer erlaubt ihm nicht, Bibliotheken aus `/Library/Frameworks` zu mappen. Metal
 lädt ein Bundle aus `/Library/GPUBundles` nur bei deaktiviertem Dateisystemschutz von SIP (`csr-active-config` Bit 1). Kext
@@ -463,7 +466,7 @@ dessen Boot-NDRV, der einen einzigen Modus kennt und nichts über den Monitor we
 5. **Compute** (`src/compute.cpp`, `src/runtime.cpp`): Der PSP lädt die Firmware, danach kommen die SMU, die Grafik- und
    Compute-Engines, die Copy-Engines und die Seitentabellen der GPU hoch.
 6. **Metal** (`make PVGPU=1`): Standardmäßig veröffentlicht der Kext seinen eigenen Accelerator (`src/rdna4accel.cpp`,
-   `src/ioaccel_thunks.cpp`) und nennt Metal sein Metal-Treiber-Bundle, und WindowServer und Apps laufen darauf, wobei der
+   `src/ioaccel_thunks.S`) und nennt Metal sein Metal-Treiber-Bundle, und WindowServer und Apps laufen darauf, wobei der
    Command-Stream über die Laufzeit des Kexts eingereicht wird (`src/n48nkext.cpp`) und Shader von
    `air2amdgpu` aus AIR übersetzt werden. Mit `rdna4-accel=0 rdna4-pvgpu=1` spielt der Kext stattdessen den Host für Apples `AppleParavirtGPU`
    (`src/pvgpu.cpp`) und führt dessen Command-Stream auf der Karte aus. In beiden Fällen gibt die Display-Engine der Karte
@@ -499,8 +502,8 @@ rdna4_read(&gpu, &c, 0, host, n * 4);
 rdna4_close(&gpu);
 ```
 
-Kernels erhalten ihre Kernargs und bis zu 64 KiB LDS pro Workgroup; Kernels, die Scratch-Speicher oder Dispatch- und Queue-
-Pointer brauchen, werden beim Laden abgelehnt, mit dem Grund im Kernel-Log.
+Kernels erhalten ihre Kernargs, bis zu 64 KiB LDS pro Workgroup und bis zu 16 KiB Scratch-Speicher pro Lane; Kernels, die
+Dispatch- oder Queue-Pointer verlangen, werden beim Laden abgelehnt, mit dem Grund im Kernel-Log.
 
 ## Bauen
 
@@ -556,15 +559,13 @@ paravirtuellen GPU stehen in `docs/m0-pvgpu.md` und `docs/m1-stream.md`, die zum
 - Unter Tahoe geht ein Display, das beim Boot nicht angeschlossen war, nicht an, wenn es später angesteckt wird: Dann ist ein
   Neustart mit angeschlossenem Display nötig. (`rdna4-accelbare=0` zeigt WindowServer die unbenutzten Anschlüsse wie vor Tahoe, wo das funktioniert; unter
   Tahoe nicht ausprobiert.)
-- Einige schnelle DisplayPort-Modi werden abgelehnt, und das Display bleibt bei einem langsameren: Ohne DSC braucht das Boot-Display ein
-  Timing aus der eigenen Tabelle des Kexts. Auf ein Issue mit dem Namen des Monitors und den `modes:`-Zeilen aus dem Log hin wird der Modus
-  ergänzt (wie in den Issues #107, #127 und #132).
+- Schnelle DisplayPort-Modi ohne DSC werden nur für einen Boot-Bildschirm am ersten DisplayPort-Anschluss der Karte berechnet, bis
+  3840x2160. An anderen Anschlüssen und bei breiteren Modi bleibt der Bildschirm bei einem langsameren Modus, wenn die Tabelle des
+  Kexts das Timing nicht enthält. Ein Issue mit dem Namen des Monitors und den `modes:`-Zeilen des Logs genügt, damit es
+  aufgenommen wird.
 - Display Stream Compression (DSC, für Modi wie 3840x2160 mit 120, 144 und 240 Hz) funktioniert nur auf dem DisplayPort-Boot-Display,
   am ersten DisplayPort-Anschluss der Karte, mit der OpenCore-Konsole in der Größe des Modus selbst. 4K mit 240 Hz kann neben einem zweiten
   Display fehlen. DSC funktioniert nicht auf einem zweiten Display.
-- Ein DisplayPort-Boot-Display, das den Strom verliert und nicht nur sein Kabel, bleibt bis einschließlich 0.5.11
-  schwarz, bis sein Anzeigemodus geändert wird (für die nächste Version behoben). Auf einem Samsung Odyssey G70D wirkt
-  HDR bei 144 Hz danach ausgewaschen, bis das Display geschlafen hat und wieder aufgewacht ist.
 - Modi, die größer als die OpenCore-Konsole sind, funktionieren auf einem DisplayPort-Boot-Display nur, wenn es das einzige angeschlossene
   Display ist. Ein HDMI-Boot-Display bleibt bei der Größe der Konsole, außer bei einem 4K-Monitor hinter einem passiven DP++-Adapter. Steht
   `Resolution` in OpenCore auf `Max`, tritt beides nicht auf.
@@ -572,15 +573,15 @@ paravirtuellen GPU stehen in `docs/m0-pvgpu.md` und `docs/m1-stream.md`, die zum
 - Kein HDMI 2.1 (FRL): HDMI endet bei 600 MHz, also 3840x2160 mit 60 Hz.
 - HDR läuft nur auf einem DisplayPort-Boot-Display, dessen EDID HDR10 unterstützt, und die Mastering-Daten bleiben dem Monitor überlassen.
 - Kein Audio über HDMI.
-- Auf einem HDR-Display kann eine unter „Displays“ gewählte feste Bildwiederholrate nach einem Neustart wieder als „Variabel“ erscheinen (Issue #52).
 
 ### Grafik, Compute und Video
 
-- Metal hat keine Tessellation, keine Indirect Command Buffer und keine Placement-Heaps. Occlusion-Queries antworten immer „sichtbar“, sodass
-  Occlusion Culling alles zeichnet.
-- Im paravirtuellen Modus (`rdna4-accel=0 rdna4-pvgpu=1`) gibt es kein Raytracing, keine Metal-Heaps, Argument-Buffer oder Indirect
-  Command Buffer und höchstens 16 Texturen pro Stufe, daher läuft Chromes WebGL nicht. Der native Treiber (der Standard) hat all das außer
-  Indirect Command Buffern.
+- Metal hat keine Tessellation. Ebenfalls abgelehnt werden: Befehle, die ein Shader in einen Indirect Command Buffer kodiert,
+  Texturen in Placement Heaps, Kopien und Resolves von Multisample-Tiefe sowie Vertex Amplification in Mesh-Shadern. Mit einem
+  Object-Shader oder einem indirekten Grid lässt jeder Mesh-Draw die CPU auf die Karte warten.
+- Im paravirtuellen Modus (`rdna4-accel=0 rdna4-pvgpu=1`) gibt es kein Raytracing, keine Metal-Heaps, Argument-Buffer oder
+  Indirect Command Buffer und höchstens 16 Texturen pro Stufe, daher läuft Chromes WebGL nicht. Der native Treiber (der Standard)
+  hat all das.
 - OpenGL auf der Karte braucht den Renderer von Tahoe 26.6.2; unter anderen Tahoe-Versionen läuft OpenGL in Software.
 - Ein bereits laufender Frame lässt sich nicht unterbrechen: Die Karte wechselt nur zwischen Jobs von der Grafikarbeit einer App zu der einer anderen,
   daher kann ein forderndes Spiel den Desktop ruckeln lassen. Ein Draw, der hängt, erfordert einen Neustart.
@@ -588,19 +589,19 @@ paravirtuellen GPU stehen in `docs/m0-pvgpu.md` und `docs/m1-stream.md`, die zum
 - Bei Video in Browsern können Frames ausfallen, beobachtet mit einem einzelnen Display (Issue #112); `rdna4-headvbl=1` half dem Melder.
 - Ein VP9- oder AV1-Stream, der seine Größe zwischen Keyframes ändert (Referenzskalierung), wird nicht dekodiert, ebenso wenig
   Super-Resolution bei AV1. Einem Größenwechsel an einem Keyframe wird gefolgt.
-- MLX: Wiederholte 4096x4096-Matrixmultiplikationen können die Karte bis zu einem Neustart hängen lassen, und `mx.random` wird nicht übersetzt.
-- HDCP: Geschützte Inhalte (Käufe und Leihen in der Apple TV App, DRM-Streams in Safari) werden nicht abgespielt. `rdna4-hdcp=1` führt
-  die Handshakes für HDCP 1.4 und 2.2 testweise über DisplayPort aus (`debug.rdna4_hdcp`,
-  [docs/hdcp-plan.md](../hdcp-plan.md)); bis einschließlich 0.5.11 meldete der Link keine Verschlüsselung. FairPlay würde die eigene
-  Video-Dekodierung des Treibers ohnehin kaum akzeptieren (Issue #109).
+- HDCP: Geschützte Inhalte (Käufe und Leihen in der Apple TV App, DRM-Streams in Safari) werden nicht abgespielt. `rdna4-hdcp=1`
+  führt die Handshakes für HDCP 1.4 und 2.2 testweise über DisplayPort aus (`debug.rdna4_hdcp`,
+  [docs/hdcp-plan.md](../hdcp-plan.md)); der Link ist dann verschlüsselt. FairPlay würde die eigene Video-Dekodierung des Treibers
+  ohnehin kaum akzeptieren (Issue #109).
 
 ### Rechner und Karten
 
 - Die Karte muss das primäre Display der Firmware ansteuern. Ist eine andere GPU primär (zum Beispiel eine Intel-iGPU), starten
   Compute und Metal des Treibers nicht.
-- Der Speichertakt bleibt auf seiner höchsten Stufe, was im Leerlauf Strom kostet, solange ein anderes Display als das Boot-Display mit
-  4K läuft, solange der Modus des Boot-Displays über 600 MHz liegt (4K mit 144 Hz), und in Modi, deren vertikale Austastlücke kürzer als
-  600 µs ist (die meisten hohen Bildwiederholraten und viele 60-Hz-Modi mit Reduced Blanking).
+- Der Speichertakt bleibt auf seiner höchsten Stufe, was im Leerlauf Strom kostet, solange ein anderes Display als das
+  Boot-Display mit 4K läuft, solange der Modus des Boot-Displays über 600 MHz liegt (4K mit 144 Hz), und in Modi, deren vertikale
+  Austastlücke kürzer als 600 µs ist (die meisten hohen Bildwiederholraten und viele 60-Hz-Modi mit Reduced Blanking). Während die
+  Bildschirme schlafen, wird er freigegeben.
 - Die Navi-44-Karten (RX 9060 XT, RX 9060) liefen bisher nur auf Rechnern von Nutzern. Auf einem davon bleibt WindowServer stehen, während es
   die Displays einrichtet (Issue #42).
 - Auf einer RX 9070 GRE unter Sequoia 15.8.3 beendet sich Weather.app beim Öffnen (Issue #108).
