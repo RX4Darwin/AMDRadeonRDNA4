@@ -9754,6 +9754,23 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 - (void)useHeaps:(const id<MTLHeap> __unsafe_unretained[])heaps count:(NSUInteger)count { }
 - (void)useHeaps:(const id<MTLHeap> __unsafe_unretained[])heaps count:(NSUInteger)count stages:(MTLRenderStages)stages { }
 
+// A parallel encoder's parts draw into the pass's stand-ins, which the pass copies back once they have: a part's pass has the first layer's,
+// so that it makes none of its own, then the part takes all of them
+- (void)standInsInto:(MTLRenderPassDescriptor *)parts
+{
+	if (_depthOf)
+		parts.depthAttachment.texture = _depth, parts.depthAttachment.level = parts.depthAttachment.slice = 0;
+	if (_stencilOf)
+		parts.stencilAttachment.texture = _stencil, parts.stencilAttachment.level = parts.stencilAttachment.slice = 0;
+}
+- (void)takeStandInsOf:(RDNA4MTLRenderEncoder *)whole
+{
+	if (whole->_depthOf)
+		_depth = whole->_depth, _depthLayers = whole->_depthLayers;
+	if (whole->_stencilOf)
+		_stencil = whole->_stencil, _stencilLayers = whole->_stencilLayers;
+}
+
 // A texture of one level for a level of several, with what is there if the pass loads it; nil: no memory
 - (NSArray<RDNA4MTLTexture *> *)oneLevelOf:(NSArray<RDNA4MTLTexture *> *)layers stencil:(BOOL)stencil load:(BOOL)load
 {
@@ -13521,6 +13538,212 @@ static int64_t earlyBacklog(void)
 }
 
 RDNA4_ANSWER_MISSING
+@end
+
+// ---- parallel render encoders
+//
+// One pass whose draws several encoders record, each on a thread of its own; they run in the order the encoders were made in. The pass is
+// an ordinary render encoder, made first and ended last: it clears once and resolves once, whatever is drawn between. The others are render
+// encoders of the same attachments, loaded and stored, and record into a RDNA4MTLPassPart: steps and set*Bytes memory of its own, put into
+// the command buffer in that order at the end. The rest of what encoding writes in a command buffer goes through to the pass's own: hold:,
+// uses: and mayWrite: are made for several threads, the others are locked here. Textures, buffers and pipelines are shared as they are
+// between command buffers encoded at the same time. The ring's pages, barriers and scratch are the work queue's, which gets one list.
+
+@interface RDNA4MTLPassPart : RDNA4MTLCommandBuffer
+@property (atomic) BOOL ended;            // its encoder is
+@property (nonatomic) BOOL waitsForDraws; // its encoder waits for a fence: the pass does
+- (instancetype)initWithPassOf:(RDNA4MTLCommandBuffer *)commandBuffer;
+- (void)joined;
+@end
+
+@implementation RDNA4MTLPassPart {
+	RDNA4MTLCommandBuffer *_encoding;                  // the pass's, kept until `joined`: from then on that one keeps this
+	__unsafe_unretained RDNA4MTLCommandBuffer *_whole;   // the same
+}
+- (instancetype)initWithPassOf:(RDNA4MTLCommandBuffer *)commandBuffer
+{
+	if ((self = [super initWithQueue:(RDNA4MTLCommandQueue *)commandBuffer.commandQueue]))
+		_whole = _encoding = commandBuffer;
+	return self;
+}
+- (void)joined { _encoding = nil; }
+- (void)hold:(__unsafe_unretained id)object { [_whole hold:object]; }
+- (void)uses:(__unsafe_unretained id<MTLResource>)resource { [_whole uses:resource]; }
+- (void)mayWrite:(id)resource { [_whole mayWrite:resource]; }
+- (void)writesTo:(id<MTLTexture>)texture
+{
+	@synchronized(_whole) {
+		[_whole writesTo:texture];
+	}
+}
+- (NSArray<RDNA4MTLTexture *> *)refreshShadows:(NSArray<RDNA4MTLTexture *> *)shadowed
+{
+	if (!shadowed)
+		return nil;
+	@synchronized(_whole) {
+		return [_whole refreshShadows:shadowed];
+	}
+}
+- (void)recordStagedVramError:(NSError *)error
+{
+	@synchronized(_whole) {
+		[_whole recordStagedVramError:error];
+	}
+}
+- (void)replays:(RDNA4MTLIndirectCommandBuffer *)commands range:(NSRange)range   // (the commit looks through the pass's)
+{
+	@synchronized(_whole) {
+		[_whole replays:commands range:range];
+	}
+}
+- (void)waitForDrawsAt:(NSUInteger)step { _waitsForDraws = YES; }
+// (work queue) its steps', once they run as the command buffer's
+- (BOOL)refreshLate:(NSArray<RDNA4MTLTexture *> *)late { return [_whole refreshLate:late]; }
+- (void)drewInto:(RDNA4MTLTexture *)target { [_whole drewInto:target]; }
+@end
+
+@implementation RDNA4MTLCommandBuffer (Parts)
+// The steps recorded into `part` behind those here, and it kept with them
+- (void)join:(RDNA4MTLPassPart *)part
+{
+	RDNA4MTLCommandBuffer *p = part;
+	const NSUInteger at = _ops.count;
+	[p->_draws enumerateRangesUsingBlock:^(NSRange r, BOOL *stop) {
+		[self->_draws addIndexesInRange:NSMakeRange(at + r.location, r.length)];
+	}];
+	[_ops addObjectsFromArray:p->_ops];
+	if (p->_stagedChunks.count)
+		[_stagedChunks ?: (_stagedChunks = [NSMutableArray array]) addObjectsFromArray:p->_stagedChunks];
+	_samples.insert(_samples.end(), p->_samples.begin(), p->_samples.end());   // (samplesLost)
+	p->_ops = nil, p->_draws = nil, p->_stagedChunks = nil;
+	[self hold:part];
+	[part joined];
+}
+@end
+
+@interface RDNA4MTLPartEncoder : RDNA4MTLRenderEncoder
+- (instancetype)initWithPart:(RDNA4MTLPassPart *)part of:(RDNA4MTLRenderEncoder *)whole pass:(MTLRenderPassDescriptor *)pass;
+@end
+
+@implementation RDNA4MTLPartEncoder {
+	RDNA4MTLPassPart *_part;
+}
+- (instancetype)initWithPart:(RDNA4MTLPassPart *)part of:(RDNA4MTLRenderEncoder *)whole pass:(MTLRenderPassDescriptor *)pass
+{
+	if ((self = [super initWithCommandBuffer:part pass:pass])) {
+		_part = part;
+		[self takeStandInsOf:whole];
+	}
+	return self;
+}
+// The store actions are the pass's (Metal takes them from the parallel encoder alone)
+- (void)setColorStoreAction:(MTLStoreAction)action atIndex:(NSUInteger)i { }
+- (void)setDepthStoreAction:(MTLStoreAction)action { }
+- (void)setStencilStoreAction:(MTLStoreAction)action { }
+- (void)endEncoding
+{
+	[super endEncoding];
+	_part.ended = YES;
+}
+@end
+
+@interface RDNA4MTLParallelRenderEncoder : NSObject <MTLParallelRenderCommandEncoder>
+- (instancetype)initWithCommandBuffer:(RDNA4MTLCommandBuffer *)commandBuffer pass:(MTLRenderPassDescriptor *)pass;
+@end
+
+@implementation RDNA4MTLParallelRenderEncoder {
+	RDNA4MTLCommandBuffer *_commandBuffer;
+	NSUInteger _firstStep;
+	RDNA4MTLRenderEncoder *_pass;           // its clears, store actions and resolves; no draws
+	MTLRenderPassDescriptor *_partPass;     // what each encoder is made with
+	NSMutableArray<RDNA4MTLPassPart *> *_parts;   // in the order made; nil: ended
+}
+@synthesize label;
+
+- (instancetype)initWithCommandBuffer:(RDNA4MTLCommandBuffer *)commandBuffer pass:(MTLRenderPassDescriptor *)pass
+{
+	if (!(self = [super init]))
+		return nil;
+	_commandBuffer = commandBuffer;
+	_firstStep = commandBuffer.steps;
+	_partPass = [pass copy];
+	_pass = [[RDNA4MTLRenderEncoder alloc] initWithCommandBuffer:commandBuffer pass:pass];
+	[_pass standInsInto:_partPass];
+	_parts = [NSMutableArray array];
+	NSMutableArray<MTLRenderPassAttachmentDescriptor *> *attachments = [NSMutableArray arrayWithObjects:_partPass.depthAttachment, _partPass.stencilAttachment, nil];
+	for (NSUInteger i = 0; i < 8; i++)
+		if (_partPass.colorAttachments[i].texture)
+			[attachments addObject:_partPass.colorAttachments[i]];
+	for (MTLRenderPassAttachmentDescriptor *a in attachments)
+		a.loadAction = MTLLoadActionLoad, a.storeAction = MTLStoreActionStore, a.resolveTexture = nil;
+	for (NSUInteger i = 0; i < 4; i++)   // (counters are sampled at the pass's ends, not at each encoder's)
+		if (_partPass.sampleBufferAttachments[i].sampleBuffer)
+			_partPass.sampleBufferAttachments[i].sampleBuffer = nil;
+	return self;
+}
+
+- (id<MTLDevice>)device { return _commandBuffer.device; }
+
+- (id<MTLRenderCommandEncoder>)renderCommandEncoder
+{
+	@synchronized(self) {
+		if (!_parts) {
+			RLOG(@"RDNA4MTL: a parallel render encoder asked for an encoder after its end: none");
+			return nil;
+		}
+		RDNA4MTLPassPart *part = [[RDNA4MTLPassPart alloc] initWithPassOf:_commandBuffer];
+		[_parts addObject:part];
+		return [[RDNA4MTLPartEncoder alloc] initWithPart:part of:_pass pass:_partPass];
+	}
+}
+
+- (void)setColorStoreAction:(MTLStoreAction)action atIndex:(NSUInteger)i { [_pass setColorStoreAction:action atIndex:i]; }
+- (void)setDepthStoreAction:(MTLStoreAction)action { [_pass setDepthStoreAction:action]; }
+- (void)setStencilStoreAction:(MTLStoreAction)action { [_pass setStencilStoreAction:action]; }
+- (void)setColorStoreActionOptions:(MTLStoreActionOptions)options atIndex:(NSUInteger)i { }   // (custom sample positions of depth: none)
+- (void)setDepthStoreActionOptions:(MTLStoreActionOptions)options { }
+- (void)setStencilStoreActionOptions:(MTLStoreActionOptions)options { }
+
+// Metal wants every encoder ended first and stops the program otherwise. Here one that is not may still be recording on another thread: the
+// command buffer fails, with none of its draws.
+- (void)endEncoding
+{
+	NSArray<RDNA4MTLPassPart *> *parts;
+	@synchronized(self) {
+		parts = _parts;
+		_parts = nil;
+	}
+	if (!parts)
+		return;
+	BOOL waits = NO;
+	for (RDNA4MTLPassPart *part in parts) {
+		if (!part.ended) {
+			[_commandBuffer recordDraw:^NSError * { return rdna4Error(@"a parallel render encoder ended before one of its encoders", 0); }];
+			continue;
+		}
+		[_commandBuffer join:part];
+		waits |= part.waitsForDraws;
+	}
+	if (waits)
+		[_commandBuffer waitForDrawsAt:_firstStep];
+	[_pass endEncoding];
+}
+
+- (void)insertDebugSignpost:(NSString *)name { }
+- (void)pushDebugGroup:(NSString *)name { }
+- (void)popDebugGroup { }
+
+RDNA4_ANSWER_MISSING
+@end
+
+@implementation RDNA4MTLCommandBuffer (Parallel)
+- (id<MTLParallelRenderCommandEncoder>)parallelRenderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)pass
+{
+	if (!pass)
+		return nil;
+	[self renderSamples:pass];   // (before the pass's clears; its end's by the pass's endEncoding)
+	return [[RDNA4MTLParallelRenderEncoder alloc] initWithCommandBuffer:self pass:pass];
+}
 @end
 
 @implementation RDNA4MTLCommandQueue {
