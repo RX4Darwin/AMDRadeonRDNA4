@@ -6182,10 +6182,10 @@ enum { kMaxBufferIndex = 31, kTableBuffers = 31 };   // a stage's table holds bu
 // then per value between the stages {u32 name hash, u32 flags: bit 0 flat, bit 1 the point's coordinate}, then {"TXRD", u32 bit n: texture n
 // is used} (older translations have none: all used), and {"POSM", u32 attribute, u32 buffer} for a vertex shader whose position is that buffer's
 // float4x4 times that attribute, {"MRTS", u32 attachment bits} for a fragment shader that exports each to its own target, {"ARGR", u32 bytes,
-// the arguments as text} (reflection), and last {"SCRT", u32 its bytes of scratch a lane} for a shader that uses scratch (older translations
-// have none: drawn as if it fits the ring).
+// the arguments as text} (reflection), {"SCRT", u32 its bytes of scratch a lane} for a shader that uses scratch (older translations
+// have none: drawn as if it fits the ring), and last {"ROGS", u32 the code's dword} for a fragment shader with raster order groups.
 enum { kRgfxMagic = 0x58464752u, kHead = 8, kTxrd = 0x44525854u, kTxwr = 0x52575854u, kPosm = 0x4d534f50u, kScrt = 0x54524353u,
-       kMrts = 0x5354524du, kArgr = 0x52475241u };
+       kMrts = 0x5354524du, kArgr = 0x52475241u, kRogs = 0x53474f52u };
 
 @interface RDNA4MTLRenderPipeline : NSObject <MTLRenderPipelineState>
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLRenderPipelineDescriptor *)descriptor error:(NSError **)error;
@@ -6206,6 +6206,8 @@ enum { kRgfxMagic = 0x58464752u, kHead = 8, kTxrd = 0x44525854u, kTxwr = 0x52575
 @property (readonly, direct) BOOL exportsNothing;       // the fragment code has no export instruction (drawn as a shader without a colour)
 // the colour attachments (0..n-1, as bits) the fragment code exports to their own targets (its blob's MRTS record); 0: to target 0 only
 @property (readonly, direct) uint32_t mrtExports;
+// the fragment function has raster order groups (its blob's ROGS record): run once a pixel and primitive, overlapping ones in their order
+@property (readonly, direct) BOOL rasterOrdered;
 @property (readonly, direct) uint32_t halfExports;      // bit n: the code's colour export n is four halves, not floats (pvdraw.hpp colourExport)
 @property (readonly, direct) BOOL alphaToCoverage;      // alphaToCoverageEnabled: fragments of alpha below 0.5 discarded (RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE)
 @property (readonly, direct) uint64_t code;             // GPU address of the VS
@@ -7135,6 +7137,8 @@ static void heldIdle(RDNA4MTLDevice *device)
 	MTLPixelFormat _formats[8];
 	uint32_t _textures[2], _posm[2];   // _posm: 0 or 1 + the attribute, the buffer
 	uint32_t _scratchBytes;
+	BOOL _rasterOrdered;
+	uint32_t _waitAt;                  // the dword of the fragment code that is its s_wait_event
 	NSString *_arguments[2];           // (argumentsOf:)
 }
 
@@ -7361,7 +7365,9 @@ static BOOL integerFormat(MTLPixelFormat f)
 			next += 2 + next[1] / 4;
 		}
 		if (next && (const uint8_t *)(next + 2) <= end && next[0] == kScrt)
-			_scratchBytes = MAX(_scratchBytes, next[1]);
+			_scratchBytes = MAX(_scratchBytes, next[1]), next += 2;
+		if (k && next && (const uint8_t *)(next + 2) <= end && next[0] == kRogs)
+			_rasterOrdered = YES, _waitAt = next[1];
 	}
 	// A fragment function whose colour LLVM left out entirely (Core Animation's TkfhBvcmA2Xh_IsrcM1 is s_endpgm alone) has no export, while its
 	// header says it has a colour: drawn with a colour format the hardware waits for an export forever (WindowServer's gfx ring hung,
@@ -7369,6 +7375,9 @@ static BOOL integerFormat(MTLPixelFormat f)
 	_exportsNothing = YES;
 	for (uint32_t i = 0; i < ps[2] / 4 && _exportsNothing; i++)
 		_exportsNothing = (ps[kHead + i] >> 26) != 0x3e;
+	// Raster order groups: without an export a wave would never let the ones that wait for it go on (the translator always makes one)
+	if (_rasterOrdered && (_exportsNothing || _waitAt >= ps[2] / 4 || ps[kHead + _waitAt] != RDNA4_MTLC_WAIT_EVENT))
+		return rdna4Error([NSString stringWithFormat:@"%@: raster order groups without an export or a wait", _names], 0);
 	_outs = vs[7] & 0xffff;
 	_ins = ps[7] & 0xffff;
 	// input k reads the vertex output with its name (SPI_PS_INPUT_CNTL_k OFFSET, FLAT_SHADE), as the PV host's runDraw
@@ -7406,6 +7415,8 @@ static BOOL integerFormat(MTLPixelFormat f)
 		code[i] = 0xbf9f0000u;
 	memcpy(code, vs + kHead, vs[2]);
 	memcpy((uint8_t *)code + _psAt, ps + kHead, ps[2]);
+	if (_rasterOrdered)
+		code[_psAt / 4 + _waitAt] |= RDNA4_MTLC_WAIT_EXPORT_READY;
 	const uint64_t rings = _device.gfxRings;
 	for (uint32_t i = 0; _outs && i < _psAt / 4; i++)
 		code[i] = code[i] == 0xc01a0001u ? (uint32_t)rings
@@ -7436,6 +7447,7 @@ static BOOL integerFormat(MTLPixelFormat f)
 
 - (BOOL)broken { return _broken; }
 - (uint32_t)scratchBytes { return _scratchBytes; }
+- (BOOL)rasterOrdered { return _rasterOrdered; }
 - (const uint32_t *)vs { return _words[0]; }
 - (const uint32_t *)ps { return _words[1]; }
 - (const uint32_t *)inputCntl { return _cntl; }
@@ -9494,6 +9506,10 @@ template <typename T> struct StepPool {
 					together = step->reads[j].texture.root != t.root;
 				beside.at[k] = t;
 			}
+			// ponytail: refused, as a draw a target would run its reads and writes once for each; the translator told to export them all
+			// (RDNA4_AIR2AMDGPU_MRT, OpenGL's pipelines only so far) when a shader like that shows
+			if (pipeline.rasterOrdered && more.count && !together)
+				return rdna4Error([NSString stringWithFormat:@"%@: raster order groups with several colour attachments", pipeline.names], 0);
 			for (NSUInteger i = 0; i < more.count && together && !why; i++)
 				why = [moreTargets[i].held sync];
 			if (why)
@@ -14774,7 +14790,10 @@ enum { kCopyLayouts = 2 * kSlots };
 	// KILL_ENABLE: any fragment shader may discard (discard_fragment, alpha to coverage, a cut-out shadow caster); without it the depth
 	// block wrote the depth of fragments the shader then discarded (early Z): Daggerfall Unity's billboards white, their light falling on
 	// the depth of their transparent texels (2026-11-22)
-	const uint32_t dbShader = (noColour ? 0x600u : 0x10u) | 0x40u;
+	// Raster order groups: PRIMITIVE_ORDERED_PIXEL_SHADER, waves that cover the same pixel in primitive order (the shader's s_wait_event), and
+	// OVERRIDE_INTRINSIC_RATE_ENABLE with rate 0: overlap by the pixel whatever the samples (RADV's pixel interlock, gfx11+);
+	// EXEC_ON_NOOP: run also when no colour is written (a write mask of none)
+	const uint32_t dbShader = (noColour ? 0x600u : 0x10u) | 0x40u | (p.rasterOrdered ? 1u << 16 | 1u << 25 | 1u << 10 : 0u);
 	// Blending as the PV host's runDraw: the colour pass and, when alpha's equation differs and both are written, an alpha-only pass after it
 	// (the card ignores SEPARATE_ALPHA_BLEND). ponytail: a colour factor reading destination alpha sees the alpha from before the draw.
 	const uint32_t *blend = [p blendOf:d->attachment];
@@ -14810,6 +14829,11 @@ enum { kCopyLayouts = 2 * kSlots };
 		if (two)
 			besideAlpha |= (m & 8) << 4 * k, alphaControl[k] = alpha.control, alphaOpt[k] = alpha.opt;
 	}
+	// SPI_SHADER_COL_FORMAT of a draw without a colour: none, but with raster order groups what its code exports (32_R for the empty export)
+	// unless it exports the depth: with no export memory at all the waits never end (RADV's radv_needs_null_export_workaround: a hang)
+	const uint32_t emptyFormat = noColour && p.rasterOrdered && !depthOut ? (ps[7] >> 31 ? 1u : exportFormat) : 0u;
+	if (p.rasterOrdered && (split || besideAlpha))   // the alpha pass would run its reads and writes again
+		return rdna4Error([NSString stringWithFormat:@"%@: raster order groups with different blending for colour and alpha", p.names], 0);
 	const uint32_t sx = d->scissor[0], sy = d->scissor[1], sx2 = MIN(sx + d->scissor[2], (uint32_t)t.width), sy2 = MIN(sy + d->scissor[3], (uint32_t)t.height);
 	if (sx >= sx2 || sy >= sy2)
 		return nil;   // nothing inside the scissor rectangle
@@ -14851,9 +14875,9 @@ enum { kCopyLayouts = 2 * kSlots };
 		{ 0x69, 0x216, dualSource ? 0x00cc0011u : 0x00cc0010u },         // CB_COLOR_CONTROL: ROP3 copy, MODE normal; DISABLE_DUAL_QUAD
 		{ 0x69, 0x214, noColour ? 0u : (split ? mask & 7 : mask) | besideMask },   // CB_TARGET_MASK
 		// SPI_SHADER_COL_FORMAT: every target the code exports to, FP16_ABGR or 32_ABGR (both sources of dual-source blending 32_ABGR)
-		{ 0x69, 0x195, noColour && exports == 1 ? 0u : dualSource ? 0x99u : exportFormat },
+		{ 0x69, 0x195, noColour && exports == 1 ? emptyFormat : dualSource ? 0x99u : exportFormat },
 		{ 0x69, 0x1d5, downconvert }, { 0x69, 0x1d6, epsilon },          // SX_PS_DOWNCONVERT, SX_BLEND_OPT_EPSILON
-		{ 0x69, 0x215, exports > 1 ? 0xffffffffu >> (32 - 4 * exports) : dualSource ? 0xffu : 0xfu },   // CB_SHADER_MASK: the exports' channels
+		{ 0x69, 0x215, emptyFormat ? 0u : exports > 1 ? 0xffffffffu >> (32 - 4 * exports) : dualSource ? 0xffu : 0xfu },   // CB_SHADER_MASK: the exports' channels
 		// DB_SHADER_CONTROL; with the shader's depth Z_EXPORT_ENABLE and LATE_Z (Z_ORDER 0); SPI_SHADER_Z_FORMAT 32_R for it, else ZERO
 		{ 0x69, 0x1b, depthOut ? (dbShader & ~0x30u) | 1u : dbShader },
 		{ 0x69, 0x194, depthOut ? 1u : 0u },
@@ -15410,6 +15434,7 @@ enum { kCopyLayouts = 2 * kSlots };
 - (uint64_t)halfFPConfig { return 0ull; }
 - (uint64_t)iosurfaceReadOnlyTextureAlignmentBytes { return 16ull; }
 - (BOOL)isDepth24Stencil8PixelFormatSupported { return NO; }
+- (BOOL)areRasterOrderGroupsSupported { return YES; }   // buffers and textures ([[color(0)]] has no order within a draw: air2amdgpu.cpp rasterOrdered)
 - (BOOL)isFixedLinePointFillDepthGradientSupported { return YES; }
 - (BOOL)isPlacementHeapSupported { return NO; }
 - (uint64_t)linearTextureAlignmentBytes { return 256ull; }
