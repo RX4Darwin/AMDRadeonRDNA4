@@ -49,6 +49,9 @@ commands and where the results go. Two rules keep it working for both makes and 
 
 ## Releasing
 
+Before a release the build runs on a card: the desktop, the games, and one system sleep (`pmset sleepnow`, wake it, then
+`bash tools/rig/sleep-check.sh`). 0.5.10 went out without the last and did not come back from one.
+
 On `next`, with `VERSION` and `CHANGELOG.md` saying what is being released:
 
 ```bash

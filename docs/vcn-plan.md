@@ -234,4 +234,6 @@ Needs the rig for step 0 on: video files to decode and someone to look at the re
   1.3 ms down, 1.5 ms up, six paused videos went on bit for bit. The socket's power was the same with it on and off: 49.7 and 49.3 W at the
   desktop, 46.9 and 46.6 W with the displays asleep, 40 readings each, four times. The firmware's own dynamic power gating has the blocks
   off already. Not in the driver.
-
+- **System sleep while decoding (2026-12-24, card):** three 4K videos (H.264, VP9, AV1) in three programs, `pmset sleepnow` in the middle: the
+  wake's `stageVcn` brings the engine up, the sessions come back with the saved VRAM, and all three end with the right pictures. Nothing to
+  save or restore beyond that.
