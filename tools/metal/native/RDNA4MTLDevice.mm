@@ -14587,6 +14587,8 @@ static NSError *archiveMiss(MTLComputePipelineDescriptor *d, MTLPipelineOption o
 }
 
 // ---- reflection of a render pipeline's arguments (newRenderPipelineStateWithDescriptor:options:reflection:error:)
+// Metal makes it itself (metalRenderReflection). What follows is for where it cannot: a function of the bundle's own library, a Metal
+// without the private calls.
 // A game binds what its pipelines' reflection lists, by name, and nothing without it: none of its buffers, textures or vertex
 // streams were bound, every draw black (2026-12-04). Made from the translator's ARGR record (the AIR's argument metadata); the classes answer
 // what MTLArgument, MTLStructType, MTLStructMember and MTLArrayType answer (and MTLBinding's).
@@ -14795,12 +14797,13 @@ static NSArray *reflectedArguments(NSString *text, MTLVertexDescriptor *vertices
 	for (NSUInteger i = 0; vertices && i < 31; i++)
 		if (vertices.attributes[i].format != MTLVertexFormatInvalid)
 			[streams addIndex:vertices.attributes[i].bufferIndex];
+	__block NSUInteger stream = 0;   // (Metal numbers them in the order of their indices and lists them first)
 	[streams enumerateIndexesUsingBlock:^(NSUInteger b, BOOL *) {
 		RDNA4Argument *a = [RDNA4Argument new];
-		a.name = [NSString stringWithFormat:@"vertexBuffer.%lu", (unsigned long)b];
+		a.name = [NSString stringWithFormat:@"vertexBuffer.%lu", (unsigned long)stream];
 		a.type = MTLArgumentTypeBuffer, a.index = b, a.isActive = YES, a.arrayLength = 1, a.bufferAlignment = 4;
 		a.bufferDataSize = vertices.layouts[b].stride, a.bufferDataType = MTLDataTypeStruct, a.access = MTLArgumentAccessReadOnly;
-		[args addObject:a];
+		[args insertObject:a atIndex:stream++];
 	}];
 	return args;
 }
@@ -17678,6 +17681,7 @@ static dispatch_queue_t pipelineQueue(void) { return dispatch_get_global_queue(Q
 - (void)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
                            completionHandler:(MTLNewRenderPipelineStateCompletionHandler)handler
 {
+	descriptor = [descriptor copy];   // the caller may reuse its descriptor
 	dispatch_async(pipelineQueue(), ^{
 		NSError *error = nil;
 		id<MTLRenderPipelineState> state = [self newRenderPipelineStateWithDescriptor:descriptor error:&error];
@@ -17687,6 +17691,7 @@ static dispatch_queue_t pipelineQueue(void) { return dispatch_get_global_queue(Q
 - (void)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor options:(MTLPipelineOption)options
                            completionHandler:(MTLNewRenderPipelineStateWithReflectionCompletionHandler)handler
 {
+	descriptor = [descriptor copy];   // the caller may reuse its descriptor
 	dispatch_async(pipelineQueue(), ^{
 		NSError *error = nil;
 		MTLAutoreleasedRenderPipelineReflection reflection = nil;
@@ -17734,6 +17739,45 @@ static id serializedVertexDescriptor(MTLVertexDescriptor *d)   // as Metal seria
 	return [d respondsToSelector:@selector(newSerializedDescriptor)] ? ((id (*)(id, SEL))objc_msgSend)(d, @selector(newSerializedDescriptor)) : nil;
 }
 
+// Metal's own reflection object of a render pipeline, as its device classes make it (private, checked for; nil without it): Metal's compiler
+// gives a function's argument metadata in a request that compiles nothing (reflectionWithFunction:...), and the object reads the pipeline's
+// vertex buffers from the serialized vertex stage. Only when an app asks: a round trip to the compiler service a stage, no shader translated.
+static id metalRenderReflection(RDNA4MTLDevice *device, MTLRenderPipelineDescriptor *descriptor, MTLPipelineOption options)
+{
+	Class c = objc_getClass("MTLRenderPipelineReflectionInternal");
+	SEL init = sel_registerName("initWithVertexData:fragmentData:serializedVertexDescriptor:device:options:flags:");
+	SEL reflect = sel_registerName("reflectionWithFunction:options:sync:completionHandler:");
+	SEL vertexStage = sel_registerName("newSerializedVertexDataWithFlags:options:error:");
+	id compiler = [device compiler];
+	if (![c instancesRespondToSelector:init] || ![compiler respondsToSelector:reflect] || ![descriptor respondsToSelector:vertexStage])
+		return nil;
+	id<MTLFunction> functions[2] = { descriptor.vertexFunction, descriptor.fragmentFunction };
+	NSObject<OS_dispatch_data> *data[2] = {};
+	for (int k = 0; k < 2; k++) {
+		if (!functions[k])
+			continue;
+		if ([(id)functions[k] isKindOfClass:[RDNA4MTLFunction class]])   // (not one of Metal's: the compiler knows nothing of it)
+			return nil;
+		__block NSObject<OS_dispatch_data> *got = nil;
+		NSString *name = functions[k].name;
+		void (^done)(unsigned long long, NSObject<OS_dispatch_data> *, NSString *) =
+			^(unsigned long long status, NSObject<OS_dispatch_data> *d, NSString *why) {
+				if (!status)
+					got = d;
+				else
+					RLOG(@"RDNA4MTL: no reflection of %@: %@", name, why);
+			};
+		((void (*)(id, SEL, id, unsigned long long, BOOL, id))objc_msgSend)(compiler, reflect, functions[k], options, YES, done);
+		if (!(data[k] = got))
+			return nil;
+	}
+	typedef id (*NewVertex)(id, SEL, unsigned long long, unsigned long long, NSError **) __attribute__((ns_returns_retained));
+	NSError *e = nil;
+	id vertex = ((NewVertex)objc_msgSend)(descriptor, vertexStage, 0x1c, options, &e);   // (0x1c: the vertex descriptor with it, as Metal's own)
+	typedef id (*Init)(id __attribute__((ns_consumed)), SEL, id, id, id, id, unsigned long long, unsigned long long) __attribute__((ns_returns_retained));
+	return ((Init)objc_msgSend)([c alloc], init, data[0], data[1], vertex, device, options, 0ull);
+}
+
 - (id<MTLRenderPipelineState>)newRenderPipelineStateWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor
                                                            options:(MTLPipelineOption)options
                                                         reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection
@@ -17752,7 +17796,7 @@ static id serializedVertexDescriptor(MTLVertexDescriptor *d)   // as Metal seria
 	id<MTLRenderPipelineState> state = [self newRenderPipelineStateWithDescriptor:descriptor error:error];
 	if (reflection) {
 		// GL's programs: Metal's own reflection object from the compiler service's data, which names their arguments (Apple's GL-on-Metal
-		// renderer binds the uniform buffers it lists, and none without it: every uniform read 0, 2026-11-21). Others: none, as before.
+		// renderer binds the uniform buffers it lists, and none without it: every uniform read 0, 2026-11-21).
 		NSData *v = glReflection(descriptor.vertexFunction, glStageData(descriptor, 0)), *f = glReflection(descriptor.fragmentFunction, glStageData(descriptor, 1));
 		Class c = objc_getClass("MTLRenderPipelineReflectionInternal");
 		SEL init = sel_registerName("initWithVertexData:fragmentData:serializedVertexDescriptor:device:options:flags:");
@@ -17772,8 +17816,11 @@ static id serializedVertexDescriptor(MTLVertexDescriptor *d)   // as Metal seria
 			r = ((id (*)(id, SEL, id, id, id, id, unsigned long long, unsigned long long))objc_msgSend)([c alloc], init,
 				v ? (id)dispatch_data_create(v.bytes, v.length, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT) : nil,
 				f ? (id)dispatch_data_create(f.bytes, f.length, NULL, DISPATCH_DATA_DESTRUCTOR_DEFAULT) : nil, vd, self, options, 0ull);
-		// others: from the translator's ARGR records (reflectedArguments)
-		if (!r && [(id)state isKindOfClass:[RDNA4MTLRenderPipeline class]]) {
+		// Others: Metal's, for the options Metal makes one for (without them none); else from the translator's ARGR records (reflectedArguments)
+		const BOOL asked = options & (MTLPipelineOptionBindingInfo | MTLPipelineOptionBufferTypeInfo);
+		if (state && !v && !f && asked)
+			r = metalRenderReflection(self, descriptor, options);
+		if (!r && (asked || v || f) && [(id)state isKindOfClass:[RDNA4MTLRenderPipeline class]]) {
 			RDNA4MTLRenderPipeline *p = (RDNA4MTLRenderPipeline *)state;
 			if ([p argumentsOf:0] || [p argumentsOf:1]) {
 				RDNA4RenderReflection *own = [RDNA4RenderReflection new];
