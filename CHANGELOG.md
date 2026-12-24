@@ -92,6 +92,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
   reported and refused every other one: the display stayed at 60 Hz. It now works them out itself, up to 3840x2160 and a pixel clock of
   1080 MHz (the link and the display clock still set the limit). `tools/gen/pipegen/checkrule.py` runs Linux's code beside it: the same
   in all 440,000 values of 20,000 random timings. Not run on a card yet.
+  On an RX 9070 XT three timings that neither the table nor the monitor has (2560x1440 at 90 and 132 Hz, 3840x2160 at 50) switch and hold,
+  also under a memory benchmark, a second display lit: no underflow.
 - **100 to 180 Hz for an AOC Q24G4 at 2560x1440 (#142).** Request timings for the monitor's six modes above 60 Hz in the boot display's
   table; 0.5.10 refused them all. Made from the EDID in the report. Host-tested only.
 - **100 and 120 Hz for an LG UltraGear+ at 3440x1440 (#132).** Request timings for its two fast DisplayPort modes in the boot
