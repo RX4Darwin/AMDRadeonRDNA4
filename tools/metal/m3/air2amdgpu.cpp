@@ -679,7 +679,9 @@ static bool matrixUnitsLoop(ArrayRef<CallInst *> marks) {
 				return false;
 			if (!ch.out) {
 				ch.out = PHINode::Create(at->getType(), 1, "", exit->begin());
-				at->replaceUsesOutsideBlock(ch.out, loop);
+				at->replaceUsesWithIf(ch.out, [&](Use &u) {   // (not the sum's own phi, which in a loop of several blocks is outside `loop`)
+					return u.getUser() != phi && cast<Instruction>(u.getUser())->getParent() != loop;
+				});
 				ch.out->addIncoming(at, loop);
 			}
 			break;
