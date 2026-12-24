@@ -30,10 +30,10 @@ namespace {
 	X(vkCreateBuffer) X(vkDestroyBuffer) X(vkGetBufferMemoryRequirements) X(vkBindBufferMemory) X(vkAllocateMemory) X(vkFreeMemory) \
 	X(vkMapMemory) X(vkCreateCommandPool) X(vkDestroyCommandPool) X(vkAllocateCommandBuffers) X(vkBeginCommandBuffer)                \
 	X(vkEndCommandBuffer) X(vkCmdBeginVideoCodingKHR) X(vkCmdEndVideoCodingKHR) X(vkCmdControlVideoCodingKHR) X(vkCmdDecodeVideoKHR)  \
-	X(vkCmdPipelineBarrier2) X(vkCmdCopyImageToBuffer) X(vkQueueSubmit) X(vkQueueWaitIdle) X(vkCmdEncodeVideoKHR)                 \
+	X(vkCmdPipelineBarrier2) X(vkCmdCopyImageToBuffer) X(vkQueueSubmit) X(vkCreateFence) X(vkCmdEncodeVideoKHR)                 \
 	X(vkGetEncodedVideoSessionParametersKHR) X(vkCreateQueryPool) X(vkDestroyQueryPool) X(vkGetQueryPoolResults)                  \
 	X(vkCmdBeginQuery) X(vkCmdEndQuery) X(vkCmdResetQueryPool) X(vkCmdCopyBufferToImage) X(vkGetMemoryHostPointerPropertiesEXT) \
-	X(vkDestroyDevice) X(vkDeviceWaitIdle)
+	X(vkDestroyDevice) X(vkDeviceWaitIdle) X(vkDestroyFence) X(vkWaitForFences)
 
 struct Vk {
 	VkInstance instance = VK_NULL_HANDLE;
@@ -265,14 +265,24 @@ void barrier(VkCommandBuffer cmd, VkImage image, uint32_t layers, VkImageLayout 
 	vk.vkCmdPipelineBarrier2(cmd, &di);
 }
 
-// Submitted and waited for under one lock: a queue is shared by every session in the process (Vulkan wants its submissions
-// serialised; CMPhoto's HEIC tiles decode in parallel sessions, and RADV aborted in the race, 2026-11-29).
+// Submitted under one lock (a queue is shared by every session in the process and Vulkan wants its submissions serialised; CMPhoto's
+// HEIC tiles decode in parallel sessions, and RADV aborted in the race, 2026-11-29), waited for outside it on the submission's own
+// fence: with the wait under the lock four 4K H.264 streams decoded no faster together than one, the engine idle between pictures.
 bool run(VkCommandBuffer cmd, VkQueue queue) {
 	static std::mutex queues;
-	std::lock_guard<std::mutex> hold(queues);
+	VkFenceCreateInfo fi { VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+	VkFence done = VK_NULL_HANDLE;
+	if (vk.vkEndCommandBuffer(cmd) != VK_SUCCESS || vk.vkCreateFence(vk.device, &fi, nullptr, &done) != VK_SUCCESS)
+		return false;
 	VkSubmitInfo si { VK_STRUCTURE_TYPE_SUBMIT_INFO, nullptr, 0, nullptr, nullptr, 1, &cmd };
-	return vk.vkEndCommandBuffer(cmd) == VK_SUCCESS && vk.vkQueueSubmit(queue, 1, &si, VK_NULL_HANDLE) == VK_SUCCESS &&
-	       vk.vkQueueWaitIdle(queue) == VK_SUCCESS;
+	bool ok;
+	{
+		std::lock_guard<std::mutex> hold(queues);
+		ok = vk.vkQueueSubmit(queue, 1, &si, done) == VK_SUCCESS;
+	}
+	ok = ok && vk.vkWaitForFences(vk.device, 1, &done, VK_TRUE, UINT64_MAX) == VK_SUCCESS;
+	vk.vkDestroyFence(vk.device, done, nullptr);
+	return ok;
 }
 
 void begin(VkCommandBuffer cmd) {
