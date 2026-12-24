@@ -453,6 +453,8 @@ struct HeapPiece { rdna4_buffer_t buf; void *cpu; size_t chunk; uint64_t at, off
 // buffers a frame, each allocation and free a kext call of about 1 ms (2026-11-20). Handed out zeroed, as new memory is. At most kPoolCount:
 // each holds one of the client's 8192 kext buffers (OpenMW makes 20000 small ones a second: with no limit on their number, its new
 // textures were refused and showed black, 2026-11-23), and every allocation and free walks the list.
+static BOOL dropKept(rdna4_t *gpu, BOOL syncEvict = NO);   // (below)
+static bool outOfMemory(kern_return_t kr);
 namespace {
 struct Pooled { rdna4_t *gpu; rdna4_buffer_t buf; void *cpu; uint64_t bytes; CFAbsoluteTime at; uint64_t gen; };
 constexpr uint64_t kPoolBytes = 128ull << 20;
@@ -779,73 +781,119 @@ kern_return_t allocHostBuffer(rdna4_t *gpu, uint64_t bytes, rdna4_buffer_t *buf,
 	return kr;
 }
 
-// A buffer over the kext's largest (RDNA4Compute::kHostMaxBuffer, 256 MiB): memory of this process's own, imported in pieces whose GPU
-// addresses follow one another. The kext hands out a client's addresses first fit, so pieces imported one after another do, unless they
-// fell into a hole that does not hold them all: those are held aside, which fills the hole, and the pieces are taken again. The pieces
-// are all of one size, the memory rounded up to hold them: a smaller last piece fitted a hole the others did not, every time. The kext
-// does not count imports in a client's host memory (kHostMaxClient), so there are limits here. Geekbench 7 asks for a managed buffer of
-// 573723936 bytes (2026-12-05).
-constexpr uint64_t kPieceMax = 256ull << 20, kLargeMax = 2ull << 30, kLargeTotal = 4ull << 30;
-constexpr size_t kPiecesAside = 32;
+// A buffer over the kext's largest (RDNA4Compute::kHostMaxBuffer, 256 MiB): memory of this process, its own (largeAlloc) or the caller's
+// (newBufferWithBytesNoCopy:), imported in pieces whose GPU addresses follow one another. The kext does not count imports in a client's
+// host memory (kHostMaxClient), so there are limits here: one buffer up to kLargeMax (maxBufferLength), and all of the process's own up to
+// a quarter of the Mac's memory, 4 GiB at least and 12 at most. The caller's memory is there already and is not counted, like its imports
+// of up to 256 MiB: a model file larger than that total has to load. Geekbench 7 asks for a managed buffer of 573723936 bytes (2026-12-05); llama.cpp maps a
+// model file and wraps it in buffers of maxBufferLength that must each hold its largest tensor, 487 MiB in Qwen3-8B: with 256 MiB the
+// tensors past the first buffer had none, were bound as address 0, and the card hung (2026-12-23).
+constexpr uint64_t kPieceMax = 256ull << 20, kLargeMax = 4ull << 30;
+constexpr size_t kPiecesAside = 64;
 std::mutex &gLargeLock = *new std::mutex;   // one buffer's pieces at a time: made at the same time, two take each other's next addresses
 std::atomic<uint64_t> gLargeBytes;
 
-void largeFree(rdna4_t *gpu, std::vector<rdna4_buffer_t> &pieces, void *cpu, uint64_t span)
+uint64_t installedMemory()
+{
+	static const uint64_t memory = [] {
+		uint64_t m = 0;
+		size_t len = sizeof m;
+		return sysctlbyname("hw.memsize", &m, &len, nullptr, 0) || !m ? 16ull << 30 : m;
+	}();
+	return memory;
+}
+
+void piecesFree(rdna4_t *gpu, std::vector<rdna4_buffer_t> &pieces)
 {
 	for (rdna4_buffer_t &piece : pieces)
 		rdna4_free(gpu, &piece);   // unmapped and unwired
 	pieces.clear();
-	vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(cpu), span);
-	gLargeBytes -= span;
 }
 
-// `bytes`: over kPieceMax, a multiple of 4096. The memory is new, so zeroed.
-kern_return_t largeAlloc(rdna4_t *gpu, uint64_t bytes, rdna4_buffer_t *buf, void **cpu, std::vector<rdna4_buffer_t> &pieces)
+// `bytes` (over kPieceMax, a multiple of 4096) at `cpu`, a page's start. The pieces are nearly equal and all but the last a multiple of
+// 2 MiB, the kext's alignment for such sizes, so that one taken after another follows it. The kext hands out a client's addresses first
+// fit: a piece that went into a hole below is held aside, which fills the hole, and taken again; one that went past the address it had to
+// get (another thread's buffer has that) is given back and the run starts again above.
+kern_return_t piecesImport(rdna4_t *gpu, void *cpu, uint64_t bytes, uint64_t flags, rdna4_buffer_t *buf, std::vector<rdna4_buffer_t> &pieces)
 {
 	if (bytes > kLargeMax)
 		return kIOReturnNoResources;
 	const uint64_t count = (bytes + kPieceMax - 1) / kPieceMax;
-	const uint64_t size = ((bytes + count - 1) / count + 0xffff) & ~0xffffull;   // the kext's addresses come in 64 KiB
-	const uint64_t span = count * size;
-	if (gLargeBytes.fetch_add(span) + span > kLargeTotal) {
-		gLargeBytes -= span;
-		return kIOReturnNoResources;
-	}
-	vm_address_t base = 0;
-	if (vm_allocate(mach_task_self(), &base, span, VM_FLAGS_ANYWHERE)) {
-		gLargeBytes -= span;
-		return kIOReturnNoMemory;
-	}
+	const uint64_t size = ((bytes + count - 1) / count + (2u << 20) - 1) & ~((2ull << 20) - 1);   // (at most kPieceMax, itself such a multiple)
 	kern_return_t kr = KERN_SUCCESS;
+	std::vector<rdna4_buffer_t> aside;
 	{
 		std::lock_guard<std::mutex> hold(gLargeLock);
-		std::vector<rdna4_buffer_t> aside;
-		while (!kr && pieces.size() < count) {
+		for (uint64_t at = 0; at < bytes;) {
 			rdna4_buffer_t piece;
-			if ((kr = rdna4_import_host(gpu, reinterpret_cast<uint8_t *>(base) + pieces.size() * size, size, 0, &piece)))
+			if ((kr = rdna4_import_host(gpu, static_cast<uint8_t *>(cpu) + at, MIN(size, bytes - at), flags, &piece)))
 				break;
-			if (pieces.empty() || piece.gpu == pieces.back().gpu + size) {
+			const uint64_t next = pieces.empty() ? piece.gpu : pieces[0].gpu + at;
+			if (piece.gpu == next) {
 				pieces.push_back(piece);
+				at += size;
 				continue;
 			}
-			rdna4_free(gpu, &piece);   // (its addresses may be where the next run starts)
-			aside.insert(aside.end(), pieces.begin(), pieces.end());
-			pieces.clear();
-			if (aside.size() > kPiecesAside)
+			if (piece.gpu < next) {
+				aside.push_back(piece);
+			} else {
+				rdna4_free(gpu, &piece);   // (its addresses may be where the next run starts)
+				aside.insert(aside.end(), pieces.begin(), pieces.end());
+				pieces.clear();
+				at = 0;
+			}
+			if (aside.size() > kPiecesAside) {
 				kr = kIOReturnNoMemory;
+				break;
+			}
 		}
-		if (!aside.empty())
-			RTRACE(16, @"a buffer of %llu bytes: %zu pieces held aside for addresses that follow%s", bytes, aside.size(), kr ? ", and none did" : "");
 		for (rdna4_buffer_t &piece : aside)
 			rdna4_free(gpu, &piece);
 	}
+	if (!aside.empty())
+		RTRACE(16, @"a buffer of %llu bytes: %zu pieces held aside for addresses that follow%s", bytes, aside.size(), kr ? ", and none did" : "");
 	if (kr) {
-		largeFree(gpu, pieces, reinterpret_cast<void *>(base), span);
+		piecesFree(gpu, pieces);
 		return kr;
 	}
 	*buf = { pieces[0].handle, pieces[0].gpu, bytes };
-	*cpu = reinterpret_cast<void *>(base);
 	return KERN_SUCCESS;
+}
+
+// New memory, so zeroed.
+kern_return_t largeAlloc(rdna4_t *gpu, uint64_t bytes, rdna4_buffer_t *buf, void **cpu, std::vector<rdna4_buffer_t> &pieces)
+{
+	const uint64_t total = MIN(MAX(installedMemory() / 4, 4ull << 30), 12ull << 30);
+	vm_address_t base = 0;
+	if (bytes > kLargeMax)
+		return kIOReturnNoResources;
+	if (gLargeBytes.fetch_add(bytes) + bytes > total) {
+		gLargeBytes -= bytes;
+		return kIOReturnNoResources;
+	}
+	kern_return_t kr = vm_allocate(mach_task_self(), &base, bytes, VM_FLAGS_ANYWHERE) ? kIOReturnNoMemory : KERN_SUCCESS;
+	if (!kr && (kr = piecesImport(gpu, reinterpret_cast<void *>(base), bytes, 0, buf, pieces)))
+		vm_deallocate(mach_task_self(), base, bytes);
+	if (kr)
+		gLargeBytes -= bytes;
+	else
+		*cpu = reinterpret_cast<void *>(base);
+	return kr;
+}
+
+// The caller's memory into the GPU; memory this process may only read (Core Animation's shared with WindowServer) for the GPU to read, so
+// its updates are seen (copied, the menu bar's app menus never changed after the first).
+kern_return_t importCallers(rdna4_t *gpu, void *cpu, uint64_t bytes, rdna4_buffer_t *buf, std::vector<rdna4_buffer_t> &pieces, BOOL *readOnly)
+{
+	const auto take = [&](uint64_t flags) {
+		return bytes <= kPieceMax ? rdna4_import_host(gpu, cpu, bytes, flags, buf) : piecesImport(gpu, cpu, bytes, flags, buf, pieces);
+	};
+	kern_return_t kr = take(0);
+	if (outOfMemory(kr) && dropKept(gpu))
+		kr = take(0);
+	if (kr == KERN_PROTECTION_FAILURE && !(kr = take(RDNA4_HOST_READ_ONLY)))
+		*readOnly = YES;
+	return kr;
 }
 }   // namespace
 
@@ -887,7 +935,7 @@ static BOOL resourceIdle(RDNA4MTLDevice *device, id<MTLCommandBuffer> last, BOOL
 // What the caches hold back for reuse (surfaces' imports, video planes' copies, freed host memory, held copies) given up; NO when they
 // held nothing. Tried once where memory ran out: WindowServer's address space did with three 4K video players, and the texture it then
 // lacked aborted it (2026-12-02).
-static BOOL dropKept(rdna4_t *gpu, BOOL syncEvict = NO);
+static BOOL dropKept(rdna4_t *gpu, BOOL syncEvict);
 static std::atomic<bool> gClPrograms;    // this process runs OpenCL compute kernels via compiler plugin (canDispatchOnRing)
 
 static BOOL isOpenCLProcess(void)
@@ -1524,15 +1572,7 @@ static void cardWroteHost(const void *at, uint64_t bytes)
 	}
 	const StatTime timed { kStatAllocUs };
 	statAdd(kStatAllocs, 1), statAdd(kStatImports, 1), statAdd(kStatImportBytes, bytes);
-	kern_return_t kr = ((uintptr_t)pointer & 4095) ? kIOReturnBadArgument : rdna4_import_host(device.gpu, pointer, bytes, 0, &_buf);
-
-	if (outOfMemory(kr) && dropKept(device.gpu))
-		kr = rdna4_import_host(device.gpu, pointer, bytes, 0, &_buf);
-
-	// memory this process may only read (Core Animation's shared with WindowServer): for the GPU to read, so its updates are seen (copied,
-	// the menu bar's app menus never changed after the first)
-	if (kr == KERN_PROTECTION_FAILURE && !(kr = rdna4_import_host(device.gpu, pointer, bytes, RDNA4_HOST_READ_ONLY, &_buf)))
-		_readOnly = YES;
+	const kern_return_t kr = ((uintptr_t)pointer & 4095) ? kIOReturnBadArgument : importCallers(device.gpu, pointer, bytes, &_buf, _large, &_readOnly);
 	_imported = !kr;
 	if (_imported && !isWindowServer()) {
 		std::lock_guard<std::mutex> hold(gCardLock);
@@ -1571,11 +1611,7 @@ static void cardWroteHost(const void *at, uint64_t bytes)
 		}
 		const StatTime timed { kStatAllocUs };
 		statAdd(kStatAllocs, 1), statAdd(kStatImports, 1), statAdd(kStatImportBytes, bytes);
-		kern_return_t kr = rdna4_import_host(_device.gpu, _cpu, bytes, 0, &_buf);
-		if (outOfMemory(kr) && dropKept(_device.gpu))
-			kr = rdna4_import_host(_device.gpu, _cpu, bytes, 0, &_buf);
-		if (kr == KERN_PROTECTION_FAILURE && !(kr = rdna4_import_host(_device.gpu, _cpu, bytes, RDNA4_HOST_READ_ONLY, &_buf)))
-			_readOnly = YES;
+		const kern_return_t kr = importCallers(_device.gpu, _cpu, bytes, &_buf, _large, &_readOnly);
 		_imported = !kr;
 		_importObjId = !kr ? objId : 0;
 		if (kr)
@@ -1782,7 +1818,7 @@ static void cardWroteHost(const void *at, uint64_t bytes)
 			_owner();
 		return;
 	}
-	if (_imported && _buf.handle && gClPrograms.load()) {
+	if (_imported && _large.empty() && _buf.handle && gClPrograms.load()) {
 		if (!_deallocator && !_owner && _importObjId && clImportCacheOn()) {
 			const uint64_t bytes = ((_length ?: 1) + 4095) & ~4095ull;
 			clImportCachePut(_device, _cpu, bytes, _importObjId, _readOnly, _buf);
@@ -1797,8 +1833,13 @@ static void cardWroteHost(const void *at, uint64_t bytes)
 	}
 	if (_cpu) {
 		const StatTime timed { kStatFreeUs };
-		if (!_large.empty())
-			largeFree(_device.gpu, _large, _cpu, _large.size() * _large[0].bytes);
+		if (!_large.empty()) {
+			piecesFree(_device.gpu, _large);
+			if (!_imported) {   // (its own memory, largeAlloc's)
+				vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(_cpu), _buf.bytes);
+				gLargeBytes -= _buf.bytes;
+			}
+		}
 		else if (_allocated && !_buf.handle)
 			slabPut(_device.gpu, _buf, _cpu, _l2UsedGen);
 		else if (_allocated)
@@ -14628,7 +14669,7 @@ enum { kCopyLayouts = 2 * kSlots };
 // (0 by the catch-all before: Core Image's icon kernels asked) 256 bytes, the sampler's linear and buffer texture base alignment
 - (NSUInteger)minimumLinearTextureAlignmentForPixelFormat:(MTLPixelFormat)format { return 256; }
 - (NSUInteger)minimumTextureBufferAlignmentForPixelFormat:(MTLPixelFormat)format { return 256; }
-- (NSUInteger)maxBufferLength { return 256ull << 20; }   // matches kHostMaxBuffer (src/compute.hpp)
+- (NSUInteger)maxBufferLength { return isWindowServer() ? kPieceMax : kLargeMax; }   // (WindowServer: as before, the kext's kHostMaxBuffer)
 - (MTLSize)maxThreadsPerThreadgroup { return MTLSizeMake(1024, 1024, 1024); }
 
 - (id<MTLBuffer>)newBufferWithLength:(NSUInteger)length options:(MTLResourceOptions)options
@@ -14836,7 +14877,7 @@ enum { kCopyLayouts = 2 * kSlots };
                               deallocator:(void (^)(void *, NSUInteger))deallocator
 {
 	RDNA4MTLBuffer *b = [[RDNA4MTLBuffer alloc] initWithDevice:self bytesNoCopy:pointer length:length options:options deallocator:deallocator];
-	// (past the kext's largest import no copy is made in its place: the caller's memory may be one the GPU is to write)
+	// (of that much no copy is made in its place: the caller's memory may be one the GPU is to write)
 	if (b || length > kPieceMax)
 		return b;
 	// Read-only memory (a CGImage's pixels, say) cannot be wired for the GPU to write (the kext's import): a copy, which nobody can have
