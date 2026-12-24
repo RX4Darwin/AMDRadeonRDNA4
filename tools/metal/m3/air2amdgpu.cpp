@@ -4917,9 +4917,12 @@ static bool knownGemm(Module &m, Function *air, StringRef name, const MDNode *ar
 	return !Linker::linkModules(m, std::move(lib), Linker::LinkOnlyNeeded);
 }
 
+#include "mesh.hpp"
+
 // The kernel `fname` of `input` (AIR bitcode, or a metallib holding it, or a container of linked functions) as a code object; the reason
 // when it cannot be translated.
 static std::string translate(StringRef input, StringRef requested, Kernel &out) {
+	const bool drawsMesh = requested.consume_back(kMeshVertex);   // the vertex function that draws what this mesh function makes
 	std::vector<LinkEntry> linkedFns;
 	if (input.starts_with("RDLK")) {
 		linkedFns = linkEntries(input);
@@ -4951,7 +4954,24 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 		if (k->getNumOperands() >= 3 && mdconst::dyn_extract<Function>(k->getOperand(0)) == air)
 			args = dyn_cast<MDNode>(k->getOperand(2));
 	}
-	if (!air || !args)
+	uint32_t meshNote[RDNA4_MTLC_MESH_WORDS] = {};   // a mesh or object function's, a kernel from here on (mesh.hpp)
+	SmallPtrSet<const Function *, 16> called;
+	const bool anywhere = air && loadsPointers(air, called);   // (before the body is replaced or changed)
+	for (const char *list : {"air.mesh", "air.object"})
+		for (unsigned i = 0; air && !args && m->getNamedMetadata(list) && i < m->getNamedMetadata(list)->getNumOperands(); i++)
+			if (const MDNode *md = m->getNamedMetadata(list)->getOperand(i); mdconst::dyn_extract<Function>(md->getOperand(0)) == air) {
+				const bool mesh = list[4] == 'm';
+				if (mesh && drawsMesh) {
+					MeshLayout layout;
+					if (const std::string why = meshLayout(cast<MDNode>(md->getOperand(2)), layout); !why.empty())
+						return why;
+					air = meshVertex(*m, (fname + kMeshVertex).str(), layout, md);
+					return translateShader(*m, air, md, true, out);
+				}
+				if (const std::string why = meshKernel(*m, air, md, mesh, args, meshNote); !why.empty())
+					return why;
+			}
+	if (!air || !args || drawsMesh)
 		return "no AIR kernel named " + fname.str();
 
 	// What each argument of the AIR function is.
@@ -4960,8 +4980,6 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 	struct Arg { Role role; int location; };
 	std::map<unsigned, Arg> roles;
 	int maxLocation = -1;
-	SmallPtrSet<const Function *, 16> called;
-	const bool anywhere = loadsPointers(air, called);   // (before the body is replaced or changed)
 	uint32_t written = 0, constOnly = 0, notConstOnly = 0, texturesWritten = 0, groupBuffers = 0;
 	for (const MDOperand &op : args->operands()) {
 		const auto *a = cast<MDNode>(op);
@@ -5256,6 +5274,8 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 		return "ld.lld failed: " + linkErrors;
 	gLldSpent |= !linked.canRunAgain;
 	out.hsaco = (*elf)->getBuffer().str();
+	if (meshNote[0])
+		out.hsaco.append(reinterpret_cast<const char *>(meshNote), sizeof(meshNote));
 	const uint32_t trailer[2] = {RDNA4_MTLC_WRITTEN, anywhere ? ~0u : written};
 	out.hsaco.append(reinterpret_cast<const char *>(trailer), sizeof(trailer));
 	out.buffers = nBuffers;
