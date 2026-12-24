@@ -311,9 +311,7 @@ static void missingCall(id obj, NSInvocation *inv)
 	}
 
 @interface _MTLDevice : NSObject   // Metal's own base class (exported by Metal.framework)
-- (id)targetDeviceArchitecture;
 - (id)compiler;
-- (id<MTLBinaryArchive>)newBinaryArchiveWithDescriptor:(MTLBinaryArchiveDescriptor *)descriptor error:(NSError **)error;
 - (id<MTLLibrary>)newLibraryWithURL:(NSURL *)url error:(NSError **)error;
 - (id<MTLLibrary>)newLibraryWithData:(dispatch_data_t)data error:(NSError **)error;
 @end
@@ -5460,10 +5458,10 @@ static unsigned translatorEnv(NSData *stage, rdna4_t *gpu)
 	return stage.length ? (mrt && !atoi(mrt) ? 0u : 1u) : kextRunsScratch(gpu) ? 2u : 0u;
 }
 
-static NSString *shaderCacheFile(NSString *name, NSData *air, unsigned env)
+// What a translation is of and by, in hexadecimal: its file's name in the cache and its key in a binary archive. nil: no AIR, no translator.
+static NSString *translationKey(NSString *name, NSData *air, unsigned env)
 {
-	NSString *dir = air ? shaderCacheDir() : nil;
-	if (!dir)
+	if (!air)
 		return nil;
 	NSString *tool = translatorTool();
 	struct stat st = {};
@@ -5482,7 +5480,26 @@ static NSString *shaderCacheFile(NSString *name, NSData *air, unsigned env)
 	char hex[2 * CC_SHA256_DIGEST_LENGTH + 1];
 	for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++)
 		snprintf(hex + 2 * i, 3, "%02x", digest[i]);
-	return [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%s.r4s", hex]];
+	return @(hex);
+}
+
+static NSString *shaderCacheFile(NSString *key)
+{
+	return key ? [shaderCacheDir() stringByAppendingPathComponent:[key stringByAppendingString:@".r4s"]] : nil;
+}
+
+// The translations (@[ blob, buffers ]) in the binary archives alive in this process, by translationKey; the archives own them.
+static NSMapTable<NSString *, NSArray *> *archivedTranslations(void)   // (under @synchronized of itself)
+{
+	static NSMapTable *const table = [NSMapTable strongToWeakObjectsMapTable];
+	return table;
+}
+static NSArray *archivedTranslation(NSString *key)
+{
+	NSMapTable *table = archivedTranslations();
+	@synchronized(table) {
+		return key ? [table objectForKey:key] : nil;
+	}
 }
 
 static std::atomic<uint64_t> gShaderCacheHits, gShaderCacheMisses;
@@ -5548,10 +5565,14 @@ static NSError *translateFunction(id<MTLFunction> function, NSArray<id<MTLFuncti
 			return nil;
 		}
 	}
-	NSString *file = shaderCacheFile(function.name, ours && !linked.count ? functionAir(function, stage) : air,
-	                                 translatorEnv(stage, ((RDNA4MTLDevice *)(function.device ?: gGlDevice)).gpu));
+	NSString *made = translationKey(function.name, ours && !linked.count ? functionAir(function, stage) : air,
+	                                translatorEnv(stage, ((RDNA4MTLDevice *)(function.device ?: gGlDevice)).gpu));
+	NSString *file = shaderCacheFile(made);
 	NSError *why = nil;
-	if (shaderCacheRead(file, blob, buffers)) {
+	if (NSArray *hit = archivedTranslation(made)) {
+		*blob = hit[0];
+		*buffers = [hit[1] unsignedIntValue];
+	} else if (shaderCacheRead(file, blob, buffers)) {
 		const uint64_t hits = ++gShaderCacheHits;
 		if (!(hits & (hits - 1)))   // (1, 2, 4, 8, ...)
 			RLOG(@"RDNA4MTL: shader cache: %llu functions from the cache, %llu translated", hits, gShaderCacheMisses.load());
@@ -12155,6 +12176,216 @@ RDNA4_ANSWER_MISSING
 @end
 
 
+// ---- binary archives
+
+// A binary archive: the translations of the functions added to it, by translationKey. In a file: kArchiveMagic, the SHA-256 of what
+// follows, a property list {key: [blob, buffers]}. While an archive lives, pipelines take their functions' translations from it
+// (translateFunction). The key has the translator's identity in it, so after an update of the driver an archive's functions are misses,
+// as Metal documents. What the driver does not translate function by function (private linked functions, visible functions, tile and mesh
+// pipelines, stitched libraries) is refused, not taken and forgotten. A file with another vendor's binaries is refused too.
+static const char kArchiveMagic[] = "RDNA4 binary archive 1\n";   // (written with its terminating zero)
+enum { kArchiveHead = sizeof kArchiveMagic + CC_SHA256_DIGEST_LENGTH };
+
+static NSError *archiveError(MTLBinaryArchiveError code, NSString *text)
+{
+	return [NSError errorWithDomain:MTLBinaryArchiveDomain code:code userInfo:@{ NSLocalizedDescriptionKey : text }];
+}
+static BOOL refused(NSError **error, MTLBinaryArchiveError code, NSString *text)
+{
+	RLOG(@"RDNA4MTL: binary archive: %@", text);
+	if (error)
+		*error = archiveError(code, text);
+	return NO;
+}
+
+static NSString *functionKey(id<MTLFunction> function, NSData *stage)
+{
+	return translationKey(function.name, functionAir(function, stage), translatorEnv(stage, ((RDNA4MTLDevice *)(function.device ?: gGlDevice)).gpu));
+}
+
+@interface RDNA4MTLBinaryArchive : NSObject <MTLBinaryArchive>
+- (instancetype)initWithDevice:(id<MTLDevice>)device url:(NSURL *)url error:(NSError **)error;
+- (BOOL)holds:(NSString *)key;
+@end
+@implementation RDNA4MTLBinaryArchive {
+	id<MTLDevice> _device;
+	NSMutableDictionary<NSString *, NSArray *> *_functions;
+}
+@synthesize label;
+
+- (instancetype)initWithDevice:(id<MTLDevice>)device url:(NSURL *)url error:(NSError **)error
+{
+	if (!(self = [super init]))
+		return nil;
+	_device = device;
+	_functions = [NSMutableDictionary dictionary];
+	if (!url)
+		return self;
+	NSData *file = url.isFileURL ? [NSData dataWithContentsOfURL:url] : nil;
+	if (!file) {
+		refused(error, MTLBinaryArchiveErrorInvalidFile, [NSString stringWithFormat:@"cannot read %@", url]);
+		return nil;
+	}
+	const uint8_t *bytes = (const uint8_t *)file.bytes;
+	uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+	NSDictionary *list = nil;
+	if (file.length > kArchiveHead && file.length <= UINT32_MAX && !memcmp(bytes, kArchiveMagic, sizeof kArchiveMagic)) {
+		CC_SHA256(bytes + kArchiveHead, (CC_LONG)(file.length - kArchiveHead), digest);
+		if (!memcmp(digest, bytes + sizeof kArchiveMagic, sizeof digest))
+			list = [NSPropertyListSerialization propertyListWithData:[file subdataWithRange:NSMakeRange(kArchiveHead, file.length - kArchiveHead)]
+			                                                 options:NSPropertyListImmutable format:NULL error:NULL];
+	}
+	BOOL ok = [list isKindOfClass:[NSDictionary class]];
+	for (NSString *key in ok ? list : nil) {
+		NSArray *f = list[key];
+		ok = ok && [key isKindOfClass:[NSString class]] && [f isKindOfClass:[NSArray class]] && f.count == 2 && [f[0] isKindOfClass:[NSData class]] &&
+		     [f[0] length] && [f[1] isKindOfClass:[NSNumber class]];
+	}
+	if (!ok) {
+		refused(error, MTLBinaryArchiveErrorInvalidFile, [NSString stringWithFormat:@"%@ is not an archive this driver wrote, or damaged", url.path]);
+		return nil;
+	}
+	for (NSString *key in list)
+		[self keep:list[key] as:key];
+	return self;
+}
+
+- (id<MTLDevice>)device { return _device; }
+
+- (void)keep:(NSArray *)translation as:(NSString *)key
+{
+	NSMapTable *table = archivedTranslations();
+	@synchronized(table) {   // (one object a key, whichever archives hold it)
+		if (NSArray *other = [table objectForKey:key])
+			translation = other;
+		else
+			[table setObject:translation forKey:key];
+	}
+	@synchronized(self) {
+		_functions[key] = translation;
+	}
+}
+- (BOOL)holds:(NSString *)key
+{
+	@synchronized(self) {
+		return key && _functions[key];
+	}
+}
+
+// A pipeline's function translated into `into`; NO with the error if it cannot be archived
+- (BOOL)translate:(id<MTLFunction>)function linked:(MTLLinkedFunctions *)linked stage:(NSData *)stage
+             into:(NSMutableDictionary<NSString *, NSArray *> *)into error:(NSError **)error
+{
+	if (function.device != _device)
+		return refused(error, MTLBinaryArchiveErrorUnexpectedElement, [NSString stringWithFormat:@"%@: a function of another device", function.name]);
+	if (linked.privateFunctions.count)
+		return refused(error, MTLBinaryArchiveErrorUnexpectedElement,
+		               [NSString stringWithFormat:@"%@: a function with private linked functions is not archived", function.name]);
+	NSData *blob = nil;
+	uint32_t buffers = 0;
+	NSError *why = translateFunction(function, nil, stage, &blob, &buffers);
+	NSString *key = why ? nil : functionKey(function, stage);
+	if (!key || !blob.length)
+		return refused(error, MTLBinaryArchiveErrorCompilationFailure,
+		               [NSString stringWithFormat:@"%@: %@", function.name, why.localizedDescription ?: @"no translation to archive"]);
+	into[key] = @[ blob, @(buffers) ];
+	return YES;
+}
+- (BOOL)keepAll:(NSDictionary<NSString *, NSArray *> *)translated error:(NSError **)error
+{
+	for (NSString *key in translated)
+		[self keep:translated[key] as:key];
+	if (error)
+		*error = nil;
+	return YES;
+}
+
+- (BOOL)addComputePipelineFunctionsWithDescriptor:(MTLComputePipelineDescriptor *)descriptor error:(NSError **)error
+{
+	id<MTLFunction> f = descriptor.computeFunction;
+	if (!f)
+		return refused(error, MTLBinaryArchiveErrorUnexpectedElement, @"a compute pipeline without a function");
+	NSMutableDictionary *translated = [NSMutableDictionary dictionary];
+	return [self translate:f linked:descriptor.linkedFunctions stage:glState(f) ? [NSData data] : nil into:translated error:error] &&
+	       [self keepAll:translated error:error];
+}
+
+- (BOOL)addRenderPipelineFunctionsWithDescriptor:(MTLRenderPipelineDescriptor *)descriptor error:(NSError **)error
+{
+	id<MTLFunction> v = descriptor.vertexFunction, f = descriptor.fragmentFunction;
+	if (!v)
+		return refused(error, MTLBinaryArchiveErrorUnexpectedElement, @"a render pipeline without a vertex function");
+	NSMutableDictionary *translated = [NSMutableDictionary dictionary];
+	return [self translate:v linked:descriptor.vertexLinkedFunctions stage:glStageData(descriptor, 0) into:translated error:error] &&
+	       (!f || [self translate:f linked:descriptor.fragmentLinkedFunctions stage:glStageData(descriptor, 1) into:translated error:error]) &&
+	       [self keepAll:translated error:error];
+}
+
+- (BOOL)addTileRenderPipelineFunctionsWithDescriptor:(MTLTileRenderPipelineDescriptor *)descriptor error:(NSError **)error
+{
+	return refused(error, MTLBinaryArchiveErrorUnexpectedElement, @"tile pipelines are not supported");
+}
+- (BOOL)addMeshRenderPipelineFunctionsWithDescriptor:(MTLMeshRenderPipelineDescriptor *)descriptor error:(NSError **)error API_AVAILABLE(macos(15.0))
+{
+	return refused(error, MTLBinaryArchiveErrorUnexpectedElement, @"mesh pipelines are not archived");
+}
+- (BOOL)addLibraryWithDescriptor:(MTLStitchedLibraryDescriptor *)descriptor error:(NSError **)error API_AVAILABLE(macos(15.0))
+{
+	return refused(error, MTLBinaryArchiveErrorUnexpectedElement, @"stitched libraries are not archived");
+}
+- (BOOL)addFunctionWithDescriptor:(MTLFunctionDescriptor *)descriptor library:(id<MTLLibrary>)library error:(NSError **)error
+{
+	return refused(error, MTLBinaryArchiveErrorUnexpectedElement,
+	               [NSString stringWithFormat:@"%@: visible and intersection functions are not archived", descriptor.name]);
+}
+
+- (BOOL)serializeToURL:(NSURL *)url error:(NSError **)error
+{
+	NSDictionary *functions = nil;
+	@synchronized(self) {
+		functions = [_functions copy];
+	}
+	if (!functions.count)
+		return refused(error, MTLBinaryArchiveErrorUnexpectedElement, @"nothing in it to write");
+	NSError *why = nil;
+	NSData *list = [NSPropertyListSerialization dataWithPropertyList:functions format:NSPropertyListBinaryFormat_v1_0 options:0 error:&why];
+	if (!list || list.length > UINT32_MAX - kArchiveHead)
+		return refused(error, MTLBinaryArchiveErrorInternalError, why.localizedDescription ?: @"too large to write");
+	uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+	CC_SHA256(list.bytes, (CC_LONG)list.length, digest);
+	NSMutableData *file = [NSMutableData dataWithBytes:kArchiveMagic length:sizeof kArchiveMagic];
+	[file appendBytes:digest length:sizeof digest];
+	[file appendData:list];
+	if (!url.isFileURL || ![file writeToURL:url options:NSDataWritingAtomic error:&why])
+		return refused(error, MTLBinaryArchiveErrorInvalidFile, [NSString stringWithFormat:@"cannot write %@: %@", url, why.localizedDescription]);
+	if (error)
+		*error = nil;
+	return YES;
+}
+
+RDNA4_ANSWER_MISSING
+@end
+
+// MTLPipelineOptionFailOnBinaryArchiveMiss: whether one of a descriptor's archives holds the pipeline's function (none: nothing to hold)
+static BOOL inArchives(NSArray<id<MTLBinaryArchive>> *archives, id<MTLFunction> function, MTLLinkedFunctions *linked, NSData *stage)
+{
+	if (!function)
+		return YES;
+	NSString *key = archives.count && !linked.privateFunctions.count ? functionKey(function, stage) : nil;
+	for (id<MTLBinaryArchive> a in key ? archives : nil)
+		if ([(id)a isKindOfClass:[RDNA4MTLBinaryArchive class]] && [(RDNA4MTLBinaryArchive *)a holds:key])
+			return YES;
+	return NO;
+}
+// A compute pipeline's miss as the error to fail with; nil: none, or not asked for
+static NSError *archiveMiss(MTLComputePipelineDescriptor *d, MTLPipelineOption options)
+{
+	id<MTLFunction> f = d.computeFunction;
+	if (!(options & MTLPipelineOptionFailOnBinaryArchiveMiss) || inArchives(d.binaryArchives, f, d.linkedFunctions, glState(f) ? [NSData data] : nil))
+		return nil;
+	return archiveError(MTLBinaryArchiveErrorCompilationFailure, [NSString stringWithFormat:@"%@ is in none of the pipeline's binary archives", f.name]);
+}
+
 // ---- reflection of a render pipeline's arguments (newRenderPipelineStateWithDescriptor:options:reflection:error:)
 // A game binds what its pipelines' reflection lists, by name, and nothing without it: none of its buffers, textures or vertex
 // streams were bound, every draw black (2026-12-04). Made from the translator's ARGR record (the AIR's argument metadata); the classes answer
@@ -14614,18 +14845,12 @@ enum { kCopyLayouts = 2 * kSlots };
 - (uint32_t)peerIndex { return 0; }
 - (uint32_t)peerCount { return 0; }
 
-// Metal's file-backed archive loader requires a target architecture to select a precompiled slice.
+// Not _MTLDevice's: its archives need a target architecture, and asserted (the app aborted) in serializeToURL:.
 - (id<MTLBinaryArchive>)newBinaryArchiveWithDescriptor:(MTLBinaryArchiveDescriptor *)descriptor error:(NSError **)error
 {
 	if (error)
 		*error = nil;
-	if (descriptor.url && ![self targetDeviceArchitecture]) {
-		if (error)
-			*error = [NSError errorWithDomain:MTLBinaryArchiveDomain code:MTLBinaryArchiveErrorInternalError
-			                         userInfo:@{NSLocalizedDescriptionKey: @"RX4Darwin has no Metal target architecture for loading a precompiled binary archive."}];
-		return nil;
-	}
-	return [super newBinaryArchiveWithDescriptor:descriptor error:error];
+	return [[RDNA4MTLBinaryArchive alloc] initWithDevice:self url:descriptor.url error:error];
 }
 
 // The card's name as the kext publishes it on the GPU (`model`: "AMD Radeon RX 9070 XT"); apps and games show it. ("AMD" stays in it: Apple's
@@ -14992,7 +15217,10 @@ static id computeReflection(id<MTLDevice> device, id<MTLFunction> function, MTLP
                                                          reflection:(MTLAutoreleasedComputePipelineReflection *)reflection
                                                               error:(NSError **)error
 {
-	id<MTLComputePipelineState> state = [self newComputePipelineStateWithDescriptor:descriptor error:error];
+	NSError *miss = archiveMiss(descriptor, options);
+	if (miss && error)
+		*error = miss;
+	id<MTLComputePipelineState> state = miss ? nil : [self newComputePipelineStateWithDescriptor:descriptor error:error];
 	if (reflection)
 		*reflection = state ? computeReflection(self, descriptor.computeFunction, options) : nil;
 	return state;
@@ -15100,9 +15328,10 @@ static dispatch_queue_t pipelineQueue(void) { return dispatch_get_global_queue(Q
 {
 	id<MTLFunction> function = descriptor.computeFunction;   // read now: the caller may reuse its descriptor
 	NSArray<id<MTLFunction>> *linked = descriptor.linkedFunctions.privateFunctions;
+	NSError *miss = archiveMiss(descriptor, options);
 	dispatch_async(pipelineQueue(), ^{
-		NSError *error = nil;
-		id<MTLComputePipelineState> state = [self computePipelineWithFunction:function linked:linked error:&error];
+		NSError *error = miss;
+		id<MTLComputePipelineState> state = miss ? nil : [self computePipelineWithFunction:function linked:linked error:&error];
 		id reflection = state ? computeReflection(self, function, options) : nil;
 		handler(state, reflection, error);
 	});
@@ -15118,6 +15347,16 @@ static id serializedVertexDescriptor(MTLVertexDescriptor *d)   // as Metal seria
                                                         reflection:(MTLAutoreleasedRenderPipelineReflection *)reflection
                                                              error:(NSError **)error
 {
+	if ((options & MTLPipelineOptionFailOnBinaryArchiveMiss) &&
+	    (!inArchives(descriptor.binaryArchives, descriptor.vertexFunction, descriptor.vertexLinkedFunctions, glStageData(descriptor, 0)) ||
+	     !inArchives(descriptor.binaryArchives, descriptor.fragmentFunction, descriptor.fragmentLinkedFunctions, glStageData(descriptor, 1)))) {
+		if (error)
+			*error = archiveError(MTLBinaryArchiveErrorCompilationFailure, [NSString stringWithFormat:@"%@ / %@: not in the pipeline's binary archives",
+			                                                                                          descriptor.vertexFunction.name, descriptor.fragmentFunction.name]);
+		if (reflection)
+			*reflection = nil;
+		return nil;
+	}
 	id<MTLRenderPipelineState> state = [self newRenderPipelineStateWithDescriptor:descriptor error:error];
 	if (reflection) {
 		// GL's programs: Metal's own reflection object from the compiler service's data, which names their arguments (Apple's GL-on-Metal
