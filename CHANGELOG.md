@@ -3,14 +3,8 @@
 What each version adds, and what of it has run on the card (RX 9070 XT, macOS Big Sur 11.6.6 unless a line says
 otherwise). The newest version is on top. How versions and branches work is in `CONTRIBUTING.md`.
 
-## After 0.5.10 (on `next`, no number yet)
+## After 0.5.11 (on `next`, no number yet)
 
-- **The desktop is back after a system sleep; in 0.5.10 it was not.** Waking with 0.5.10, the desktop drew for a few seconds, then went
-  blank or flashed until a restart, with the card at full speed. The kext numbers each app's work and began again at 1 at a wake. The Metal
-  driver, kept across the sleep, went by the old, higher number: it took new work for finished and wrote over commands the card was still
-  reading, which the chained draws new in 0.5.10 do not survive. The numbers go on now. On an RX 9070 XT, macOS 26.6.2: 6 of 6
-  wakes with chained draws failed (3 with 0.5.10, 3 with builds around it), 4 of 4 without them passed (0.5.3, 0.5.7 among them); with the fix 2 of 2 came back, one of them with three 4K videos decoding,
-  which went on without a wrong picture. `tools/rig/sleep-check.sh` checks a machine that has woken.
 - **The login screen comes up to 11 seconds sooner (#137, reported by @LuisFellp).** Two waits at boot are gone. The driver asked the
   card's power controller to keep the graphics block on before that controller had its firmware, and waited 6 s for answers that
   could not come. It also slept 5 s before starting the card, which was meant for a desktop that did not need the driver yet;
@@ -173,6 +167,16 @@ otherwise). The newest version is on top. How versions and branches work is in `
   Danish, Swedish, Icelandic, Russian, Chinese (Simplified), Japanese, Korean, Korean (DPRK), Polish, Turkish, Arabic,
   Persian and Hindi (Arabic and Persian right to left), from a string catalog (`userspace/gadget/Localizable.xcstrings`) that
   `make gadget` compiles. The translations are machine-made and not yet read by native speakers; corrections are welcome.
+
+## 0.5.11 (2026-12-24)
+
+**In short:** 0.5.10 with one fix. After a system sleep the desktop is back again.
+
+- **The desktop is back after a system sleep; in 0.5.10 it was not.** Waking with 0.5.10, the desktop drew for a few seconds, then went
+  blank or flashed until a restart, with the card at full speed. The kext numbers each app's work and began again at 1 at a wake. The Metal
+  driver, kept across the sleep, went by the old, higher number: it took new work for finished and wrote over commands the card was still
+  reading, which the chained draws new in 0.5.10 do not survive. The numbers go on now. On an RX 9070 XT, macOS Tahoe 26.6.2, 0.5.10 did
+  not come back from any of 3 sleeps.
 
 ## 0.5.10 (2026-12-21)
 

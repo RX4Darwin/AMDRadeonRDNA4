@@ -274,7 +274,7 @@ from `userspace/gadget`. It needs macOS 13 or later.
    the kext, then reboot:
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
    ```
 
    Or double-click it; the package is not signed, so the first time Finder refuses it: Control-click it and choose
@@ -559,7 +559,7 @@ paravirtual GPU are in `docs/m0-pvgpu.md` and `docs/m1-stream.md`, the native Me
 - Display Stream Compression (DSC, for modes such as 3840x2160 at 120, 144 and 240 Hz) works only on the DisplayPort boot
   display, on the card's first DisplayPort connector, with the OpenCore console at the mode's own size. 4K at 240 Hz can be
   missing beside a second display. DSC does not work on a second display.
-- A DisplayPort boot display that loses its power, not just its cable, stays black up to 0.5.10 until its display mode
+- A DisplayPort boot display that loses its power, not just its cable, stays black up to 0.5.11 until its display mode
   is changed (fixed for the next release). On a Samsung Odyssey G70D, HDR at 144 Hz then looks washed out until the
   display has slept and woken.
 - Modes larger than the OpenCore console work on a DisplayPort boot display only when it is the only display connected.
@@ -588,7 +588,7 @@ paravirtual GPU are in `docs/m0-pvgpu.md` and `docs/m1-stream.md`, the native Me
 - MLX: repeated 4096x4096 matrix multiplies can hang the card until a restart, and `mx.random` does not translate.
 - HDCP: protected content (Apple TV app purchases and rentals, DRM streams in Safari) does not play. `rdna4-hdcp=1` runs
   the HDCP 1.4 and 2.2 handshakes as a test over DisplayPort (`debug.rdna4_hdcp`,
-  [docs/hdcp-plan.md](docs/hdcp-plan.md)); up to 0.5.10 the link did not report encryption. FairPlay is unlikely to
+  [docs/hdcp-plan.md](docs/hdcp-plan.md)); up to 0.5.11 the link did not report encryption. FairPlay is unlikely to
   accept the driver's own video decode anyway (issue #109).
 
 ### Machines and cards

@@ -277,7 +277,7 @@ aus `userspace/gadget`. Sie benötigt macOS 13 oder neuer.
    der Kext und starte dann neu:
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
    ```
 
    Oder per Doppelklick; das Paket ist nicht signiert, daher verweigert der Finder es beim ersten Mal: Klicke es mit gedrückter Ctrl-Taste an und wähle
@@ -562,7 +562,7 @@ paravirtuellen GPU stehen in `docs/m0-pvgpu.md` und `docs/m1-stream.md`, die zum
 - Display Stream Compression (DSC, für Modi wie 3840x2160 mit 120, 144 und 240 Hz) funktioniert nur auf dem DisplayPort-Boot-Display,
   am ersten DisplayPort-Anschluss der Karte, mit der OpenCore-Konsole in der Größe des Modus selbst. 4K mit 240 Hz kann neben einem zweiten
   Display fehlen. DSC funktioniert nicht auf einem zweiten Display.
-- Ein DisplayPort-Boot-Display, das den Strom verliert und nicht nur sein Kabel, bleibt bis einschließlich 0.5.10
+- Ein DisplayPort-Boot-Display, das den Strom verliert und nicht nur sein Kabel, bleibt bis einschließlich 0.5.11
   schwarz, bis sein Anzeigemodus geändert wird (für die nächste Version behoben). Auf einem Samsung Odyssey G70D wirkt
   HDR bei 144 Hz danach ausgewaschen, bis das Display geschlafen hat und wieder aufgewacht ist.
 - Modi, die größer als die OpenCore-Konsole sind, funktionieren auf einem DisplayPort-Boot-Display nur, wenn es das einzige angeschlossene
@@ -591,7 +591,7 @@ paravirtuellen GPU stehen in `docs/m0-pvgpu.md` und `docs/m1-stream.md`, die zum
 - MLX: Wiederholte 4096x4096-Matrixmultiplikationen können die Karte bis zu einem Neustart hängen lassen, und `mx.random` wird nicht übersetzt.
 - HDCP: Geschützte Inhalte (Käufe und Leihen in der Apple TV App, DRM-Streams in Safari) werden nicht abgespielt. `rdna4-hdcp=1` führt
   die Handshakes für HDCP 1.4 und 2.2 testweise über DisplayPort aus (`debug.rdna4_hdcp`,
-  [docs/hdcp-plan.md](../hdcp-plan.md)); bis einschließlich 0.5.10 meldete der Link keine Verschlüsselung. FairPlay würde die eigene
+  [docs/hdcp-plan.md](../hdcp-plan.md)); bis einschließlich 0.5.11 meldete der Link keine Verschlüsselung. FairPlay würde die eigene
   Video-Dekodierung des Treibers ohnehin kaum akzeptieren (Issue #109).
 
 ### Rechner und Karten

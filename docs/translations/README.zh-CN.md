@@ -183,7 +183,7 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 6. 从与 kext **同一发布版本**的 `AMDRadeonRDNA4-<version>.pkg` 安装用户空间驱动（Metal、OpenGL、Vulkan），然后重启：
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
    ```
 
    也可以双击安装；安装包未签名，因此第一次访达会拒绝打开：按住 Control 键点按它并选择 **打开**。它安装的内容见：[Metal、OpenGL 与 Vulkan](#metalopengl-与-vulkan)。
@@ -406,7 +406,7 @@ tools/vm/vm-opencore.sh --kext "$(make -s product-dir VMTEST=1)"/AMDRadeonRDNA4.
 - 在 Tahoe 上，启动时未连接的显示器在之后接入时不会点亮：请接好它再重启。（`rdna4-accelbare=0` 会像 Tahoe 之前那样把未使用的端口展示给 WindowServer，那时这样是可行的；尚未在 Tahoe 上尝试。）
 - 部分高速 DisplayPort 模式会被拒绝，显示器停留在较慢的模式：不使用 DSC 时，启动显示器需要 kext 自带表格中的时序。提交一个 issue，附上显示器名称和日志中的 `modes:` 行，相应的模式就会被加入（如 issue #107、#127 和 #132）。
 - 显示流压缩（DSC，用于 3840x2160 120 Hz、144 Hz 和 240 Hz 等模式）只能在 DisplayPort 启动显示器上工作，该显示器须接在显卡的第一个 DisplayPort 接口上，且 OpenCore 控制台的尺寸须与该模式一致。接有第二台显示器时，4K 240 Hz 可能不会出现。DSC 在第二台显示器上不可用。
-- 在 0.5.10 及更早版本中，DisplayPort 启动显示器如果断电（而不只是拔掉线缆），会一直黑屏，直到更改其显示模式（下一版本已修复）。在 Samsung Odyssey G70D 上，此后 144 Hz 的 HDR 会显得发白，直到显示器睡眠并唤醒一次。
+- 在 0.5.11 及更早版本中，DisplayPort 启动显示器如果断电（而不只是拔掉线缆），会一直黑屏，直到更改其显示模式（下一版本已修复）。在 Samsung Odyssey G70D 上，此后 144 Hz 的 HDR 会显得发白，直到显示器睡眠并唤醒一次。
 - DisplayPort 启动显示器上大于 OpenCore 控制台的模式仅在它是唯一连接的显示器时可用。HDMI 启动显示器保持控制台的尺寸，接在被动 DP++ 转接头后面的 4K 显示器除外。将 OpenCore 的 `Resolution` 设为 `Max` 可以避免这两个问题。
 - 不支持 DisplayPort MST（菊花链显示器、MST 集线器和扩展坞）。
 - 不支持 HDMI 2.1（FRL）：HDMI 最高 600 MHz，即 3840x2160 60 Hz。
@@ -424,7 +424,7 @@ tools/vm/vm-opencore.sh --kext "$(make -s product-dir VMTEST=1)"/AMDRadeonRDNA4.
 - 浏览器中的视频可能丢帧，见于只接一台显示器的情况（issue #112）；`rdna4-headvbl=1` 对报告者有所帮助。
 - 在关键帧之间改变尺寸的 VP9 或 AV1 码流（参考帧缩放）无法解码，AV1 super-resolution 也无法解码。在关键帧处改变尺寸则已支持。
 - MLX：重复进行 4096x4096 矩阵乘法可能使显卡挂起，直到重启；`mx.random` 无法转换。
-- HDCP：受保护内容（Apple TV 应用中购买和租借的内容、Safari 中的 DRM 流）无法播放。`rdna4-hdcp=1` 会以测试方式在 DisplayPort 上执行 HDCP 1.4 和 2.2 握手（`debug.rdna4_hdcp`，[docs/hdcp-plan.md](../hdcp-plan.md)）；截至 0.5.10，链路未报告已加密。而且无论如何 FairPlay 都不太可能接受驱动自己的视频解码（issue #109）。
+- HDCP：受保护内容（Apple TV 应用中购买和租借的内容、Safari 中的 DRM 流）无法播放。`rdna4-hdcp=1` 会以测试方式在 DisplayPort 上执行 HDCP 1.4 和 2.2 握手（`debug.rdna4_hdcp`，[docs/hdcp-plan.md](../hdcp-plan.md)）；截至 0.5.11，链路未报告已加密。而且无论如何 FairPlay 都不太可能接受驱动自己的视频解码（issue #109）。
 
 ### 机器与显卡
 

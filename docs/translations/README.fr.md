@@ -280,7 +280,7 @@ compile à partir de `userspace/gadget`. Elle nécessite macOS 13 ou ultérieur.
    le kext, puis redémarrez :
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
    ```
 
    Ou double-cliquez dessus ; le paquet n'est pas signé, donc la première fois le Finder le refuse : faites un Contrôle-clic dessus et choisissez
@@ -565,7 +565,7 @@ GPU paravirtuel sont dans `docs/m0-pvgpu.md` et `docs/m1-stream.md`, celles du p
 - Display Stream Compression (DSC, pour des modes comme 3840x2160 à 120, 144 et 240 Hz) ne fonctionne que sur l'écran de démarrage
   DisplayPort, sur le premier connecteur DisplayPort de la carte, avec la console OpenCore à la taille même du mode. La 4K à 240 Hz peut
   manquer à côté d'un deuxième écran. Le DSC ne fonctionne pas sur un deuxième écran.
-- Un écran de démarrage DisplayPort privé de courant, et pas seulement de son câble, reste noir jusqu'à la 0.5.10
+- Un écran de démarrage DisplayPort privé de courant, et pas seulement de son câble, reste noir jusqu'à la 0.5.11
   incluse tant que son mode d'affichage n'est pas changé (corrigé pour la prochaine version). Sur un Samsung Odyssey
   G70D, le HDR à 144 Hz paraît ensuite délavé jusqu'à ce que l'écran se mette en veille puis se réveille.
 - Les modes plus grands que la console OpenCore ne fonctionnent sur un écran de démarrage DisplayPort que s'il est le seul écran connecté.
@@ -594,7 +594,7 @@ GPU paravirtuel sont dans `docs/m0-pvgpu.md` et `docs/m1-stream.md`, celles du p
   AV1. Un changement de taille sur une image clé est suivi.
 - MLX : des multiplications de matrices 4096x4096 répétées peuvent bloquer la carte jusqu'à un redémarrage, et `mx.random` ne se traduit pas.
 - HDCP : le contenu protégé (achats et locations dans l'app Apple TV, flux DRM dans Safari) ne se lit pas. `rdna4-hdcp=1` exécute les
-  handshakes HDCP 1.4 et 2.2 à titre de test en DisplayPort (`debug.rdna4_hdcp`, [docs/hdcp-plan.md](../hdcp-plan.md)) ; jusqu'à la 0.5.10,
+  handshakes HDCP 1.4 et 2.2 à titre de test en DisplayPort (`debug.rdna4_hdcp`, [docs/hdcp-plan.md](../hdcp-plan.md)) ; jusqu'à la 0.5.11,
   le lien ne se signalait pas comme chiffré. De toute façon, il est peu probable que FairPlay accepte le décodage vidéo propre au pilote
   (issue #109).
 

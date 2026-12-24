@@ -277,7 +277,7 @@ a partir de `userspace/gadget`. Ele precisa do macOS 13 ou posterior.
    o kext, e então reinicie:
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
    ```
 
    Ou dê um clique duplo nele; o pacote não é assinado, então na primeira vez o Finder o recusa: clique nele com Control pressionado e escolha
@@ -562,7 +562,7 @@ GPU paravirtual estão em `docs/m0-pvgpu.md` e `docs/m1-stream.md`, as do driver
 - O Display Stream Compression (DSC, para modos como 3840x2160 a 120, 144 e 240 Hz) só funciona na tela de inicialização DisplayPort,
   no primeiro conector DisplayPort da placa, com o console do OpenCore no tamanho do próprio modo. O 4K a 240 Hz pode
   faltar ao lado de uma segunda tela. O DSC não funciona numa segunda tela.
-- Uma tela de inicialização DisplayPort que fica sem energia, e não só sem o cabo, permanece preta até a 0.5.10,
+- Uma tela de inicialização DisplayPort que fica sem energia, e não só sem o cabo, permanece preta até a 0.5.11,
   inclusive, enquanto seu modo de exibição não for alterado (corrigido para a próxima versão). Num Samsung Odyssey G70D,
   o HDR a 144 Hz fica desbotado depois disso, até a tela entrar em repouso e ser reativada.
 - Modos maiores que o console do OpenCore só funcionam numa tela de inicialização DisplayPort quando ela é a única tela conectada.
@@ -590,7 +590,7 @@ GPU paravirtual estão em `docs/m0-pvgpu.md` e `docs/m1-stream.md`, as do driver
   do AV1. Uma mudança de tamanho num quadro-chave é acompanhada.
 - MLX: multiplicações de matrizes 4096x4096 repetidas podem travar a placa até uma reinicialização, e `mx.random` não é traduzido.
 - HDCP: conteúdo protegido (compras e aluguéis no app Apple TV, streams com DRM no Safari) não é reproduzido. `rdna4-hdcp=1` executa
-  os handshakes HDCP 1.4 e 2.2 como teste via DisplayPort (`debug.rdna4_hdcp`, [docs/hdcp-plan.md](../hdcp-plan.md)); até a 0.5.10 o
+  os handshakes HDCP 1.4 e 2.2 como teste via DisplayPort (`debug.rdna4_hdcp`, [docs/hdcp-plan.md](../hdcp-plan.md)); até a 0.5.11 o
   link não informava criptografia. De qualquer forma, é improvável que o FairPlay aceite a decodificação de vídeo própria do driver
   (issue #109).
 

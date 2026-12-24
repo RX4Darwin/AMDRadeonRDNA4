@@ -279,7 +279,7 @@ compila a partir de `userspace/gadget`. Necesita macOS 13 o posterior.
    el kext, y luego reinicia:
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
    ```
 
    O haz doble clic en él; el paquete no está firmado, así que la primera vez Finder lo rechaza: haz Control-clic en él y elige
@@ -564,7 +564,7 @@ GPU paravirtual están en `docs/m0-pvgpu.md` y `docs/m1-stream.md`, las del cont
 - Display Stream Compression (DSC, para modos como 3840x2160 a 120, 144 y 240 Hz) solo funciona en la pantalla de arranque DisplayPort,
   en el primer conector DisplayPort de la tarjeta, con la consola de OpenCore al tamaño del propio modo. El 4K a 240 Hz puede
   faltar junto a una segunda pantalla. DSC no funciona en una segunda pantalla.
-- Una pantalla de arranque DisplayPort que se queda sin corriente, no solo sin cable, permanece en negro hasta la 0.5.10
+- Una pantalla de arranque DisplayPort que se queda sin corriente, no solo sin cable, permanece en negro hasta la 0.5.11
   inclusive mientras no se cambie su modo de pantalla (corregido para la próxima versión publicada). En un Samsung
   Odyssey G70D, el HDR a 144 Hz se ve después descolorido hasta que la pantalla entra en reposo y se reactiva.
 - Los modos mayores que la consola de OpenCore funcionan en una pantalla de arranque DisplayPort solo cuando es la única pantalla conectada.
@@ -593,7 +593,7 @@ GPU paravirtual están en `docs/m0-pvgpu.md` y `docs/m1-stream.md`, las del cont
 - MLX: multiplicaciones de matrices de 4096x4096 repetidas pueden colgar la tarjeta hasta reiniciar, y `mx.random` no se traduce.
 - HDCP: el contenido protegido (compras y alquileres de la app Apple TV, streams con DRM en Safari) no se reproduce. `rdna4-hdcp=1` ejecuta
   los protocolos de enlace HDCP 1.4 y 2.2 como prueba por DisplayPort (`debug.rdna4_hdcp`, [docs/hdcp-plan.md](../hdcp-plan.md)); hasta la
-  0.5.10 el enlace no informaba de cifrado. De todos modos es poco probable que FairPlay acepte la decodificación de video propia del
+  0.5.11 el enlace no informaba de cifrado. De todos modos es poco probable que FairPlay acepte la decodificación de video propia del
   controlador (issue #109).
 
 ### Equipos y tarjetas

@@ -183,7 +183,7 @@ macOS の OpenGL 4.1 は Metal 上で動作します（`AppleMetalOpenGLRenderer
 6. kext と**同じリリース**の `AMDRadeonRDNA4-<version>.pkg` からユーザー空間ドライバー（Metal、OpenGL、Vulkan）をインストールし、再起動します：
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
    ```
 
    ダブルクリックでもインストールできます。パッケージは署名されていないため、初回は Finder に拒否されます。Control キーを押しながらクリックして **開く**を選んでください。インストールされる内容は「[Metal、OpenGL、Vulkan](#metalopenglvulkan)」を参照してください。
@@ -406,7 +406,7 @@ tools/vm/vm-opencore.sh --kext "$(make -s product-dir VMTEST=1)"/AMDRadeonRDNA4.
 - Tahoe では、起動時に接続されていなかったディスプレイを後から接続しても点灯しません。接続した状態で再起動してください。（`rdna4-accelbare=0` にすると Tahoe より前と同様に未使用ポートを WindowServer に見せます。Tahoe より前ではこれで動作しますが、Tahoe では未試行です。）
 - 一部の高速な DisplayPort モードは拒否され、ディスプレイはより遅いモードのままになります。DSC を使わない場合、ブートディスプレイには kext 自身のテーブルにあるタイミングが必要なためです。モニター名とログの `modes:` 行を添えて issue を立てれば、モードが追加されます（issue #107、#127、#132 と同様）。
 - Display Stream Compression（DSC。3840x2160 の 120 Hz、144 Hz、240 Hz などのモード向け）は、カードの 1 番目の DisplayPort コネクターに接続した DisplayPort ブートディスプレイで、OpenCore コンソールがそのモードと同じサイズの場合にのみ動作します。2 台目のディスプレイがあると、4K 240 Hz が表示されないことがあります。2 台目のディスプレイでは DSC は動作しません。
-- DisplayPort ブートディスプレイは、ケーブルが抜けただけでなく電源が切れた場合、0.5.10 まではディスプレイモードを変更するまで真っ黒のままです（次のリリースで修正）。Samsung Odyssey G70D では、その後 144 Hz の HDR が、ディスプレイがいったんスリープして復帰するまで白っぽく表示されます。
+- DisplayPort ブートディスプレイは、ケーブルが抜けただけでなく電源が切れた場合、0.5.11 まではディスプレイモードを変更するまで真っ黒のままです（次のリリースで修正）。Samsung Odyssey G70D では、その後 144 Hz の HDR が、ディスプレイがいったんスリープして復帰するまで白っぽく表示されます。
 - OpenCore コンソールより大きいモードは、DisplayPort ブートディスプレイだけが接続されている場合に限り動作します。HDMI ブートディスプレイは、パッシブ DP++ アダプター経由の 4K モニターを除き、コンソールのサイズのままです。OpenCore の `Resolution` を `Max` に設定すれば、どちらの問題も避けられます。
 - DisplayPort MST（デイジーチェーン接続のモニター、MST ハブやドック）には対応していません。
 - HDMI 2.1（FRL）には対応していません。HDMI は 600 MHz、3840x2160 60 Hz までです。
@@ -424,7 +424,7 @@ tools/vm/vm-opencore.sh --kext "$(make -s product-dir VMTEST=1)"/AMDRadeonRDNA4.
 - ブラウザーのビデオでコマ落ちすることがあります。ディスプレイ 1 台の構成で確認されています（issue #112）。報告者の環境では `rdna4-headvbl=1` で改善しました。
 - キーフレームとキーフレームの間でサイズが変わる VP9 や AV1 のストリーム（参照スケーリング）はデコードできません。AV1 の super-resolution も同様です。キーフレームでのサイズ変更には追従します。
 - MLX：4096x4096 の行列積を繰り返すと、再起動するまでカードがハングすることがあります。また、`mx.random` は変換できません。
-- HDCP：保護されたコンテンツ（Apple TV アプリでの購入・レンタル作品、Safari の DRM ストリーム）は再生できません。`rdna4-hdcp=1` は、テストとして DisplayPort 上で HDCP 1.4 と 2.2 のハンドシェイクを実行します（`debug.rdna4_hdcp`、[docs/hdcp-plan.md](../hdcp-plan.md)）。0.5.10 までは、リンクの暗号化は報告されませんでした。いずれにせよ、FairPlay がドライバー独自のビデオデコードを受け入れる可能性は低いと考えられます（issue #109）。
+- HDCP：保護されたコンテンツ（Apple TV アプリでの購入・レンタル作品、Safari の DRM ストリーム）は再生できません。`rdna4-hdcp=1` は、テストとして DisplayPort 上で HDCP 1.4 と 2.2 のハンドシェイクを実行します（`debug.rdna4_hdcp`、[docs/hdcp-plan.md](../hdcp-plan.md)）。0.5.11 までは、リンクの暗号化は報告されませんでした。いずれにせよ、FairPlay がドライバー独自のビデオデコードを受け入れる可能性は低いと考えられます（issue #109）。
 
 ### マシンとカード
 

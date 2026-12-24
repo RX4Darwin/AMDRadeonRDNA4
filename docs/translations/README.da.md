@@ -276,7 +276,7 @@ fra `userspace/gadget`. Den kræver macOS 13 eller nyere.
    kexten, og genstart derefter:
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
    ```
 
    Eller dobbeltklik på den; pakken er ikke signeret, så første gang afviser Finder den: Ctrl-klik på den og vælg
@@ -561,7 +561,7 @@ Hvad hver mappe og kildefil er: [docs/index.md](../index.md). Designnoterne og m
 - Display Stream Compression (DSC, til tilstande som 3840x2160 ved 120, 144 og 240 Hz) virker kun på DisplayPort-boot-skærmen,
   på kortets første DisplayPort-stik, med OpenCore-konsollen i tilstandens egen størrelse. 4K ved 240 Hz kan mangle
   ved siden af en anden skærm. DSC virker ikke på en anden skærm.
-- En DisplayPort-boot-skærm, der mister strømmen og ikke kun sit kabel, forbliver sort til og med 0.5.10, indtil
+- En DisplayPort-boot-skærm, der mister strømmen og ikke kun sit kabel, forbliver sort til og med 0.5.11, indtil
   skærmtilstanden ændres (rettet til næste udgivelse). På en Samsung Odyssey G70D ser HDR ved 144 Hz derefter udvasket
   ud, indtil skærmen har sovet og er vågnet igen.
 - Tilstande større end OpenCore-konsollen virker på en DisplayPort-boot-skærm kun, når den er den eneste tilsluttede skærm.
@@ -590,7 +590,7 @@ Hvad hver mappe og kildefil er: [docs/index.md](../index.md). Designnoterne og m
 - MLX: gentagne 4096x4096-matrixmultiplikationer kan få kortet til at hænge indtil en genstart, og `mx.random` oversættes ikke.
 - HDCP: beskyttet indhold (køb og leje i Apple TV-appen, DRM-streams i Safari) afspilles ikke. `rdna4-hdcp=1` kører
   HDCP 1.4- og 2.2-handshakes som en test over DisplayPort (`debug.rdna4_hdcp`,
-  [docs/hdcp-plan.md](../hdcp-plan.md)); til og med 0.5.10 rapporterede linket ikke kryptering. FairPlay vil næppe
+  [docs/hdcp-plan.md](../hdcp-plan.md)); til og med 0.5.11 rapporterede linket ikke kryptering. FairPlay vil næppe
   acceptere driverens egen videoafkodning alligevel (issue #109).
 
 ### Maskiner og kort
