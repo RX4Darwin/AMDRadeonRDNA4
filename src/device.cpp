@@ -5150,7 +5150,7 @@ IOReturn RDNA4Device::applyModeRaw(const Modes::Mode &m) {
 	      "%lu DMUB commands, request timing %s", m.id, m.t.hActive, m.t.vActive, m.refreshMilliHz / 1000,
 	      m.refreshMilliHz % 1000, m.t.pixelClockKHz, ModeSet::vstartupLines(m.t),
 	      static_cast<unsigned long>(modePlan.count), static_cast<unsigned long>(modePlan.ncmds),
-	      !t.nextra ? "kept" : toBoot ? "the GOP's, as it was at boot" : "from Linux for this mode");
+	      !t.nextra ? "kept" : toBoot ? "the GOP's, as it was at boot" : "for this mode");
 	if (dp)
 		FBLOG("modes: DisplayPort, link untouched: DTO %u + %u / %u -> %u + %u / %u, DP_VID_M 0x%x -> 0x%x",
 		      dtoNow.integer, dtoNow.phase, dtoNow.modulo, t.dto.integer, t.dto.phase, t.dto.modulo,
@@ -6717,7 +6717,7 @@ IOReturn RDNA4Device::applySecondPipeMode(const Modes::Mode &m) {
 	};
 	FBLOG("pipe2: switching to id %u %ux%u@%u.%03u (%u kHz), request timing %s", m.id, m.t.hActive, m.t.vActive,
 	      m.refreshMilliHz / 1000, m.refreshMilliHz % 1000, m.t.pixelClockKHz,
-	      Pipe2::modeKnown(m.t) ? "from Linux for this mode" : "of the lit mode");
+	      Pipe2::modeKnown(m.t) ? "for this mode" : "of the lit mode");
 	const bool ok = retime(m.t);
 	if (!ok) {
 		FBLOG("pipe2: switch to id %u failed: %s", m.id, why);

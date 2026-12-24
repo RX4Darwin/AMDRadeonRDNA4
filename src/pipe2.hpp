@@ -189,7 +189,8 @@ bool build(const Target &t, Plan &out, const char **why);
 //
 // modeSteps gives the updates for a switch to `to`, for the OTG update lock
 // after the mode-set engine's own steps (ModeSet::Target::extra). For a
-// timing of the table they are Linux's values for it. For any other they are
+// timing of the table they are Linux's values for it, and for the boot display's table (pipe 0, first DisplayPort connector) the same
+// values worked out for any other timing. For the other tables' other timings they are
 // the plan mode's values of the registers the engine leaves alone, that is
 // the state the pipe was lit in; such a mode should stay near the plan's
 // pixel clock.
@@ -198,7 +199,10 @@ enum class ModeRegs : uint8_t {
 	Apply,   // what the switch writes
 	All,     // every register that changes with the mode, as Linux leaves it: only for a timing of the table
 };
+// Whether modeSteps has values for `t` itself: a row of the table, or, in the boot display's table, worked out (ruleValue, pipe2.cpp).
 bool modeKnown(const Edid::DetailedTiming &t);
+// For the host test: the values in the table's rows that the rule does not come to (`rows`: how many it covers, 0 without a rule).
+size_t ruleMismatches(size_t &rows);
 const Edid::DetailedTiming *knownModes(size_t &count);   // the table's timings, the plan's first
 size_t modeSteps(const Edid::DetailedTiming &to, ModeSet::Step *out, size_t cap, ModeRegs which = ModeRegs::Apply);
 // The DET segments the pipe holds after a switch to `to`.

@@ -117,7 +117,7 @@ second display only modes within 25 % of 148.5 MHz are offered besides those.
 
 Lines to find:
 
-- for each switch: `pipe2: switching to id N WxH@R (K kHz), request timing from Linux for this mode`, then
+- for each switch: `pipe2: switching to id N WxH@R (K kHz), request timing for this mode`, then
   `pipe2: now WxH at K kHz, OTG1 measured R Hz; ... DET n`
 - for step 2, between those two: `pipe2: N lane(s) at rate 0x.. for 285500 kHz` (or `333070`) and
   `pipe2: link n, ...: trained after N attempt(s)` at the larger link (4 lanes at rate 0x0a for 120 and 144 Hz

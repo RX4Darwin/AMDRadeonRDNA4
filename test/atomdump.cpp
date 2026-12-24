@@ -2144,11 +2144,15 @@ static int testPipe2Table() {
 	                  "pipe2: a known mode with its syncs elsewhere is not found");
 	const size_t nOther = Pipe2::modeSteps(other, extra, Pipe2::kMaxModeSteps);
 	const size_t nKnown = Pipe2::modeSteps(known[1], want, Pipe2::kMaxModeSteps);
+	// The boot display's table: its rows' values all come out of the rule too, and the other timing gets the rule's.
+	size_t ruleRows = 0;
+	const size_t ruleWrong = Pipe2::ruleMismatches(ruleRows);
+	failures += check(!ruleWrong && (ruleRows > 0) == Pipe2::modeKnown(other), "pipe2: %zu values in %zu rows are not the rule's", ruleWrong, ruleRows);
 	bool otherIsLit = !Pipe2::modeKnown(other) && nOther > 0 && nOther < nKnown &&
 	                  Pipe2::modeSteps(other, want, Pipe2::kMaxModeSteps, Pipe2::ModeRegs::All) == 0;
-	for (size_t i = 0; i < nOther; i++)
+	for (size_t i = 0; !ruleRows && i < nOther; i++)
 		otherIsLit = otherIsLit && (lit.get(extra[i].seg, extra[i].dword) & extra[i].mask) == extra[i].value;
-	failures += check(otherIsLit, "pipe2: a mode outside the table: %zu steps (a known one %zu)", nOther, nKnown);
+	failures += check(ruleRows ? nOther == nKnown : otherIsLit, "pipe2: a mode outside the table: %zu steps (a known one %zu)", nOther, nKnown);
 	failures += check(outside == outsideBefore, "pipe2: a mode switch leaves the pipe's blocks");
 	// DML gives the 144 Hz mode more of the DET buffer than the lit one.
 	failures += check(Pipe2::modeDetSegments(c.timing) == c.detSegments && Pipe2::modeDetSegments(other) == c.detSegments &&
