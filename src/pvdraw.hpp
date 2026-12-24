@@ -410,8 +410,8 @@ static inline void linearArray2d(uint32_t *t, uint64_t gpu, uint32_t format, uin
 }
 
 // One pass of colour attachment 0's Metal blend state: {source factor, destination factor, operation} -> CB_BLEND0_CONTROL and
-// SX_MRT0_BLEND_OPT. The card ignores SEPARATE_ALPHA_BLEND here (rig 2026-10-22, mtlprobe blendx: alpha always takes the colour
-// equation), so a pass has one equation for all four channels and differing alpha is a second pass (runDraw).
+// SX_MRT0_BLEND_OPT, one equation for all four channels: blendBoth below makes one of colour's and alpha's. (The PV host's runDraw draws
+// alpha that differs in a second pass: it was thought the card ignored SEPARATE_ALPHA_BLEND, 2026-10-22.)
 // Metal's factors are AMD's BlendOp in another order; for min and max AMD wants both factors One (Metal ignores them there).
 struct BlendPass {
 	uint32_t control, opt;
@@ -429,6 +429,14 @@ struct BlendPass {
 		opt = 0x00770077 | uint32_t{optComb[op]} << 8 | uint32_t{optComb[op]} << 24;   // PRESERVE_NONE_IGNORE_NONE, as RADV for factors it has no rule for
 	}
 };
+
+// Colour's equation and alpha's in one (SEPARATE_ALPHA_BLEND)
+static inline BlendPass blendBoth(const BlendPass &rgb, const BlendPass &alpha) {
+	BlendPass both = rgb;
+	both.control = (rgb.control & 0xffffu) | (alpha.control & 0xffff0000u) | 1u << 29;
+	both.opt = (rgb.opt & 0xffffu) | (alpha.opt & 0xffff0000u);
+	return both;
+}
 
 // The entry list {u8 n, n x {u8 key, u8 size, value}} at `at`: the 4-byte values of keys below `keys` into values (those absent keep theirs);
 // returns where the list ends, 0 if it runs past len.

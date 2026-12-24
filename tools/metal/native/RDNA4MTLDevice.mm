@@ -6331,7 +6331,7 @@ enum { kMaxBufferIndex = 31, kTableBuffers = 31 };   // a stage's table holds bu
 // the arguments as text} (reflection), {"SCRT", u32 its bytes of scratch a lane} for a shader that uses scratch (older translations
 // have none: drawn as if it fits the ring), and last {"ROGS", u32 the code's dword} for a fragment shader with raster order groups.
 enum { kRgfxMagic = 0x58464752u, kHead = 8, kTxrd = 0x44525854u, kTxwr = 0x52575854u, kPosm = 0x4d534f50u, kScrt = 0x54524353u,
-       kMrts = 0x5354524du, kArgr = 0x52475241u, kRogs = 0x53474f52u };
+       kMrts = 0x5354524du, kArgr = 0x52475241u, kRogs = 0x53474f52u, kPsfl = 0x4c465350u };
 
 @interface RDNA4MTLRenderPipeline : NSObject <MTLRenderPipelineState>
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLRenderPipelineDescriptor *)descriptor error:(NSError **)error;
@@ -6355,6 +6355,8 @@ enum { kRgfxMagic = 0x58464752u, kHead = 8, kTxrd = 0x44525854u, kTxwr = 0x52575
 @property (readonly, direct) uint32_t mrtExports;
 // the fragment function has raster order groups (its blob's ROGS record): run once a pixel and primitive, overlapping ones in their order
 @property (readonly, direct) BOOL rasterOrdered;
+@property (readonly, direct) BOOL wave64;                // the fragment code is for waves of 64 pixels (the blob's PSFL record)
+@property (readonly, direct) BOOL keepsPixels;           // the fragment code never discards a pixel nor writes memory (the same record)
 @property (readonly, direct) uint32_t halfExports;      // bit n: the code's colour export n is four halves, not floats (pvdraw.hpp colourExport)
 @property (readonly, direct) BOOL alphaToCoverage;      // alphaToCoverageEnabled: fragments of alpha below 0.5 discarded (RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE)
 @property (readonly, direct) uint64_t code;             // GPU address of the VS
@@ -7289,7 +7291,7 @@ static void heldIdle(RDNA4MTLDevice *device)
 	MTLPixelFormat _formats[8];
 	uint32_t _textures[2], _posm[2];   // _posm: 0 or 1 + the attribute, the buffer
 	uint32_t _scratchBytes;
-	BOOL _rasterOrdered;
+	BOOL _rasterOrdered, _wave64, _keepsPixels;
 	uint32_t _waitAt;                  // the dword of the fragment code that is its s_wait_event
 	NSString *_arguments[2];           // (argumentsOf:)
 }
@@ -7521,6 +7523,8 @@ static BOOL integerFormat(MTLPixelFormat f)
 			_scratchBytes = MAX(_scratchBytes, next[1]), next += 2;
 		if (k && next && (const uint8_t *)(next + 2) <= end && next[0] == kRogs)
 			_rasterOrdered = YES, _waitAt = next[1];
+		if (k && next && (const uint8_t *)(next + 2) <= end && next[0] == kPsfl)
+			_wave64 = next[1] & 1, _keepsPixels = next[1] >> 1 & 1;
 	}
 	// A fragment function whose colour LLVM left out entirely (Core Animation's TkfhBvcmA2Xh_IsrcM1 is s_endpgm alone) has no export, while its
 	// header says it has a colour: drawn with a colour format the hardware waits for an export forever (WindowServer's gfx ring hung,
@@ -7601,6 +7605,8 @@ static BOOL integerFormat(MTLPixelFormat f)
 - (BOOL)broken { return _broken; }
 - (uint32_t)scratchBytes { return _scratchBytes; }
 - (BOOL)rasterOrdered { return _rasterOrdered; }
+- (BOOL)wave64 { return _wave64; }
+- (BOOL)keepsPixels { return _keepsPixels; }
 - (const uint32_t *)vs { return _words[0]; }
 - (const uint32_t *)ps { return _words[1]; }
 - (const uint32_t *)inputCntl { return _cntl; }
@@ -15546,20 +15552,17 @@ enum { kCopyLayouts = 2 * kSlots };
 	// blend optimisation
 	const BOOL dualSource = (ps[7] >> 18 & 1) && !noColour;
 	const BOOL depthOut = ps[7] >> 19 & 1;   // the fragment shader exports its depth (MRTZ)
-	// KILL_ENABLE: any fragment shader may discard (discard_fragment, alpha to coverage, a cut-out shadow caster); without it the depth
+	// KILL_ENABLE: a fragment shader that may discard (discard_fragment, alpha to coverage, a cut-out shadow caster); without it the depth
 	// block wrote the depth of fragments the shader then discarded (early Z): Daggerfall Unity's billboards white, their light falling on
-	// the depth of their transparent texels (2026-11-22)
+	// the depth of their transparent texels (2026-11-22). Not for one that never does (keepsPixels): with it a draw that writes no colour,
+	// a shadow map's, went at an eighth of the rate (2026-12-24)
 	// Raster order groups: PRIMITIVE_ORDERED_PIXEL_SHADER, waves that cover the same pixel in primitive order (the shader's s_wait_event), and
 	// OVERRIDE_INTRINSIC_RATE_ENABLE with rate 0: overlap by the pixel whatever the samples (RADV's pixel interlock, gfx11+);
 	// EXEC_ON_NOOP: run also when no colour is written (a write mask of none)
-	const uint32_t dbShader = (noColour ? 0x600u : 0x10u) | 0x40u | (p.rasterOrdered ? 1u << 16 | 1u << 25 | 1u << 10 : 0u);
-	// Blending as the PV host's runDraw: the colour pass and, when alpha's equation differs and both are written, an alpha-only pass after it
-	// (the card ignores SEPARATE_ALPHA_BLEND). ponytail: a colour factor reading destination alpha sees the alpha from before the draw.
+	const uint32_t dbShader = (noColour && !p.keepsPixels ? 0x600u : 0x10u) | (p.keepsPixels ? 0 : 0x40u) | (p.rasterOrdered ? 1u << 16 | 1u << 25 | 1u << 10 : 0u);
 	const uint32_t *blend = [p blendOf:d->attachment];
 	const uint32_t mask = (blend[9] >> 3 & 1) | (blend[9] >> 1 & 2) | (blend[9] << 1 & 4) | (blend[9] << 3 & 8);   // Metal's A, B, G, R bits
-	const BlendPass rgbPass(blend[3], blend[4], blend[5]), alphaPass(blend[6], blend[7], blend[8]);
-	const bool split = blend[2] && rgbPass.control != alphaPass.control && (mask & 7) && (mask & 8);
-	const BlendPass &first = mask & 7 ? rgbPass : alphaPass;
+	const BlendPass both = blendBoth({ blend[3], blend[4], blend[5] }, { blend[6], blend[7], blend[8] });
 	// The other targets' write masks (CB_TARGET_MASK's bits, of both passes) and blending, each as the first's
 	const uint32_t info = targetInfo(t.pixelFormat);
 	// How each target takes its colour (pvdraw.hpp colourExport): SPI_SHADER_COL_FORMAT, SX_PS_DOWNCONVERT and SX_BLEND_OPT_EPSILON
@@ -15571,7 +15574,7 @@ enum { kCopyLayouts = 2 * kSlots };
 		downconvert |= (halves ? e.downconvert : 0) << 4 * k, epsilon |= (halves ? e.epsilon : 0) << 4 * k;
 	};
 	exportsTo(0, info);
-	uint32_t besideMask = 0, besideAlpha = 0, control[8] = {}, opt[8] = {}, alphaControl[8] = {}, alphaOpt[8] = {};
+	uint32_t besideMask = 0, control[8] = {}, opt[8] = {};
 	for (uint32_t k = 1; k < exports; k++) {
 		opt[k] = 0x06000600u;
 		exportsTo(k, other[k] ? targetInfo(other[k].pixelFormat) : 0);
@@ -15579,20 +15582,15 @@ enum { kCopyLayouts = 2 * kSlots };
 			continue;
 		const uint32_t *b = [p blendOf:k];
 		const uint32_t m = (b[9] >> 3 & 1) | (b[9] >> 1 & 2) | (b[9] << 1 & 4) | (b[9] << 3 & 8);
-		const BlendPass rgb(b[3], b[4], b[5]), alpha(b[6], b[7], b[8]);
-		const bool two = b[2] && rgb.control != alpha.control && (m & 7) && (m & 8);
-		const BlendPass &one = m & 7 ? rgb : alpha;
-		besideMask |= (two ? m & 7 : m) << 4 * k;
+		const BlendPass both = blendBoth({ b[3], b[4], b[5] }, { b[6], b[7], b[8] });
+		besideMask |= m << 4 * k;
 		if (b[2])
-			control[k] = one.control, opt[k] = one.opt;
-		if (two)
-			besideAlpha |= (m & 8) << 4 * k, alphaControl[k] = alpha.control, alphaOpt[k] = alpha.opt;
+			control[k] = both.control, opt[k] = both.opt;
 	}
 	// SPI_SHADER_COL_FORMAT of a draw without a colour: none, but with raster order groups what its code exports (32_R for the empty export)
 	// unless it exports the depth: with no export memory at all the waits never end (RADV's radv_needs_null_export_workaround: a hang)
 	const uint32_t emptyFormat = noColour && p.rasterOrdered && !depthOut ? (ps[7] >> 31 ? 1u : exportFormat) : 0u;
-	if (p.rasterOrdered && (split || besideAlpha))   // the alpha pass would run its reads and writes again
-		return rdna4Error([NSString stringWithFormat:@"%@: raster order groups with different blending for colour and alpha", p.names], 0);
+	const uint32_t targetMask = noColour ? 0u : mask | besideMask;
 	const uint32_t sx = d->scissor[0], sy = d->scissor[1], sx2 = MIN(sx + d->scissor[2], (uint32_t)t.width), sy2 = MIN(sy + d->scissor[3], (uint32_t)t.height);
 	if (sx >= sx2 || sy >= sy2)
 		return nil;   // nothing inside the scissor rectangle
@@ -15619,6 +15617,9 @@ enum { kCopyLayouts = 2 * kSlots };
 		// in v4), 2 for the fragment stage (air2amdgpu.cpp)
 		{ 0x76, 0x8a, vs[3] }, { 0x76, 0x8b, (vs[4] & ~0x3003eu) | 4u << 1 | 1u << 16 },
 		{ 0x76, 0x0a, ps[3] }, { 0x76, 0x0b, (ps[4] & ~0x3003eu) | 2u << 1 },
+		// PA_SC_MODE_CNTL_1: WALK_SIZE into a linear target, else WALK_FENCE_ENABLE (radeonsi's any_dst_linear), twice the rate
+		{ 0x69, 0x293, targetMask && t.samples <= 1 ? 0x060201b5u : 0x060201bcu },
+		{ 0x69, 0x190, p.wave64 ? 0u : 0x8000u },                        // SPI_PS_IN_CONTROL: PS_W32_EN
 		{ 0x69, 0x197, ps[5] }, { 0x69, 0x198, ps[6] },                   // SPI_PS_INPUT_ENA, SPI_PS_INPUT_ADDR
 		{ 0x69, 0x31e, (pitch - 1) << 16 | (height - 1) },               // CB_COLOR0_ATTRIB2: MIP0_WIDTH (the pitch), MIP0_HEIGHT
 		{ 0x69, 0x3b0, info },                                           // CB_COLOR0_INFO
@@ -15629,10 +15630,10 @@ enum { kCopyLayouts = 2 * kSlots };
 		{ 0x79, 0x242, kPrimitive[d->type][0] }, { 0x79, 0x266, kPrimitive[d->type][1] },     // VGT_PRIMITIVE_TYPE, VGT_GS_OUT_PRIM_TYPE
 		{ 0x76, 0x31, outs ? (outs - 1) | ins << 11 : 0x400u },          // SPI_SHADER_GS_OUT_CONFIG_PS
 		{ 0x69, 0x207, rasterMode }, { 0x69, 0x204, clipMode },          // PA_SU_SC_MODE_CNTL, PA_CL_CLIP_CNTL
-		{ 0x69, 0x1e0, blend[2] ? first.control : 0 },                   // CB_BLEND0_CONTROL
-		{ 0x69, 0x1d8, dualSource ? 0u : blend[2] ? first.opt : 0x06000600u },   // SX_MRT0_BLEND_OPT: else BLEND_DISABLED; NONE for dual source
+		{ 0x69, 0x1e0, blend[2] ? both.control : 0 },                   // CB_BLEND0_CONTROL
+		{ 0x69, 0x1d8, dualSource ? 0u : blend[2] ? both.opt : 0x06000600u },   // SX_MRT0_BLEND_OPT: else BLEND_DISABLED; NONE for dual source
 		{ 0x69, 0x216, dualSource ? 0x00cc0011u : 0x00cc0010u },         // CB_COLOR_CONTROL: ROP3 copy, MODE normal; DISABLE_DUAL_QUAD
-		{ 0x69, 0x214, noColour ? 0u : (split ? mask & 7 : mask) | besideMask },   // CB_TARGET_MASK
+		{ 0x69, 0x214, targetMask },   // CB_TARGET_MASK
 		// SPI_SHADER_COL_FORMAT: every target the code exports to, FP16_ABGR or 32_ABGR (both sources of dual-source blending 32_ABGR)
 		{ 0x69, 0x195, noColour && exports == 1 ? emptyFormat : dualSource ? 0x99u : exportFormat },
 		{ 0x69, 0x1d5, downconvert }, { 0x69, 0x1d6, epsilon },          // SX_PS_DOWNCONVERT, SX_BLEND_OPT_EPSILON
@@ -15759,6 +15760,15 @@ enum { kCopyLayouts = 2 * kSlots };
 			PUT(0xc0016900u), PUT(0x281), PUT(0x40000000u);
 	}
 	PUT(0xc0016900u), PUT(0x191), PUT(p.sprite ? 0x86bu : 0x869u);   // SPI_INTERP_CONTROL_0
+	{   // EXPERIMENT
+		static const char *const regs = getenv("RDNA4_REGS");
+		for (const char *r = regs; r && *r;) {
+			char *end;
+			const uint32_t reg = (uint32_t)strtoul(r, &end, 16), value = (uint32_t)strtoul(end + 1, &end, 16);
+			PUT(0xc0016900u), PUT(reg), PUT(value);
+			r = *end ? end + 1 : end;
+		}
+	}
 	const uint32_t seqState = m;   // the state above, the dynamic part below (the tables' addresses, the draw)
 	for (unsigned st = 0; st < 2; st++) {
 		const uint64_t table = miscGpu + 0x400 + 0x400 * st;
@@ -15793,32 +15803,15 @@ enum { kCopyLayouts = 2 * kSlots };
 		PUT(0xc0016900u), PUT(0x018), PUT(0x11000106u);
 		dumpSamples(d->visibility);
 	}
-	for (uint32_t pass = 0; pass < (split || besideAlpha ? 2u : 1u); pass++) {
-		if (pass) {   // the alpha pass
-			const uint32_t regs[3][2] = { { 0x1e0, alphaPass.control }, { 0x1d8, alphaPass.opt }, { 0x214, (split ? mask & 8 : 0) | besideAlpha } };
-			for (int r = 0; r < 3; r++)
-				PUT(0xc0016900u), PUT(regs[r][0]), PUT(regs[r][1]);
-			for (uint32_t k = 1; k < exports; k++)
-				if (besideAlpha >> 4 * k & 8)
-					PUT(0xc0016900u), PUT(0x1e0 + k), PUT(alphaControl[k]), PUT(0xc0016900u), PUT(0x1d8 + k), PUT(alphaOpt[k]);
-			// into several: the depth the first pass wrote tested equal and not written again, the stencil not written again
-			if (beside && d->depthGpu && d->depthWrite) {
-				PUT(0xc0016900u), PUT(0x01c);
-				PUT((d->stencilGpu ? d->stencilDepthControl : 0) | 2u | (uint32_t)MTLCompareFunctionEqual << 4);
-			}
-			if (beside && d->stencilGpu)
-				PUT(0xc0016900u), PUT(0x025), PUT(0);
-		}
-		PUT(0xc0027600u), PUT(0x8e), PUT(d->start), PUT(d->baseInstance);
-		PUT(0xc0002f00u), PUT(d->instances);
-		if (d->indexGpu)   // DRAW_INDEX_2 {max indices, address, count, initiator}
-			PUT(0xc0042700u), PUT(d->count), PUT((uint32_t)d->indexGpu), PUT((uint32_t)(d->indexGpu >> 32)), PUT(d->count), PUT(0);
-		else
-			PUT(0xc0012d00u), PUT(d->count), PUT(2);
-		if (!pass && d->visibility) {   // (the alpha pass covers the same samples)
-			dumpSamples(d->visibility + 8);
-			PUT(0xc0016900u), PUT(0x018), PUT(4);   // DB_COUNT_CONTROL as the stream has it
-		}
+	PUT(0xc0027600u), PUT(0x8e), PUT(d->start), PUT(d->baseInstance);
+	PUT(0xc0002f00u), PUT(d->instances);
+	if (d->indexGpu)   // DRAW_INDEX_2 {max indices, address, count, initiator}
+		PUT(0xc0042700u), PUT(d->count), PUT((uint32_t)d->indexGpu), PUT((uint32_t)(d->indexGpu >> 32)), PUT(d->count), PUT(0);
+	else
+		PUT(0xc0012d00u), PUT(d->count), PUT(2);
+	if (d->visibility) {
+		dumpSamples(d->visibility + 8);
+		PUT(0xc0016900u), PUT(0x018), PUT(4);   // DB_COUNT_CONTROL as the stream has it
 	}
 #undef PUT
 	const int overlapMode = needLeading
@@ -15830,13 +15823,13 @@ enum { kCopyLayouts = 2 * kSlots };
 	// A continuation: a draw in a run whose state is the last draw's in this batch, nothing queued between them (_queuedSeq), emits only the
 	// dynamic part of its packets and its fence; the registers still hold the rest. Its key is everything the full stream is made of but those:
 	// the template's addresses, the patched registers and the state packets. The full stream of 305 dwords, built and scanned, was 1.5 us of
-	// a draw's 3.1 (2026-12-21). One target, one blend pass, no scratch, no timing. RDNA4_DRAWCONT=0 builds every draw in full.
+	// a draw's 3.1 (2026-12-21). One target, no scratch, no timing. RDNA4_DRAWCONT=0 builds every draw in full.
 	static const BOOL contOn = rdna4EnvOn("RDNA4_DRAWCONT");
 	BOOL anyOther = NO;
 	for (uint32_t k = 1; k < exports; k++)
 		anyOther |= other[k] != nil;
 	const BOOL contShape = contOn && overlap && overlapMode == 2 && !needLeading && !finishBarrier && !drawTimeOn() && !scratchUsed && !anyOther &&
-	                       !split && !besideAlpha && 10 + sizeof patch / sizeof patch[0] + seqState <= sizeof _contKey / 4;
+	                       10 + sizeof patch / sizeof patch[0] + seqState <= sizeof _contKey / 4;
 	uint32_t key[sizeof _contKey / 4], keyLen = 0;
 	if (contShape) {
 		const uint64_t addresses[4] = { p.code, p.psCode, t.gpuBase, rings };

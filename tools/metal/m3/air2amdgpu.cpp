@@ -3282,11 +3282,13 @@ static bool kernelDesc(const Function &entry, const SmallVectorImpl<char> &objec
 // holds (16 waves of 64 = 1024 lanes against 512), which is what Geekbench 7's image filters and its pressure solver spend their time on
 // (2026-12-11). The ray traversal of rtlib.c is kept wave-of-32 too, but by hasRayQuery in compile(): linking rtlib.c inlines and erases
 // rdna4_rt_intersect, so it is no longer visible here.
+static uint64_t shaderScratch(ArrayRef<char> object);
 static bool waveOf32(const Function &k) {
+	const bool fragment = k.getCallingConv() == CallingConv::AMDGPU_PS;
 	static const StringRef prefixes[] = {"llvm.amdgcn.wave.", "llvm.amdgcn.mbcnt.", "llvm.amdgcn.ballot", "llvm.amdgcn.permlane",
 	                                     "llvm.amdgcn.readfirstlane", "llvm.amdgcn.readlane", "llvm.amdgcn.update.dpp",
 	                                     "llvm.amdgcn.mov.dpp", "llvm.amdgcn.ds.bpermute", "llvm.amdgcn.ds.swizzle",
-	                                     "llvm.amdgcn.wqm", "llvm.amdgcn.quad"};
+	                                     "llvm.amdgcn.wqm", "llvm.amdgcn.quad", "llvm.amdgcn.s.wait.event"};
 	const SyncScope::ID wavefront = k.getContext().getOrInsertSyncScopeID("wavefront");
 	for (const Instruction &i : instructions(k)) {
 		if (auto *f = dyn_cast<FenceInst>(&i); f && f->getSyncScopeID() == wavefront)
@@ -3297,7 +3299,9 @@ static bool waveOf32(const Function &k) {
 				continue;
 		if (auto *c = dyn_cast<CallBase>(&i); c && c->getCalledFunction())
 			for (const StringRef p : prefixes)
-				if (c->getCalledFunction()->getName().starts_with(p))
+				// (a fragment shader's whole-quad mode and its loops over the descriptors its lanes hold are right in either wave)
+				if (c->getCalledFunction()->getName().starts_with(p) &&
+				    !(fragment && (p.ends_with("wqm") || p.ends_with("quad") || p.ends_with("readfirstlane"))))
 					return true;
 	}
 	return false;
@@ -3585,6 +3589,27 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 	static const char *const w64Env = getenv("RDNA4_AIR2AMDGPU_WAVE64");
 	const bool wave32 = pal || !allowWave64 || hasRayQuery || waveOf32(*entry) || (w64Env && w64Env[0] && !atoi(w64Env));
 	std::unique_ptr<Module> m64 = wave32 ? nullptr : CloneModule(m);
+	if (entry->getCallingConv() == CallingConv::AMDGPU_PS)
+		for (const Instruction &i : instructions(*entry))
+			if (auto *k = dyn_cast<IntrinsicInst>(&i); k && (k->getIntrinsicID() == Intrinsic::amdgcn_kill || k->getIntrinsicID() == Intrinsic::amdgcn_wqm_demote))
+				entry->addFnAttr("rdna4-kills");
+	// A fragment shader for the native driver, its pixels in waves of 64 as Mesa's: into a tiled target waves of 32 filled 205 Gpixel/s, these
+	// 411 (2026-12-24). With scratch in waves of 32 again: the ring's slot is a wave of 32's.
+	static const char *const psEnv = getenv("RDNA4_AIR2AMDGPU_PSWAVE64");
+	if (entry->getCallingConv() == CallingConv::AMDGPU_PS && getenv("RDNA4_DRAW_SCRATCH") && !(psEnv && psEnv[0] == '0') && !hasRayQuery &&
+	    !waveOf32(*entry)) {
+		std::unique_ptr<TargetMachine> tm64(target->createTargetMachine(triple, "gfx1201", "+wavefrontsize64", topt, std::nullopt, std::nullopt,
+		                                                              CodeGenOptLevel::Default));
+		std::unique_ptr<Module> wide = CloneModule(m);
+		legacy::PassManager cg;
+		raw_svector_ostream out(object);
+		if (tm64 && !tm64->addPassesToEmitFile(cg, out, nullptr, CodeGenFileType::ObjectFile)) {
+			cg.run(*wide);
+			if (!shaderScratch(object))
+				return "";
+		}
+		object.clear();
+	}
 	{
 		raw_svector_ostream objectOut(object);
 		legacy::PassManager cg;
@@ -4605,9 +4630,9 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		if (auto name = sym.getName(); name && *name == f->getName())
 			if (auto v = sym.getValue(); !v || *v != 0)
 				return "the shader's entry is not at the start of its code";
-	uint32_t regs[4] = {};   // RSRC1, RSRC2, SPI_PS_INPUT_ENA, SPI_PS_INPUT_ADDR
+	uint32_t regs[5] = {};   // RSRC1, RSRC2, SPI_PS_INPUT_ENA, SPI_PS_INPUT_ADDR, SPI_PS_IN_CONTROL (PS_W32_EN, bit 15)
 	const uint64_t scratch = shaderScratch(object);   // the bytes of scratch a lane of its stages reserves
-	const uint64_t want[4] = {vertex ? 0x2c8au : 0x2c0au, vertex ? 0x2c8bu : 0x2c0bu, 0xa1b3, 0xa1b4};
+	const uint64_t want[5] = {vertex ? 0x2c8au : 0x2c0au, vertex ? 0x2c8bu : 0x2c0bu, 0xa1b3, 0xa1b4, 0xa1b6};
 	const auto &ef = elf->getELFFile();
 	if (auto shdrs = ef.sections())
 		for (const auto &sh : *shdrs) {
@@ -4622,7 +4647,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 				if (!pipes.isArray() || pipes.getArray().size() < 1)
 					continue;
 				for (auto &kv : pipes.getArray()[0].getMap(true)[".registers"].getMap(true))
-					for (unsigned k = 0; k < 4; k++)
+					for (unsigned k = 0; k < 5; k++)
 						if (kv.first.getKind() == msgpack::Type::UInt && kv.first.getUInt() == want[k])
 								regs[k] = static_cast<uint32_t>(kv.second.getUInt());
 			}
@@ -4681,6 +4706,10 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		if (found != 1)
 			return "raster order groups: " + std::to_string(found) + " places in the code look like the wait";
 		out.hsaco.append(reinterpret_cast<const char *>(rogs), sizeof(rogs));
+	} else if (!vertex) {   // last: bit 0: its code is for waves of 64 pixels; bit 1: it never discards one, nor writes memory
+		const bool keeps = !f->hasFnAttribute("rdna4-kills") && !written && !writesTexture;
+		const uint32_t psfl[2] = {0x4c465350 /* "PSFL" */, (regs[4] & 0x8000u ? 0u : 1u) | (keeps ? 2u : 0u)};
+		out.hsaco.append(reinterpret_cast<const char *>(psfl), sizeof(psfl));
 	}
 	out.buffers = 0;
 	out.written = written;

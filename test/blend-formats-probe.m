@@ -24,12 +24,17 @@ static const struct { const char *name; MTLPixelFormat format; enum Kind kind; i
 };
 
 // blending off; premultiplied over; over; the target's alpha (1 where the format has none); a colour above 1, clamped before it is blended
-static const struct { const char *name; BOOL on; MTLBlendFactor src, dst; float second[4]; } kCases[] = {
+static const struct { const char *name; BOOL on; MTLBlendFactor src, dst; float second[4]; BOOL apart; MTLBlendFactor srcA, dstA; } kCases[] = {
 	{ "off", NO, MTLBlendFactorOne, MTLBlendFactorZero, { 0.5f, 0.25f, 0.3f, 0.5f } },
 	{ "one, 1-srcA", YES, MTLBlendFactorOne, MTLBlendFactorOneMinusSourceAlpha, { 0.5f, 0.25f, 0.3f, 0.5f } },
 	{ "srcA, 1-srcA", YES, MTLBlendFactorSourceAlpha, MTLBlendFactorOneMinusSourceAlpha, { 0.5f, 0.25f, 0.3f, 0.5f } },
 	{ "dstA, 0", YES, MTLBlendFactorDestinationAlpha, MTLBlendFactorZero, { 0.5f, 0.25f, 0.3f, 0.5f } },
 	{ "above 1", YES, MTLBlendFactorSourceAlpha, MTLBlendFactorZero, { 1.5f, 0.25f, 1.25f, 0.5f } },
+	// alpha by an equation of its own: over with the alpha added up, alpha kept, colour kept
+	{ "alpha 1, 1-srcA", YES, MTLBlendFactorSourceAlpha, MTLBlendFactorOneMinusSourceAlpha, { 0.5f, 0.25f, 0.3f, 0.5f }, YES, MTLBlendFactorOne, MTLBlendFactorOneMinusSourceAlpha },
+	{ "alpha srcA, 0", YES, MTLBlendFactorOne, MTLBlendFactorZero, { 0.5f, 0.25f, 0.3f, 0.5f }, YES, MTLBlendFactorSourceAlpha, MTLBlendFactorZero },
+	{ "alpha 0, 1", YES, MTLBlendFactorOne, MTLBlendFactorZero, { 0.5f, 0.25f, 0.3f, 0.5f }, YES, MTLBlendFactorZero, MTLBlendFactorOne },
+	{ "colour 0, 1", YES, MTLBlendFactorZero, MTLBlendFactorOne, { 0.5f, 0.25f, 0.3f, 0.5f }, YES, MTLBlendFactorOne, MTLBlendFactorZero },
 };
 static const float kFirst[4] = { 0.2f, 0.6f, 0.1f, 1.0f };
 
@@ -90,6 +95,8 @@ int main(void) {
 				a.blendingEnabled = kCases[k].on;
 				a.sourceRGBBlendFactor = a.sourceAlphaBlendFactor = kCases[k].src;
 				a.destinationRGBBlendFactor = a.destinationAlphaBlendFactor = kCases[k].dst;
+				if (kCases[k].apart)
+					a.sourceAlphaBlendFactor = kCases[k].srcA, a.destinationAlphaBlendFactor = kCases[k].dstA;
 				id<MTLRenderPipelineState> second = [device newRenderPipelineStateWithDescriptor:pd error:&error];
 				a.blendingEnabled = NO;
 				id<MTLRenderPipelineState> first = [device newRenderPipelineStateWithDescriptor:pd error:&error];
@@ -133,7 +140,9 @@ int main(void) {
 					if (kind != F16)
 						s = fminf(fmaxf(s, low), 1);
 					const float srcA = kCases[k].second[3];
-					want[c] = kCases[k].on ? s * factor(kCases[k].src, srcA, dstA) + kFirst[c] * factor(kCases[k].dst, srcA, dstA) : s;
+					const BOOL own = c == 3 && kCases[k].apart;
+					want[c] = kCases[k].on ? s * factor(own ? kCases[k].srcA : kCases[k].src, srcA, dstA) +
+					                         kFirst[c] * factor(own ? kCases[k].dstA : kCases[k].dst, srcA, dstA) : s;
 					if (kind != F16)
 						want[c] = fminf(fmaxf(want[c], low), 1);
 				}
