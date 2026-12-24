@@ -3,6 +3,16 @@
 What each version adds, and what of it has run on the card (RX 9070 XT, macOS Big Sur 11.6.6 unless a line says
 otherwise). The newest version is on top. How versions and branches work is in `CONTRIBUTING.md`.
 
+## 0.5.11 (2026-12-24)
+
+**In short:** 0.5.10 with one fix. After a system sleep the desktop is back again.
+
+- **The desktop is back after a system sleep; in 0.5.10 it was not.** Waking with 0.5.10, the desktop drew for a few seconds, then went
+  blank or flashed until a restart, with the card at full speed. The kext numbers each app's work and began again at 1 at a wake. The Metal
+  driver, kept across the sleep, went by the old, higher number: it took new work for finished and wrote over commands the card was still
+  reading, which the chained draws new in 0.5.10 do not survive. The numbers go on now. On an RX 9070 XT, macOS Tahoe 26.6.2, 0.5.10 did
+  not come back from any of 3 sleeps.
+
 ## 0.5.10 (2026-12-21)
 
 **In short** (on the RX 9070 XT, macOS Tahoe 26.6.2, unless a line says otherwise). Dock icons no longer vanish while their menu

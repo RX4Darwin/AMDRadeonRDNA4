@@ -278,7 +278,7 @@ Valmyndastikuforrit fyrir kortið og rekilinn. Uppsetningarforritið setur `RDNA
    endurræstu svo:
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
    ```
 
    Eða tvísmelltu á hann; pakkinn er ekki undirritaður, svo Finder hafnar honum í fyrsta sinn: Control-smelltu á hann og veldu
@@ -561,7 +561,7 @@ Hvað hver mappa og hver frumkóðaskrá er: [docs/index.md](../index.md). Hönn
 - Display Stream Compression (DSC, fyrir skjáhami eins og 3840x2160 á 120, 144 og 240 Hz) virkar aðeins á DisplayPort-ræsiskjánum,
   á fyrsta DisplayPort-tengi kortsins, með OpenCore-stjórnborðið (console) í sömu stærð og skjáhamurinn. 4K á 240 Hz getur vantað
   þegar annar skjár er tengdur. DSC virkar ekki á öðrum skjánum.
-- DisplayPort-ræsiskjár sem missir rafmagnið, en ekki bara snúruna, helst svartur til og með 0.5.10 þar til skjáhamnum
+- DisplayPort-ræsiskjár sem missir rafmagnið, en ekki bara snúruna, helst svartur til og með 0.5.11 þar til skjáhamnum
   er breytt (lagað fyrir næstu útgáfu). Á Samsung Odyssey G70D virðist HDR á 144 Hz svo upplitað þar til skjárinn hefur
   sofnað og vaknað aftur.
 - Skjáhamir stærri en OpenCore-stjórnborðið virka á DisplayPort-ræsiskjá aðeins þegar hann er eini tengdi skjárinn. HDMI-ræsiskjár
@@ -590,7 +590,7 @@ Hvað hver mappa og hver frumkóðaskrá er: [docs/index.md](../index.md). Hönn
   heldur. Stærðarbreytingu við lykilramma er fylgt.
 - MLX: endurteknar 4096x4096-fylkjamargfaldanir geta fryst kortið þangað til endurræst er, og `mx.random` þýðist ekki.
 - HDCP: varið efni (kaup og leiga í Apple TV-forritinu, DRM-straumar í Safari) spilast ekki. `rdna4-hdcp=1` keyrir HDCP 1.4- og
-  2.2-handaböndin til prófunar yfir DisplayPort (`debug.rdna4_hdcp`, [docs/hdcp-plan.md](../hdcp-plan.md)); til og með 0.5.10
+  2.2-handaböndin til prófunar yfir DisplayPort (`debug.rdna4_hdcp`, [docs/hdcp-plan.md](../hdcp-plan.md)); til og með 0.5.11
   tilkynnti tengingin ekki um dulkóðun. Ólíklegt er hvort sem er að FairPlay samþykki eigin myndskeiðaafkóðun rekilsins
   (issue #109).
 

@@ -293,7 +293,7 @@ Aplikacja na pasku menu do obsługi karty i sterownika. Instalator umieszcza `RD
    wydania** co kext, a potem uruchom komputer ponownie:
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
    ```
 
    Albo kliknij go dwukrotnie; pakiet nie jest podpisany, więc za pierwszym razem Finder go odrzuci: kliknij go
@@ -580,7 +580,7 @@ w `docs/m0-pvgpu.md` i `docs/m1-stream.md`, a natywnego sterownika Metal w `docs
 - Display Stream Compression (DSC, dla trybów takich jak 3840x2160 przy 120, 144 i 240 Hz) działa tylko na rozruchowym
   wyświetlaczu DisplayPort, na pierwszym złączu DisplayPort karty, z konsolą OpenCore w rozmiarze samego trybu. Obok
   drugiego wyświetlacza może brakować trybu 4K przy 240 Hz. DSC nie działa na drugim wyświetlaczu.
-- Rozruchowy wyświetlacz DisplayPort, który straci zasilanie, a nie tylko kabel, do wersji 0.5.10 włącznie pozostaje
+- Rozruchowy wyświetlacz DisplayPort, który straci zasilanie, a nie tylko kabel, do wersji 0.5.11 włącznie pozostaje
   czarny, dopóki nie zmieni się jego trybu wyświetlania (naprawione w następnym wydaniu). Na monitorze Samsung Odyssey
   G70D HDR przy 144 Hz wygląda potem na wyblakły, dopóki wyświetlacz nie zostanie uśpiony i wybudzony.
 - Tryby większe niż konsola OpenCore działają na rozruchowym wyświetlaczu DisplayPort tylko wtedy, gdy jest to jedyny
@@ -614,7 +614,7 @@ w `docs/m0-pvgpu.md` i `docs/m1-stream.md`, a natywnego sterownika Metal w `docs
   jest tłumaczone.
 - HDCP: chronione treści (zakupy i wypożyczenia w aplikacji Apple TV, strumienie z DRM w Safari) nie są odtwarzane.
   `rdna4-hdcp=1` testowo przeprowadza uzgadnianie HDCP 1.4 i 2.2 przez DisplayPort (`debug.rdna4_hdcp`,
-  [docs/hdcp-plan.md](../hdcp-plan.md)); do wersji 0.5.10 włącznie łącze nie zgłaszało szyfrowania. FairPlay i tak raczej
+  [docs/hdcp-plan.md](../hdcp-plan.md)); do wersji 0.5.11 włącznie łącze nie zgłaszało szyfrowania. FairPlay i tak raczej
   nie zaakceptuje własnego dekodowania wideo sterownika (zgłoszenie #109).
 
 ### Komputery i karty

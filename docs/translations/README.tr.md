@@ -278,7 +278,7 @@ onu `userspace/gadget` içinden derler. macOS 13 veya daha yenisi gerekir.
    ardından yeniden başlatın:
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
    ```
 
    Ya da üzerine çift tıklayın; paket imzalı olmadığından Finder ilk seferde onu reddeder: Control tuşuna basarak tıklayın ve
@@ -563,7 +563,7 @@ Her dizinin ve kaynak dosyanın ne olduğu: [docs/index.md](../index.md). Paravi
 - Display Stream Compression (DSC; 120, 144 ve 240 Hz'de 3840x2160 gibi modlar için) yalnızca DisplayPort önyükleme ekranında,
   kartın ilk DisplayPort konnektöründe ve OpenCore konsolu modun kendi boyutundayken çalışır. İkinci bir ekranın yanında 240 Hz'de
   4K eksik olabilir. DSC ikinci bir ekranda çalışmaz.
-- Yalnızca kablosu değil elektriği kesilen bir DisplayPort önyükleme ekranı, 0.5.10 dahil bu sürüme kadar, görüntü modu
+- Yalnızca kablosu değil elektriği kesilen bir DisplayPort önyükleme ekranı, 0.5.11 dahil bu sürüme kadar, görüntü modu
   değiştirilene kadar siyah kalır (sonraki sürüm için düzeltildi). Samsung Odyssey G70D'de 144 Hz HDR bundan sonra,
   ekran uyuyup uyanana kadar soluk görünür.
 - OpenCore konsolundan büyük modlar DisplayPort önyükleme ekranında yalnızca bağlı tek ekran o olduğunda çalışır. HDMI önyükleme
@@ -593,7 +593,7 @@ Her dizinin ve kaynak dosyanın ne olduğu: [docs/index.md](../index.md). Paravi
 - MLX: tekrarlanan 4096x4096 matris çarpımları kartı yeniden başlatmaya kadar kilitleyebilir ve `mx.random` çevrilmiyor.
 - HDCP: korumalı içerik (Apple TV uygulamasındaki satın almalar ve kiralamalar, Safari'deki DRM yayınları) oynatılmaz.
   `rdna4-hdcp=1`, HDCP 1.4 ve 2.2 el sıkışmalarını DisplayPort üzerinden deneme olarak çalıştırır (`debug.rdna4_hdcp`,
-  [docs/hdcp-plan.md](../hdcp-plan.md)); 0.5.10'a kadar (0.5.10 dahil) bağlantı şifreleme bildirmedi. FairPlay'in sürücünün kendi
+  [docs/hdcp-plan.md](../hdcp-plan.md)); 0.5.11'a kadar (0.5.11 dahil) bağlantı şifreleme bildirmedi. FairPlay'in sürücünün kendi
   video kod çözmesini kabul etmesi zaten pek olası değil (issue #109).
 
 ### Makineler ve kartlar

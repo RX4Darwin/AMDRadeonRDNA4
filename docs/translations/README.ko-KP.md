@@ -277,7 +277,7 @@ RoPE, 행렬곱하기와 scaled dot-product attention이 모두 CPU에서의 MLX
    설치하고 재기동한다:
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
    ```
 
    또는 두번찰칵한다. 설치묶음은 서명되지 않았으므로 처음에는 Finder가 거부한다: Control을 누르고 찰칵하여
@@ -562,7 +562,7 @@ BSD-2-Clause-Patent이며 저장소의 나머지는 BSD-3-Clause이다.
 - 현시흐름압축(DSC, 120, 144 및 240 Hz의 3840x2160과 같은 방식용)은 카드의 첫번째 DisplayPort 련결구에 련결된
   DisplayPort 기동현시장치에서, OpenCore 조종탁이 그 방식과 같은 크기일 때만 동작한다. 두번째 현시장치가 옆에 있으면
   240 Hz의 4K가 나타나지 않을수 있다. DSC는 두번째 현시장치에서는 동작하지 않는다.
-- DisplayPort 기동현시장치는 케블만 뽑힌것이 아니라 전원이 끊어지면 0.5.10까지는 현시방식을 바꿀 때까지 검은 화면으로 남아있는다(다음 배포판에서 수정됨). Samsung Odyssey G70D에서는
+- DisplayPort 기동현시장치는 케블만 뽑힌것이 아니라 전원이 끊어지면 0.5.11까지는 현시방식을 바꿀 때까지 검은 화면으로 남아있는다(다음 배포판에서 수정됨). Samsung Odyssey G70D에서는
   그후 현시장치가 잠들었다가 깨여날 때까지 144 Hz의 HDR가 뿌옇게 보인다.
 - OpenCore 조종탁보다 큰 방식은 DisplayPort 기동현시장치에서 그것이 련결된 유일한 현시장치일 때만 동작한다. HDMI
   기동현시장치는 수동형 DP++ 변환기뒤의 4K 모니터를 제외하고는 조종탁크기에 머문다. OpenCore의 `Resolution`을 `Max`로
@@ -591,7 +591,7 @@ BSD-2-Clause-Patent이며 저장소의 나머지는 BSD-3-Clause이다.
 - MLX: 4096x4096 행렬곱하기를 반복하면 재기동할 때까지 카드가 멎을수 있으며 `mx.random`은 번역되지 않는다.
 - HDCP: 보호된 내용(Apple TV 응용프로그람의 구입 및 대여물, Safari의 DRM 흐름)은 재생되지 않는다. `rdna4-hdcp=1`은
   시험으로서 DisplayPort에서 HDCP 1.4와 2.2 초기교환(handshake)을 실행한다(`debug.rdna4_hdcp`,
-  [docs/hdcp-plan.md](../hdcp-plan.md)). 0.5.10까지는 련결이 암호화를 보고하지 않았다. 어쨌든 FairPlay가 구동프로그람
+  [docs/hdcp-plan.md](../hdcp-plan.md)). 0.5.11까지는 련결이 암호화를 보고하지 않았다. 어쨌든 FairPlay가 구동프로그람
   자체의 비데오복호화를 받아들일 가능성은 적다(issue #109).
 
 ### 기계와 카드

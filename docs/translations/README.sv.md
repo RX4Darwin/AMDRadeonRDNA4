@@ -282,7 +282,7 @@ bygger den från `userspace/gadget`. Den kräver macOS 13 eller senare.
    release** som kexten, och starta sedan om:
 
    ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.10.pkg -target /
+   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
    ```
 
    Eller dubbelklicka på det; paketet är inte signerat, så första gången vägrar Finder att öppna det: Kontroll-klicka på det
@@ -568,7 +568,7 @@ paravirtuella GPU:n finns i `docs/m0-pvgpu.md` och `docs/m1-stream.md`, den nati
 - Display Stream Compression (DSC, för lägen som 3840x2160 i 120, 144 och 240 Hz) fungerar bara på DisplayPort-boot-skärmen,
   på kortets första DisplayPort-kontakt, med OpenCore-konsolen i lägets egen storlek. 4K i 240 Hz kan saknas bredvid en
   andra skärm. DSC fungerar inte på en andra skärm.
-- En DisplayPort-boot-skärm som blir av med strömmen, inte bara kabeln, förblir svart till och med 0.5.10 tills dess
+- En DisplayPort-boot-skärm som blir av med strömmen, inte bara kabeln, förblir svart till och med 0.5.11 tills dess
   skärmläge ändras (åtgärdat till nästa utgåva). På en Samsung Odyssey G70D ser HDR i 144 Hz sedan urblekt ut tills
   skärmen har sovit och vaknat igen.
 - Lägen större än OpenCore-konsolen fungerar på en DisplayPort-boot-skärm bara när den är den enda anslutna skärmen. En
@@ -600,7 +600,7 @@ paravirtuella GPU:n finns i `docs/m0-pvgpu.md` och `docs/m1-stream.md`, den nati
   inte.
 - HDCP: skyddat innehåll (köp och hyrfilmer i Apple TV-appen, DRM-strömmar i Safari) spelas inte upp. `rdna4-hdcp=1` kör
   HDCP 1.4- och 2.2-handskakningarna som ett test över DisplayPort (`debug.rdna4_hdcp`,
-  [docs/hdcp-plan.md](../hdcp-plan.md)); till och med 0.5.10 rapporterade länken ingen kryptering. FairPlay lär ändå
+  [docs/hdcp-plan.md](../hdcp-plan.md)); till och med 0.5.11 rapporterade länken ingen kryptering. FairPlay lär ändå
   knappast godta drivrutinens egen videoavkodning (issue #109).
 
 ### Datorer och kort
