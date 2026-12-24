@@ -2675,7 +2675,11 @@ static std::string legalize(Function &k) {
 			r = b.CreateSelect(b.CreateFCmpOGT(x, zero), ConstantFP::get(c->getType(), 1.0),
 			                   b.CreateSelect(b.CreateFCmpOLT(x, zero), ConstantFP::get(c->getType(), -1.0), zero));
 		} else if (op == "any" || op == "all") {   // of a bool vector
-			r = b.CreateIntrinsic(op == "any" ? Intrinsic::vector_reduce_or : Intrinsic::vector_reduce_and, {c->getArgOperand(0)->getType()}, {c->getArgOperand(0)});
+			Value *v = c->getArgOperand(0);
+			// Three as four, the last one neutral: LLVM reduces <3 x i1> as an i3, and has 8 bytes of stack for that which nothing uses
+			if (auto *t = dyn_cast<FixedVectorType>(v->getType()); t && t->getNumElements() == 3)
+				v = b.CreateShuffleVector(v, op == "any" ? Constant::getNullValue(t) : Constant::getAllOnesValue(t), ArrayRef<int>{0, 1, 2, 3});
+			r = b.CreateIntrinsic(op == "any" ? Intrinsic::vector_reduce_or : Intrinsic::vector_reduce_and, {v->getType()}, {v});
 		} else if (op == "dfdx" || op == "dfdy" || op == "fwidth") {
 			// Fine derivatives inside the pixel quad (lanes 0 1 / 2 3 in raster order): x = lane | 1 - lane & ~1, y = lane | 2 - lane & ~2,
 			// each component through DPP quad_perm in whole-quad mode; fwidth = |dfdx| + |dfdy|.
