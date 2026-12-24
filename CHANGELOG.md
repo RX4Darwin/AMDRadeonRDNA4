@@ -41,7 +41,13 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **MoltenVK 1.4 no longer crashes when it makes a device (#141, by @shaderforge).** It reads the error of calls that worked, and the driver
   left there what had been in memory; it is now nil, as Apple's drivers leave it. The driver's part is checked on an RX 9070 XT, MoltenVK
   1.4 itself was run by the reporter.
-- **Looking up an OpenCL program's memory for reuse is much cheaper (#138, by @shaderforge):** 1.4 us instead of 305 us a call with 1 GiB in use.
+- **Looking up an OpenCL program's memory for reuse is much cheaper (#138, by @shaderforge):** 1.4 us instead of 305 us a call with 1 GiB in
+  use. `test/opencl-host-memory-probe.c`, a real OpenCL program: a copy to the card, a kernel and a copy back take 0.61 to 0.65 ms with the
+  program's memory inside a mapping of 1 GiB, 1.03 to 1.11 before, and the memory's changes are seen (0 wrong).
+- **OpenCL programs no longer run out of the card's addresses and hang it.** In a program without Objective-C's autorelease pool, as a C
+  program is, every buffer the driver looked into stayed for good. After 16 GiB of them, 7 seconds of the test above, the next could
+  not be mapped, and a kernel given such a buffer wrote over the program's own code on the card: the display stood still until a restart.
+  Buffers go when the program releases them now, and one that cannot be mapped fails its command buffer with an error.
 - **Many small compute jobs in a row run about a quarter faster.** Two costs of every dispatch are gone. Its arguments were read from the
   Mac's memory, a trip over PCIe before its first wave could start; the card's command processor now puts them into the card's memory
   while the dispatch before is still running (`RDNA4_ARGSONCARD=0` for the old way). And every wave of every kernel began with about 150

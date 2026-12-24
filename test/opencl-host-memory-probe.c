@@ -2,7 +2,8 @@
 // buffers made with CL_MEM_USE_HOST_PTR, and clEnqueueWriteBuffer/ReadBuffer, on the same address again and again. The memory there stays,
 // or is unmapped and mapped again, mapped over, or replaced by another mapping's (mach_vm_remap) after the buffers are released: an import
 // kept for the old memory must not be used then. Each in a mapping of its own and in the middle of a touched one of 1 GiB, where the cache's
-// question about the memory was slow before #138. Every word is checked; the times are for comparing drivers. Exit 1 when a word is wrong.
+// question about the memory was slow before #138. Then too many buffers at once, and the first case
+// again. Every word is checked; the times are for comparing drivers. Exit 1 when a word is wrong.
 //
 //   clang -arch x86_64 -O2 test/opencl-host-memory-probe.c -framework OpenCL -o opencl-host-memory-probe
 //   opencl-host-memory-probe [seconds for each case, 2 without it]
@@ -72,12 +73,12 @@ static cl_mem buffer(cl_mem_flags flags, size_t bytes, void *host)
 	return b;
 }
 
-static void run(cl_mem in, cl_mem out, cl_uint add, size_t words)
+static cl_int run(cl_mem in, cl_mem out, cl_uint add, size_t words, cl_event *done)
 {
 	CL(clSetKernelArg(kernel, 0, sizeof in, &in));
 	CL(clSetKernelArg(kernel, 1, sizeof out, &out));
 	CL(clSetKernelArg(kernel, 2, sizeof add, &add));
-	CL(clEnqueueNDRangeKernel(queue, kernel, 1, NULL, &words, NULL, 0, NULL, NULL));
+	return clEnqueueNDRangeKernel(queue, kernel, 1, NULL, &words, NULL, 0, NULL, done);
 }
 
 static size_t wrongWords(const cl_uint *in, const cl_uint *out, cl_uint add, size_t words)
@@ -105,7 +106,7 @@ static int test(enum Change how, uint8_t *at, const char *where, double seconds)
 		cl_uint add = 2 * rounds + 1;
 		double t = now();
 		cl_mem a = buffer(CL_MEM_READ_ONLY | CL_MEM_USE_HOST_PTR, bytes, in), b = buffer(CL_MEM_READ_WRITE | CL_MEM_USE_HOST_PTR, bytes, out);
-		run(a, b, add, words);
+		CL(run(a, b, add, words, NULL));
 		cl_int e;
 		void *seen = clEnqueueMapBuffer(queue, b, CL_TRUE, CL_MAP_READ, 0, bytes, 0, NULL, NULL, &e);
 		need(!e, "clEnqueueMapBuffer", e);
@@ -123,7 +124,7 @@ static int test(enum Change how, uint8_t *at, const char *where, double seconds)
 		a = buffer(CL_MEM_READ_ONLY, bytes, NULL), b = buffer(CL_MEM_READ_WRITE, bytes, NULL);
 		t = now();
 		CL(clEnqueueWriteBuffer(queue, a, CL_TRUE, 0, bytes, in, 0, NULL, NULL));
-		run(a, b, add, words);
+		CL(run(a, b, add, words, NULL));
 		CL(clEnqueueReadBuffer(queue, b, CL_TRUE, 0, bytes, out, 0, NULL, NULL));
 		copiedUs[rounds] = now() - t;
 		badCopied += wrongWords(in, out, add, words) != 0;
@@ -136,6 +137,46 @@ static int test(enum Change how, uint8_t *at, const char *where, double seconds)
 	       rounds, badUsed, usedUs[rounds / 2], badCopied, copiedUs[rounds / 2]);
 	fflush(stdout);
 	return badUsed + badCopied + !rounds;
+}
+
+// More buffers at once than the card has addresses for (16 GiB a program), all over the same 4 MiB, each used by a kernel: one that does not
+// fit fails the kernel's event, never gives a wrong result without that or a stuck card; and with them released all is as before.
+static int testTooMany(uint8_t *at)
+{
+	enum { kPairs = 3000 };
+	static cl_mem held[kPairs][2];
+	cl_uint *const in = (cl_uint *)at, *const out = (cl_uint *)(at + kMost);
+	const size_t words = kMost / 4;
+	int refused = 0, wrong = 0;
+	for (size_t i = 0; i < words; i++)
+		in[i] = (cl_uint)i;
+	for (int n = 0; n < kPairs; n++) {
+		cl_int e, status = 0;
+		cl_event done;
+		held[n][0] = clCreateBuffer(context, CL_MEM_READ_ONLY | CL_MEM_USE_HOST_PTR, kMost, in, &e);
+		held[n][1] = e ? NULL : clCreateBuffer(context, CL_MEM_READ_WRITE | CL_MEM_USE_HOST_PTR, kMost, out, &e);
+		if (e || run(held[n][0], held[n][1], n, words, &done)) {
+			refused++;
+			continue;
+		}
+		const void *seen = clEnqueueMapBuffer(queue, held[n][1], CL_TRUE, CL_MAP_READ, 0, kMost, 0, NULL, NULL, &e);
+		clWaitForEvents(1, &done);
+		CL(clGetEventInfo(done, CL_EVENT_COMMAND_EXECUTION_STATUS, sizeof status, &status, NULL));
+		clReleaseEvent(done);
+		if (e || status < 0)
+			refused++;
+		else
+			wrong += seen != out || wrongWords(in, out, n, words);
+		if (!e)
+			clEnqueueUnmapMemObject(queue, held[n][1], (void *)seen, 0, NULL, NULL);
+	}
+	printf("%d pairs of 4 MiB buffers at once: %d refused, %d wrong\n", kPairs, refused, wrong);
+	clFinish(queue);
+	for (int n = 0; n < kPairs; n++)
+		for (int i = 0; i < 2; i++)
+			if (held[n][i])
+				clReleaseMemObject(held[n][i]);
+	return wrong;
 }
 
 int main(int argc, char **argv)
@@ -171,6 +212,8 @@ int main(int argc, char **argv)
 		bad += test(how, own, "of its own", seconds);
 		bad += test(how, big + large / 2, "in 1 GiB", seconds);
 	}
+	bad += testTooMany(own);
+	bad += test(kStays, own, "of its own", seconds);
 	printf(bad ? "%d WRONG\n" : "PASS\n", bad);
 	return bad != 0;
 }
