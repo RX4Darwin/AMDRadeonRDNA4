@@ -32,6 +32,9 @@ enum { kMtlcNext = 0, kMtlcDeliver = 1 };
  * +0 (indices 0-7), texture n's T# (8 dwords) at RDNA4_MTLC_TABLE_TEXTURES + 32 n, sampler n's S# (4 dwords) at RDNA4_MTLC_TABLE_SAMPLERS
  * + 16 n (n 0-15). */
 #define RDNA4_MTLC_TABLE_TEXTURES 64u
+/* The bytes of scratch a lane of a draw's shader may use in the native driver's ring (gfxScratch: a slot of 16 KiB and 256 bytes for a wave
+ * of 32). A shader whose local arrays need more is refused; so is any with one unless the driver says it has the ring (RDNA4_DRAW_SCRATCH). */
+#define RDNA4_MTLC_DRAW_SCRATCH 520u
 /* Textures 16-30 (Metalterm's fragment shader samples 17): their T#s at RDNA4_MTLC_TABLE_TEXTURES_HIGH + 32 (n - 16) of the stage's table,
  * past the levels' T#s (their levels: RDNA4_MTLC_LEVEL_SLOT below). An array of textures is within one of the two ranges. */
 #define RDNA4_MTLC_TABLE_TEXTURES_HIGH 0x4200u
@@ -69,6 +72,9 @@ enum { kMtlcNext = 0, kMtlcDeliver = 1 };
  * [[render_target_array_index]]): a primitive of another layer is put outside the view; 0 draws them all. 0xd08 of the state page, past
  * the fragment stage's alpha to coverage. */
 #define RDNA4_MTLC_TABLE_LAYER (0xd08u - 0x400u)
+/* The vertex stage's u32 viewport + 1 of a draw run once for each viewport of setViewports:count: (its RGFX header's bit 29: the shader writes
+ * [[viewport_array_index]]): as the layer, a primitive of another viewport is put outside the view; 0 draws them all. 0xd10 of the state page. */
+#define RDNA4_MTLC_TABLE_VIEWPORT (0xd10u - 0x400u)
 /* A literal in a fragment shader's code for the host to patch: with bit n set, colour export n goes out as four halves (FP16_ABGR); as it
  * is, every one as four floats (32_ABGR) */
 #define RDNA4_MTLC_HALF_EXPORTS 0xc01a0100u

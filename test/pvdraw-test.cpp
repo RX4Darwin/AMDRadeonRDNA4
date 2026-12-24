@@ -143,13 +143,14 @@ int main() {
 		CHECK(clearPattern(103, seven, p) && p == 7 && clearPattern(104, minus, p) && p == 0xfffffffdu && !clearPattern(103, minus, p) && !clearPattern(103, c, p));
 		CHECK(colourInfo(65, true) == 0x00020705u && colourInfo(80, true) == 0x0002880au && colourInfo(0, false) == 0x0002800au);
 		// Mesa's rule (ac_init_cb_surface): BLEND_CLAMP for UNORM, SNORM and SRGB, BLEND_BYPASS instead for integers, neither for floats
-		static const uint8_t targets[] = {10, 12, 13, 22, 25, 30, 32, 53, 54, 55, 62, 63, 65, 70, 71, 72, 80, 81, 90, 92, 94, 103, 104, 105, 110, 112, 115, 125};
+		static const uint8_t targets[] = {1, 10, 12, 13, 14, 20, 22, 23, 24, 25, 30, 32, 33, 34, 53, 54, 55, 60, 62, 63, 64, 65, 70, 71, 72, 73, 74, 80, 81, 90, 91, 92, 94, 103, 104, 105, 110,
+		                                  112, 113, 114, 115, 123, 124, 125};
 		for (uint32_t f : targets) {
 			const uint32_t info = colourInfo(f, false), type = info >> 8 & 7;   // NUMBER_TYPE: 0 UNORM, 1 SNORM, 4 UINT, 5 SINT, 6 SRGB, 7 FLOAT
 			CHECK((info >> 15 & 1) == (type < 2 || type == 6) && (info >> 16 & 1) == (type == 4 || type == 5));
 		}
 		// as halves: 8-bit and 10-bit normalized and 16-bit float formats, RG11B10 (issue 136); the rest as floats
-		static const uint8_t halves[] = {10, 12, 25, 30, 32, 65, 70, 71, 72, 80, 81, 90, 92, 94, 115};
+		static const uint8_t halves[] = {1, 10, 12, 25, 30, 32, 65, 70, 71, 72, 80, 81, 90, 92, 94, 115};
 		for (uint32_t f : targets) {
 			bool want = false;
 			for (uint32_t h : halves)
@@ -160,6 +161,15 @@ int main() {
 		CHECK(colourExport(colourInfo(80, true)).downconvert == 5 && colourExport(colourInfo(80, true)).epsilon == 6 && !colourExport(colourInfo(81, true)).epsilon);
 		CHECK(colourInfo(103, false) == 0x0003040bu && colourInfo(104, true) == 0x0003050bu);   // RG32Uint, RG32Sint: 32_32, BLEND_BYPASS
 		CHECK(colourInfo(63, false) == 0x00030405u);   // RG16Uint: 16_16 UINT, BLEND_BYPASS
+		{   // integer clears: each channel a whole number that fits, the pixel repeated through 32 bits
+			const uint64_t i4[4] = {bitsOf(200.0), bitsOf(3.0), bitsOf(0.0), bitsOf(255.0)}, s4[4] = {bitsOf(-100.0), bitsOf(7.0), bitsOf(127.0), bitsOf(-128.0)};
+			CHECK(clearPattern(73, i4, p) && p == (200u | 3u << 8 | 255u << 24) && clearPattern(33, i4, p) && p == 0x03c803c8u);
+			CHECK(clearPattern(74, s4, p) && p == (0x9cu | 7u << 8 | 0x7fu << 16 | 0x80u << 24) && !clearPattern(74, i4, p) && !clearPattern(73, s4, p));
+			CHECK(clearPattern(24, s4, p) && p == 0xff9cff9cu && clearPattern(64, s4, p) && p == (0xff9cu | 7u << 16) && clearPattern(54, s4, p) && p == 0xffffff9cu);
+			CHECK(clearPattern(91, i4, p) == false && clearPattern(91, seven, p) && p == (7u | 7u << 10));
+			CHECK(unormN(bitsOf(200.0 / 255), 16) == 0xc8c8 && unormN(bitsOf(0.999), 16) == 65469);
+			CHECK(clearPattern(1, c, p) && p == 0xffffffffu && clearPattern(60, c, p) && p == (0x8000u | 0xffffu << 16));
+		}
 		{   // signed normalized: clamped to [-1, 1] and rounded, two's complement; 8 NUMBER_SNORM formats (a shader pack's normals)
 			CHECK(snormN(bitsOf(1.0), 8) == 127 && snormN(bitsOf(-1.0), 8) == 0x81 && snormN(bitsOf(-2.0), 16) == 0x8001 && snormN(bitsOf(100.0), 16) == 32767);
 			CHECK(snormN(bitsOf(0.5), 8) == 64 && snormN(bitsOf(-0.5), 8) == 0xc0 && snormN(0, 16) == 0 && snormN(0x7ff8000000000000ull, 8) == 0);
