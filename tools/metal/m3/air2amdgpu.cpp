@@ -366,7 +366,7 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 	};
 	auto ballot = [&](Value *cond) { return b.CreateIntrinsic(Intrinsic::amdgcn_ballot, {b.getInt32Ty()}, {cond}); };
 	const auto [what, sign] = op.drop_front(5).split('.');   // "sum" and "u", "max" and "", ...
-	const bool fp = t->isFloatingPointTy();
+	const bool fp = t->isFPOrFPVectorTy();
 	if (op.starts_with("quad_") && (what == "broadcast" || what == "shuffle"))   // lane `index` (0-3) of the caller's quad, lanes 4n .. 4n + 3 (MPS's AMD convolution kernels)
 		return shuffle(x, b.CreateOr(b.CreateAnd(lane, ~3u), b.CreateAnd(index(), 3)));
 	if (op.starts_with("quad_") && (what == "sum" || what == "product" || what == "min" || what == "max" || what == "and" || what == "or" || what == "xor")) {
@@ -392,8 +392,43 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 		}
 		return r;
 	}
-	if (op.starts_with("quad_") && what != "shuffle_xor")   // (not a SIMD group's)
-		return nullptr;
+	if (op.starts_with("quad_") && what != "shuffle_xor") {
+		// the others: q, the lane within its quad (0-3); a shuffle past the quad's edge keeps the lane's own value, votes see its active lanes
+		Value *q = b.CreateAnd(lane, 3), *base = b.CreateAnd(lane, ~3u);
+		auto at = [&](Value *k) { return b.CreateOr(base, b.CreateAnd(k, 3)); };
+		auto votes = [&](Value *cond) { return b.CreateAnd(b.CreateLShr(ballot(cond), base), 15); };
+		if (what == "shuffle_rotate_up" || what == "shuffle_rotate_down")
+			return shuffle(x, at(what.ends_with("up") ? b.CreateSub(q, index()) : b.CreateAdd(q, index())));
+		if (what == "shuffle_up" || what == "shuffle_down") {
+			const bool up = what.ends_with("up");
+			Value *d = index(), *from = up ? b.CreateSub(q, d) : b.CreateAdd(q, d);
+			Value *v = shuffle(x, at(from));
+			return v ? b.CreateSelect(up ? b.CreateICmpUGE(q, d) : b.CreateICmpULT(from, b.getInt32(4)), v, x) : nullptr;
+		}
+		if (what == "ballot")
+			return b.CreateZExtOrTrunc(votes(x), t);
+		if (what == "any")
+			return b.CreateICmpNE(votes(x), b.getInt32(0));
+		if (what == "all")
+			return b.CreateICmpEQ(votes(x), votes(b.getTrue()));
+		if (what == "is_first" || what == "broadcast_first") {   // the quad's lowest active lane
+			Value *first = b.CreateBinaryIntrinsic(Intrinsic::cttz, votes(b.getTrue()), b.getTrue());
+			return what == "is_first" ? b.CreateICmpEQ(first, q) : shuffle(x, b.CreateOr(base, first));
+		}
+		const bool mul = what.ends_with("_product");
+		if (what != "prefix_inclusive_sum" && what != "prefix_exclusive_sum" && what != "prefix_inclusive_product" && what != "prefix_exclusive_product")
+			return nullptr;
+		Constant *none = !mul ? Constant::getNullValue(t) : fp ? ConstantFP::get(t, 1.0) : ConstantInt::get(t, 1);
+		Value *scan = what.starts_with("prefix_inclusive_") ? x : none;   // and the lanes of the quad below this one
+		for (unsigned k = 0; k < 3; k++) {
+			Value *v = shuffle(x, b.CreateOr(base, k));
+			if (!v)
+				return nullptr;
+			v = b.CreateSelect(b.CreateICmpULT(b.getInt32(k), q), v, none);
+			scan = mul ? (fp ? b.CreateFMul(scan, v) : b.CreateMul(scan, v)) : fp ? b.CreateFAdd(scan, v) : b.CreateAdd(scan, v);
+		}
+		return scan;
+	}
 	if (what == "shuffle_rotate_up" || what == "shuffle_rotate_down")
 		return shuffle(x, b.CreateAnd(what.ends_with("up") ? b.CreateSub(lane, index()) : b.CreateAdd(lane, index()), 31));
 	if (what == "shuffle" || what == "broadcast")
@@ -429,8 +464,9 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 		return b.CreateICmpEQ(ballot(x), ballot(b.getTrue()));
 	if (what == "is_first")   // the lowest active lane (Quake II's per-group atomics)
 		return b.CreateICmpEQ(b.CreateBinaryIntrinsic(Intrinsic::cttz, ballot(b.getTrue()), b.getTrue()), lane);
-	if (what == "broadcast_first" && t->getPrimitiveSizeInBits() == 32)   // the lowest active lane's value
-		return b.CreateIntrinsic(Intrinsic::amdgcn_readfirstlane, {t}, {x});
+	if (what == "broadcast_first")   // the lowest active lane's value
+		return t->getPrimitiveSizeInBits() == 32 && !t->isVectorTy() ? b.CreateIntrinsic(Intrinsic::amdgcn_readfirstlane, {t}, {x})
+		       : shuffle(x, b.CreateBinaryIntrinsic(Intrinsic::cttz, ballot(b.getTrue()), b.getTrue()));
 	// All lanes' product: hardware and LLVM have none. The prefix product of the highest active lane, right as prefixes are.
 	const bool product = what == "product";
 	if (product || what == "prefix_inclusive_sum" || what == "prefix_exclusive_sum" || what == "prefix_inclusive_product" || what == "prefix_exclusive_product") {
@@ -459,16 +495,26 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 		{"or", {Intrinsic::not_intrinsic, Intrinsic::amdgcn_wave_reduce_or, Intrinsic::amdgcn_wave_reduce_or}},
 		{"xor", {Intrinsic::not_intrinsic, Intrinsic::amdgcn_wave_reduce_xor, Intrinsic::amdgcn_wave_reduce_xor}}};
 	const auto it = reduce.find(what.str());
-	const unsigned bits = t->getPrimitiveSizeInBits();
-	if (it == reduce.end() || t->isVectorTy() || (bits != 32 && bits != 16 && bits != 8))
+	const unsigned bits = t->getScalarSizeInBits();
+	if (it == reduce.end() || (bits != 32 && bits != 16 && bits != 8))
 		return nullptr;
 	const Intrinsic::ID id = it->second[fp ? 0 : sign == "u" ? 2 : 1];
 	if (id == Intrinsic::not_intrinsic)
 		return nullptr;
 	Type *wide = fp ? b.getFloatTy() : b.getInt32Ty();   // narrower types in 32 bits: exact but for a half's sum, which then rounds once
-	x = fp ? b.CreateFPCast(x, wide) : b.CreateIntCast(x, wide, sign != "u");
-	x = b.CreateIntrinsic(id, {wide}, {x, b.getInt32(0)});
-	return fp ? b.CreateFPCast(x, t) : b.CreateIntCast(x, t, false);
+	auto one = [&](Value *v) {
+		Type *vt = v->getType();
+		v = fp ? b.CreateFPCast(v, wide) : b.CreateIntCast(v, wide, sign != "u");
+		v = b.CreateIntrinsic(id, {wide}, {v, b.getInt32(0)});
+		return fp ? b.CreateFPCast(v, vt) : b.CreateIntCast(v, vt, false);
+	};
+	auto *vec = dyn_cast<FixedVectorType>(t);
+	if (!vec)
+		return one(x);
+	Value *r = PoisonValue::get(t);   // a vector's elements one by one
+	for (unsigned e = 0; e < vec->getNumElements(); e++)
+		r = b.CreateInsertElement(r, one(b.CreateExtractElement(x, e)), e);
+	return r;
 }
 
 // An integer operand as the type `t` (its element type, splatted for a vector): bit-field offsets and counts may be of any integer width
@@ -1760,7 +1806,8 @@ static std::string legalize(Function &k) {
 				texel = b.CreateFPTrunc(texel, FixedVectorType::get(b.getHalfTy(), 4));
 			r = wrapTexel(texel);   // {texel, i8 0}
 		} else if (tex.starts_with("atomic_fetch_") && tex.contains("_explicit_texture_2d.")) {
-			// atomic_fetch_<op>_explicit_texture_2d.{u,s}.v4i32 (texture, uint2 coord, uint4 value, i32 order, i32 scope): the old texel in x
+			// atomic_fetch_<op>_explicit_texture_2d.{u,s}.v4i32 (texture, uint2 coord, int2 offset, uint4 value, i32 order, i32 scope): the old texel in x;
+			// an older form is without the offset
 			// (vkQuake's depth pyramid ORs into an R32Uint image); the image atomic on .x, relaxed as Metal's texture atomics are
 			static const std::map<std::string, Intrinsic::ID> ops = {
 				{"or", Intrinsic::amdgcn_image_atomic_or_2d}, {"and", Intrinsic::amdgcn_image_atomic_and_2d},
@@ -1781,7 +1828,12 @@ static std::string legalize(Function &k) {
 			Value *t = descriptor(c->getArgOperand(0), 8), *xy = c->getArgOperand(1);
 			Value *x = b.CreateZExtOrTrunc(b.CreateExtractElement(xy, uint64_t(0)), b.getInt32Ty());
 			Value *y = b.CreateZExtOrTrunc(b.CreateExtractElement(xy, 1), b.getInt32Ty());
-			Value *value = b.CreateExtractElement(c->getArgOperand(2), uint64_t(0));
+			const unsigned valueAt = c->arg_size() >= 6 ? 3 : 2;
+			if (valueAt == 3) {
+				x = b.CreateAdd(x, b.CreateSExtOrTrunc(b.CreateExtractElement(c->getArgOperand(2), uint64_t(0)), b.getInt32Ty()));
+				y = b.CreateAdd(y, b.CreateSExtOrTrunc(b.CreateExtractElement(c->getArgOperand(2), 1), b.getInt32Ty()));
+			}
+			Value *value = b.CreateExtractElement(c->getArgOperand(valueAt), uint64_t(0));
 			Value *old = b.CreateIntrinsic(op, {b.getInt32Ty(), b.getInt32Ty(), t->getType()},
 			                               {value, x, y, t, b.getInt32(0), b.getInt32(0)});
 			r = b.CreateInsertElement(PoisonValue::get(vt), old, uint64_t(0));
@@ -1920,6 +1972,8 @@ static std::string legalize(Function &k) {
 			r = matrixMemory(b, c, name.starts_with("simdgroup_matrix_8x8_store."));
 		} else if (name.starts_with("get_simdgroup_size.")) {   // (such a kernel stays in waves of 32: compile's simdArgs)
 			r = ConstantInt::get(c->getType(), 32);
+		} else if (name.starts_with("get_thread_index_in_simdgroup.")) {   // (as [[thread_index_in_simdgroup]]; waves of 32 too)
+			r = b.CreateZExtOrTrunc(b.CreateIntrinsic(Intrinsic::amdgcn_mbcnt_lo, {}, {b.getInt32(-1), b.getInt32(0)}), c->getType());
 		} else if (name == "atomic.fence" || name.starts_with("load.system_coherent.") || name.starts_with("store.system_coherent.")) {
 			// MLX's fences between the CPU and the card (fence.metal): coherent(system) memory, atomic at the system's scope
 			if (name == "atomic.fence") {
@@ -2017,8 +2071,24 @@ static std::string legalize(Function &k) {
 			} else if (name.starts_with("store.")) {
 				Value *v = c->getArgOperand(1);
 				b.CreateAlignedStore(v, c->getArgOperand(0), Align(v->getType()->getPrimitiveSizeInBits() / 8))->setAtomic(AtomicOrdering::Monotonic, scope);
+			} else if (name.starts_with("cmpxchg.")) {
+				// cmpxchg.{weak,strong}.<type> (pointer, pointer to the expected value, desired, order on success, on failure, scope, volatile):
+				// the old value back (Metal's header compares it with what it expected) and written to *expected, as a failed one does; after a
+				// success it is what was there. Strong for both; atomic<float> as its bits.
+				Type *t = c->getType();
+				if (c->arg_size() < 3 || !(t->isIntegerTy(32) || t->isIntegerTy(64) || t->isFloatTy()))
+					return f->getName().str() + " is not supported yet";
+				Type *bits = t->isFloatTy() ? b.getInt32Ty() : t;
+				const Align align(t->getPrimitiveSizeInBits() / 8);
+				Value *want = b.CreateAlignedLoad(bits, c->getArgOperand(1), align);
+				Value *pair = b.CreateAtomicCmpXchg(c->getArgOperand(0), want, b.CreateBitCast(c->getArgOperand(2), bits), MaybeAlign(),
+				                                    AtomicOrdering::Monotonic, AtomicOrdering::Monotonic, scope);
+				r = b.CreateBitCast(b.CreateExtractValue(pair, 0), t);
+				b.CreateAlignedStore(r, c->getArgOperand(1), align);
 			} else {
 				auto it = rmw.find(name.rsplit('.').first.str());   // "add.u" -> "add"/"min.u"
+				if (c->getType()->isFloatingPointTy() && (name.starts_with("min.") || name.starts_with("max.")))   // (min.f32: no sign in the name)
+					it = rmw.find(name.starts_with("min.") ? "min.s" : "max.s");
 				if (it == rmw.end())
 					it = rmw.find(name.rsplit('.').first.rsplit('.').first.str());
 				if (it == rmw.end())
@@ -4552,7 +4622,9 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 	b.CreateRetVoid();
 
 	// A kernel whose arguments take its SIMD group's lane or index (or a width of 32) is written for waves of 32: see waveOf32().
-	bool simdArgs = any_of(*m, [](const Function &f) { return f.getName().starts_with("air.get_simdgroup_size.") && !f.use_empty(); });
+	bool simdArgs = any_of(*m, [](const Function &f) {
+		return (f.getName().starts_with("air.get_simdgroup_size.") || f.getName().starts_with("air.get_thread_index_in_simdgroup.")) && !f.use_empty();
+	});
 	for (const auto &[idx, arg] : roles)
 		simdArgs |= arg.role == Lane || arg.role == SimdInGroup || arg.role == SimdWidth || arg.role == SimdsInGroup;
 	SmallVector<char, 0> object;
