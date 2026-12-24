@@ -302,6 +302,14 @@ static void missingCall(id obj, NSInvocation *inv)
 		[inv setReturnValue:zero];
 		free(zero);
 	}
+	// ... and with why, where it is asked: nil without an error is read by many a caller as one, and by some not at all
+	const NSUInteger last = inv.methodSignature.numberOfArguments - 1;
+	if (last >= 2 && [NSStringFromSelector(inv.selector) hasSuffix:@"rror:"] && !strcmp([inv.methodSignature getArgumentTypeAtIndex:last], "^@")) {
+		NSError *__autoreleasing *error = NULL;
+		[inv getArgument:&error atIndex:(NSInteger)last];
+		if (error)
+			*error = [NSError errorWithDomain:@"RDNA4MTL" code:0 userInfo:@{ NSLocalizedDescriptionKey : name }];
+	}
 }
 
 #define RDNA4_ANSWER_MISSING                                                                                                               \
