@@ -47,6 +47,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **More of Metal's shader functions (#144, by @shaderforge).** The rest of the quad-group functions, sums and the like over vectors,
   `atomic_compare_exchange`, and the smaller or larger of an `atomic<float>`. Atomics on textures added 0 instead of the value; they add it now.
   `test/simd-ops-probe.m`: 306 of 306 kernels right on an RX 9070 XT.
+- **About 30 W less while the displays sleep, with a fast mode set.** A display above 600 MHz of pixel clock (4K at 120 or 144 Hz), or
+  one whose mode has a short vertical blank (1080p at 144 Hz), holds the memory clock at its top level, as a change under its picture
+  would show. It went on holding it asleep. The clock is let go once the picture is off, and held again before it comes back. On an RX
+  9070 XT with a 4K 144 Hz and a 1080p 144 Hz display: 15 to 17 W asleep, 46 before; 17 times to sleep and back without an underflow.
 - **A broken video no longer ends hardware video until the next restart.** One job the video engine could not finish kept every program's
   decoding and encoding waiting for good. After ten seconds without progress the driver now restarts the engine, as Linux does, drops the
   job with its program, and lets the others' work go on. On an RX 9070 XT, `test/vcn-hang-probe.c` stopping the engine under three 4K

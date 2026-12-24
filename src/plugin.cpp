@@ -1234,13 +1234,13 @@ bool bootInputRestart(RDNA4Device &dev) {
 		bootDp.restart = false;
 		bootDp.inputOff = 1;
 		FBLOG("dptrain: the boot display's input off for half a second, for its HDR");
-		dev.setDisplayPower(false);
+		dev.switchDisplayPower(false);
 		return true;
 	}
 	if (!bootDp.inputOff)
 		return false;
 	if (!--bootDp.inputOff && bootState->ndrv.displayOn()) {   // (else macOS put it to sleep meanwhile, and wakes it)
-		dev.setDisplayPower(true);
+		dev.switchDisplayPower(true);
 		(void)bootState->ndrv.relit();
 	}
 	return true;

@@ -2408,7 +2408,20 @@ void RDNA4Device::displayPowerNote(bool on, const char *path, const char *result
 	owner->setProperty("AMDRadeonRDNA4,DisplayPower", all);
 }
 
+// The memory clock is held for a fast mode's picture only: let go once the stream is off, held again before it is back.
 void RDNA4Device::setDisplayPower(bool on) {
+	if (on && !coldStartPending) {   // (after a power loss coldStart does it, with the SMU up)
+		bootStream = true;
+		memoryClockFollowDisplays();
+	}
+	switchDisplayPower(on);
+	if (!on && !displayPowerOn) {
+		bootStream = false;
+		memoryClockFollowDisplays();
+	}
+}
+
+void RDNA4Device::switchDisplayPower(bool on) {
 	if (bootReleased) {   // its connector is a head's now (releaseBootPipe)
 		displayPowerNote(on, "request", "ignored: the boot pipe is released");
 		return;
@@ -4061,6 +4074,7 @@ void RDNA4Device::extraAuxPadsAfterPowerLoss() {
 }
 
 bool RDNA4Device::coldStart(uint32_t &relight) {
+	bootStream = true;
 	uint32_t on = 0, dscBoot = 0;
 	relight = 0;
 	// rdna4-dscboot=1: the card test of DSC (docs/dsc-plan.md): the cold start lights pipe 0 again from Linux's DSC
@@ -4456,6 +4470,7 @@ bool RDNA4Device::dscConfigFor(const Edid::DetailedTiming &t, Dsc::Config &cfg, 
 // not run; the pipe may be dark then.
 // ponytail: not across a hot-plug of the boot display (its link comes back trained for the GOP's stream).
 bool RDNA4Device::relightBootPipe(bool dsc, const Edid::DetailedTiming *targetTiming) {
+	bootStream = true;
 	constexpr uint8_t kVariant = 4;   // 10 bpc, as Linux runs it
 	const Edid::DetailedTiming &wantDsc = targetTiming ? *targetTiming : Pipe2::dscTiming();
 	// The plane keeps what it shows now: the console, or the native desktop's frame it was last flipped to.
@@ -4999,6 +5014,7 @@ bool RDNA4Device::applyPanelRotation() {
 }
 
 IOReturn RDNA4Device::applyModeRaw(const Modes::Mode &m) {
+	bootStream = true;
 	// Into or out of the DSC stream: pipe 0 lit again from the other table; a mode other than the 3840x2160 table's is
 	// then switched to from there as usual.
 	const bool toDsc = m.t.pixelClockKHz > bootDpMaxKHz() && (dscModeFits(m.t) || uhbrUncompressedFits(m.t));
@@ -5533,6 +5549,7 @@ bool RDNA4Device::lightSecondPipe(uint32_t level, IOPhysicalAddress64 surfacePhy
 		xp().target = t;
 		xp().target.now = c.timing;
 		xp().connectorObjId = path.connectorObjId;
+		xp().stream = true;
 		ok = runSteps(plan->steps, plan->count, plan->cmds, plan->ncmds, "pipe2", c.pipe * Pipe::Reg::kOtgStride,
 		              plan->aux);
 		xp().lit = xp().on = ok;
@@ -6208,6 +6225,10 @@ bool RDNA4Device::readSecondEdid(uint8_t hpd) {
 
 // One part of the generated table for the timing the pipe runs now.
 bool RDNA4Device::runSecondPipePart(Pipe2::Part part, size_t *steps) {
+	if (part == Pipe2::Part::Wake) {   // (as setDisplayPower's)
+		xp().stream = true;
+		memoryClockFollowDisplays();
+	}
 	auto *plan = static_cast<Pipe2::Plan *>(IOMalloc(sizeof(Pipe2::Plan)));
 	if (!plan)
 		return false;
@@ -6224,6 +6245,10 @@ bool RDNA4Device::runSecondPipePart(Pipe2::Part part, size_t *steps) {
 	if (steps)
 		*steps = plan->count;
 	IOFree(plan, sizeof(Pipe2::Plan));
+	if (part == Pipe2::Part::Sleep && ok) {
+		xp().stream = false;
+		memoryClockFollowDisplays();
+	}
 	return ok;
 }
 

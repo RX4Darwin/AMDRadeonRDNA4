@@ -30,6 +30,12 @@ that underflowed on 2026-11-04, commit 6c0e4d9), the lowest level otherwise; re-
 switches mode. Default boot after: `UCLK (free)`, memory 96-400 MHz, 19-24 W. Not run: two 4K displays (no second 4K panel here); the hold
 itself ran (a build that held it for any second display: 2505 MHz, 46 W), its 4K-class condition did not.
 
+**Asleep (2026-12-24):** the rule counted lit displays, asleep or not, so with modes that hold the memory clock (4K120, 4K144, 1080p144) the
+card drew 46 W with both displays asleep, memory at 2505 MHz. Now a display counts while its stream runs (`bootStream`, `ExtraPipe::stream`):
+set before anything lights it, cleared only after the two sleep paths have turned it off. Asleep then: memory 21-49 MHz, 15-17 W, with the
+Samsung at 60, 120 or 144 Hz (32 W, 1538 MHz in the first minutes after a boot). The clock is held about 30 ms before the picture is back.
+Four slow and ten quick cycles, then three with a mode change: underflow 0. Not looked at by eye.
+
 ## Plan
 
 1. **UCLK free (one boot, eyes on both displays):** `rdna4-uclk=0`. Watch: UCLK in `rdna4-run sensors` at idle and under a load; the
