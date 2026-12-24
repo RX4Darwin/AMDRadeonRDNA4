@@ -37,6 +37,9 @@
 #include "llvm/IR/PatternMatch.h"
 #include "llvm/IR/ReplaceConstant.h"
 #include "llvm/IR/InstIterator.h"
+#include "llvm/IR/DiagnosticHandler.h"
+#include "llvm/IR/DiagnosticInfo.h"
+#include "llvm/IR/DiagnosticPrinter.h"
 #include "llvm/IR/IntrinsicsAMDGPU.h"
 #include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/MemoryModelRelaxationAnnotations.h"
@@ -3401,8 +3404,26 @@ static void remaindersOf16(Function &f) {
 	}
 }
 
+// The first error LLVM reports in a translation: it goes on after one ("no libcall available for frem", an operation it cannot make, no
+// registers left) and gives code that computes something else, which must not be run. Warnings are printed, as without this.
+struct LlvmErrors : DiagnosticHandler {
+	std::string first;
+	bool handleDiagnostics(const DiagnosticInfo &info) override {
+		if (info.getSeverity() != DS_Error)
+			return false;
+		if (first.empty()) {
+			raw_string_ostream out(first);
+			DiagnosticPrinterRawOStream printer(out);
+			info.print(printer);
+		}
+		return true;
+	}
+};
+
 static std::string compile(Module &m, Function *entry, Function *air, bool pal, SmallVectorImpl<char> &object, bool *localArrays = nullptr,
                            unsigned guardTable = ~0u, unsigned guardMaxInstrs = ~0u, bool *guarded = nullptr, bool allowWave64 = false) {
+	auto *errors = new LlvmErrors;   // (the context's; a copy of the module compiled later brings its own)
+	m.getContext().setDiagnosticHandler(std::unique_ptr<DiagnosticHandler>(errors));
 	// The AIR function and whatever it calls inlined into the entry; the module's other entry points go (they need not translate).
 	for (const char *list : {"air.kernel", "air.vertex", "air.fragment"})
 		for (unsigned i = 0; m.getNamedMetadata(list) && i < m.getNamedMetadata(list)->getNumOperands(); i++)
@@ -3637,6 +3658,8 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 	if (entry->getCallingConv() == CallingConv::AMDGPU_PS)
 		noHelperWrites(*entry);
 	remaindersOf16(*entry);
+	if (!errors->first.empty())
+		return "LLVM cannot compile it: " + errors->first;
 	if (getenv("RDNA4_AIR2AMDGPU_IR"))   // the module as it goes to the code generator (llc takes it)
 		entry->getParent()->print(errs(), nullptr);
 
@@ -3665,10 +3688,11 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 		raw_svector_ostream out(object);
 		if (tm64 && !tm64->addPassesToEmitFile(cg, out, nullptr, CodeGenFileType::ObjectFile)) {
 			cg.run(*wide);
-			if (!shaderScratch(object))
+			if (errors->first.empty() && !shaderScratch(object))
 				return "";
 		}
 		object.clear();
+		errors->first.clear();
 	}
 	{
 		raw_svector_ostream objectOut(object);
@@ -3677,6 +3701,8 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 			return "this LLVM cannot emit an AMDGPU object";
 		cg.run(m);
 	}
+	if (!errors->first.empty())
+		return "LLVM cannot compile it: " + errors->first;
 	// A kernel that needs scratch (a local array not kept in registers, or spills): refused unless the driver says the kext runs them
 	// (RDNA4_ALLOW_SCRATCH, from the kext's RDNA4_FLAG_SCRATCH). A kext without the flag sizes scratch as WAVES waves in all, but the
 	// register counts them per shader engine: the kernel wrote past the buffer (a VM failure), the dispatches after it timed out and
@@ -3727,7 +3753,7 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 				legacy::PassManager cg64;
 				if (!tm64->addPassesToEmitFile(cg64, out64, nullptr, CodeGenFileType::ObjectFile)) {
 					cg64.run(*m64);
-					emitted = true;
+					emitted = errors->first.empty();
 				}
 			}
 			uint32_t scratch64 = 0, rsrc1_64 = 0, props64 = 0;
