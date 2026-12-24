@@ -2,7 +2,7 @@
 // byte of the buffer checked, those around the filled or copied range too; buffers the CPU rewrites every round; depth clears, one sample
 // and four, seen by a draw. "0 of N cases wrong" passes.
 //   clang -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -framework Metal -framework Foundation test/fill-copy-probe.m -o fill-copy-probe
-//   fill-copy-probe [time]    (time: how long fills and uploads of each size take, too)
+//   fill-copy-probe [time]    (time: how long fills and copies of each size take, too)
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
 
@@ -168,7 +168,8 @@ int main(int argc, char **argv)
 				const double f = ms(20, ^(id<MTLBlitCommandEncoder> e) { [e fillBuffer:card range:NSMakeRange(0, n) value:3]; });
 				const double u = ms(20, ^(id<MTLBlitCommandEncoder> e) { [e copyFromBuffer:host sourceOffset:0 toBuffer:card destinationOffset:0 size:n]; });
 				const double c = ms(20, ^(id<MTLBlitCommandEncoder> e) { [e copyFromBuffer:other sourceOffset:0 toBuffer:card destinationOffset:0 size:n]; });
-				printf("%9lu bytes: fill %8.2f us, upload %8.2f us, copy %8.2f us\n", n, f * 1000, u * 1000, c * 1000);
+				const double d = ms(20, ^(id<MTLBlitCommandEncoder> e) { [e copyFromBuffer:card sourceOffset:0 toBuffer:host destinationOffset:0 size:n]; });
+				printf("%9lu bytes: fill %8.2f us, upload %8.2f us, download %8.2f us, copy %8.2f us\n", n, f * 1000, u * 1000, d * 1000, c * 1000);
 			}
 		printf("fill-copy-probe: %d of %d cases wrong on %s\n", wrong, cases, dev.name.UTF8String);
 	}

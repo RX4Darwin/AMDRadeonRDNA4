@@ -10361,9 +10361,12 @@ static NSArray<RDNA4MTLTexture *> *depthLayers(MTLRenderPassAttachmentDescriptor
 // A multisampled attachment's resolve (MultisampleResolve, StoreAndMultisampleResolve), as the PV host's resolveMsaa: rdna4_resolve
 // (tools/metal/m3/kernels.metal, in src/mtlkernels.h) averages its samples into the resolve texture once the draws are done; an sRGB
 // texture's (RGBA8, BGRA8 sRGB) rdna4_resolve_srgb, in linear light. Both read and write the pixels as stored: 8_8_8_8 or 16_16_16_16
-// unorm, 10_10_10_2 for RGB10A2 and BGR10A2.
+// unorm, 10_10_10_2 for RGB10A2 and BGR10A2. On the gfx ring behind the pass's draws, not waited for: as a step it drained the card on the
+// work queue, 6.5 ms of vkQuake's 8.5 ms frame, and had its finished frame copied to the surface's memory (2026-12-24).
+// RDNA4_RINGRESOLVE=0: the step, on a compute queue.
 - (void)endEncoding
 {
+	static const BOOL ringOn = !getenv("RDNA4_RINGRESOLVE") || atoi(getenv("RDNA4_RINGRESOLVE"));
 	RDNA4MTLCommandBuffer *cb = _commandBuffer;
 	RDNA4MTLDevice *device = (RDNA4MTLDevice *)cb.device;
 	[self countVisible];
@@ -10381,29 +10384,38 @@ static NSArray<RDNA4MTLTexture *> *depthLayers(MTLRenderPassAttachmentDescriptor
 		const BOOL srgb = srgb8888(f);
 		const uint32_t raw = ms.bpp < 4 ? ms.gfxFormat : f == MTLPixelFormatRGB10A2Unorm || f == MTLPixelFormatBGR10A2Unorm ? 36 : ms.bpp == 8 ? 57 : 42;
 		const uint32_t sel = 4 | 5 << 3 | 6 << 6 | 7 << 9, w = (uint32_t)ms.width, h = (uint32_t)ms.height;
-		[cb record:^NSError * {
-			const rdna4_program_t *prog = [device resolveKernel:srgb];
-			if (!prog)
-				return rdna4Error(@"the multisample resolve kernel", 0);
+		const rdna4_program_t *prog = [device resolveKernel:srgb];
+		const BOOL onRing = ringOn && prog && [device canDispatchOnRing:prog];
+		id<MTLBuffer> tb = [device newBufferWithLength:0x400 options:MTLResourceStorageModeShared];
+		[cb hold:ms], [cb hold:dst], [cb hold:tb];
+		RDNA4Op resolve = ^NSError * {
+			if (!prog || !tb)
+				return rdna4Error(@"the multisample resolve's kernel or table", 0);
 			NSError *why = [dst.held sync];
-			if (!why && dst.held)
+			if (!why && dst.held && !onRing)
 				why = [device drainGfx];   // (the held copy's fill went to the gfx ring, the dispatch to a compute queue)
 			if (why)
 				return why;
 			uint32_t table[0x400 / 4] = {};
 			msaaImage(table + RDNA4_MTLC_TABLE_TEXTURES / 4, ms.gpuBase, raw, sel, w, h, ms.samples == 4 ? 2 : 1);
 			[dst storedImage:table + (RDNA4_MTLC_TABLE_TEXTURES + 32) / 4 format:raw select:sel];
-			id<MTLBuffer> tb = [device newBufferWithBytes:table length:sizeof table options:MTLResourceStorageModeShared];
-			if (!tb)
-				return rdna4Error(@"a multisample resolve's table", 0);
+			memcpy(tb.contents, table, sizeof table);
 			struct __attribute__((packed)) { uint32_t dims[6]; uint64_t table; } args = { { 8, 8, 1, w, h, 1 }, tb.gpuAddress };
 			const uint32_t groups[3] = { (w + 7) / 8, (h + 7) / 8, 1 }, size[3] = { 8, 8, 1 };
-			const kern_return_t kr = rdna4_dispatch(device.gpu, prog, groups, size, &args, sizeof args, 1000, NULL);
+			if (onRing) {
+				why = [device dispatchOnRing:prog groups:groups size:size args:(const uint8_t *)&args length:sizeof args indices:RDNA4IndexJob {}];
+			} else if (const kern_return_t kr = rdna4_dispatch(device.gpu, prog, groups, size, &args, sizeof args, 1000, NULL)) {
+				why = rdna4Error(@"a multisample resolve", kr);
+			}
 			[dst wroteAll];
 			[dst heldRows:0 to:h width:w];
 			[cb drewInto:dst];
-			return kr ? rdna4Error(@"a multisample resolve", kr) : nil;
-		}];
+			return why;
+		};
+		if (onRing)
+			[cb recordDraw:resolve];
+		else
+			[cb record:resolve];
 	}
 }
 
@@ -15437,7 +15449,7 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 	const BOOL needL2Inv = inClChain ? ((!clCont && !(keepComputeL2On() && _l2CleanForCompute.load(std::memory_order_acquire))) || (!vramOnly && !_clRunInvalidatedL2)) : YES;
 	if (inRun)
 		_runRange[_runRanges][0] = job.out, _runRange[_runRanges][1] = job.out + job.outBytes, _runRanges++;
-	uint32_t ib[96], n = 0;
+	uint32_t ib[96 + 8], n = 0;
 	if (_clConcurrentOpen && (!clCont || !concurrent || needL2Inv)) {
 		ib[n++] = Pm4::header(Pm4::OpEventWrite, 0);
 		ib[n++] = 7u | 4u << 8;
@@ -15520,11 +15532,19 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 		_clRunInvalidatedL2 = NO;
 		_clRunTouchedHost = NO;
 	}
+	if (drawTimeOn()) {   // its end on the card's clock, as a draw's
+		const uint64_t at = _misc.gpu + (uint64_t)slot * kMiscBytes + 8;
+		const uint32_t stamp[8] = { Pm4::header(Pm4::OpReleaseMem, 6), 0x528u, 3u << 29, (uint32_t)at, (uint32_t)(at >> 32), 0, 0, 0 };
+		memcpy(ib + n, stamp, sizeof stamp);
+		n += 8;
+		_slotName[slot] = [NSString stringWithFormat:@"(dispatch 0x%llx, %ux%ux%u groups of %ux%ux%u)", k->gpu, groups[0], groups[1], groups[2], size[0], size[1], size[2]];
+		_slotVerts[slot] = 0;
+	}
 	memcpy(_ibCpu + (uint64_t)slot * RDNA4_TRIRUN_PAGE, ib, n * 4);
 	__sync_synchronize();
 	// Packed dispatches append to this batch. Draws and copies do not clear its hint.
 	_batchHasCompute = YES;
-	_slotKind[slot] = drawTimeOn() ? kSlotDispatch : 0;
+	_slotKind[slot] = drawTimeOn() ? kSlotDispatch | kSlotDraw : 0;
 	[self queueSlot:slot dwords:n];   // (_lastSlot stays the last draw's: its stream fence is what drainGfx checks)
 	_clFlushSlot = slot, _clFlushTail = inClChain && !concurrent ? n : 0;
 	if (!inClChain && !inRun)

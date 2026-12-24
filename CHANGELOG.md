@@ -20,6 +20,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
   the command processor's own copy engine; from 64 KiB on a small kernel does them now, as it did copies of 256 KiB and more. RX 9070 XT:
   4 MiB cleared in 3.8 us (46 before), 64 MiB in 31 (720), 1 MiB uploaded in 7.4 (45). vkQuake2, which clears two 5120x2880 depth
   buffers and uploads 3 MB a frame, went from 202 to 257 fps, vkQuake from 97 to 114. `RDNA4_KERNELCOPY=0`: the copy engine, as before.
+- **Multisampled drawing no longer stops the card in the middle of a frame.** The resolve of a multisampled target ran apart from the draws,
+  the CPU waiting for the card before and after it, and an app's finished frame was copied to the Mac's memory each time. It now runs behind
+  the draws, in order. vkQuake with 4x antialiasing went from 115 to 125 fps, and 18 GB of copies in five seconds are gone.
+  `RDNA4_RINGRESOLVE=0`: as before. `test/resolve-order-probe.m`: 0 of 192 cases wrong.
 - **Many large buffer copies in a row no longer mix up.** More than 1024 copies of 256 KiB and up given to the card before it had done the
   first could run with each other's sizes. `test/fill-copy-probe.m`: 3600 of 6000 copies in one command buffer wrong before (from 64 KiB on), 0 now.
 - **Apps' private textures with mip levels are in the card's memory.** Only those that shaders write, arrays, 3D and BC ones were; the
