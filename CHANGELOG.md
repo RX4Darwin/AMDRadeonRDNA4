@@ -14,6 +14,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
   depth and stencil buffer of its own, one after another in memory, and shaders read, sample, compare and gather any of them.
   Flat depth textures gained `gather` and `gather_compare`. Still missing: sampling mip levels of a depth texture other than the first. On an
   RX 9070 XT `test/depth-array-probe.m` gives 0 of 466 answers wrong.
+- **Every texture call of the Metal shading language is translated.** Of 432 forms (`sample`, `gather`, `read`, `write`, atomics and queries on
+  each kind of texture and texel) 262 were refused, so a shader with one of them did not load: everything on `texture1d`, integer textures
+  other than `texture2d`, reading and writing cubes, gradients on anything but a float `texture2d`, run-time offsets, minimum LODs, the LOD
+  queries, writes to a mip level, and atomics on arrays and 3D textures. `test/texture-calls-probe.m` checks the answers: 0 of 241 cases
+  wrong on an RX 9070 XT.
 - **The login screen comes up to 11 seconds sooner (#137, reported by @LuisFellp).** Two waits at boot are gone. The driver asked the
   card's power controller to keep the graphics block on before that controller had its firmware, and waited 6 s for answers that
   could not come. It also slept 5 s before starting the card, which was meant for a desktop that did not need the driver yet;

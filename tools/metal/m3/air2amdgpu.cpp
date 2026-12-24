@@ -959,6 +959,273 @@ static std::array<Value *, 3> cubeCoords(IRBuilder<> &b, Value *dir, Value *slic
 	return {sc, tc, face};
 }
 
+// How the face coordinates (cubeCoords) of direction `dir` change with it by `d`: with s = sc / |2 ma|, ds = (dsc - 2 dma s) / |2 ma|, the
+// derivatives' own components picked and signed as the direction's are (Mesa's ac_nir_lower_tex_coords.c does the same).
+static SmallVector<Value *, 2> cubeSlope(IRBuilder<> &b, Value *dir, Value *d) {
+	Type *ft = b.getFloatTy();
+	Value *v[3], *g[3], *one = ConstantFP::get(ft, 1.0), *zero = Constant::getNullValue(ft);
+	for (uint64_t i = 0; i < 3; i++)
+		v[i] = b.CreateExtractElement(dir, i), g[i] = b.CreateExtractElement(d, i);
+	Value *ma = b.CreateIntrinsic(Intrinsic::amdgcn_cubema, {}, {v[0], v[1], v[2]}), *face = b.CreateIntrinsic(Intrinsic::amdgcn_cubeid, {}, {v[0], v[1], v[2]});
+	Value *scale = b.CreateFDiv(one, b.CreateUnaryIntrinsic(Intrinsic::fabs, ma)), *sign = b.CreateSelect(b.CreateFCmpOGE(ma, zero), one, b.CreateFNeg(one));
+	Value *isZ = b.CreateFCmpOGE(face, ConstantFP::get(ft, 4.0)), *isY = b.CreateAnd(b.CreateFCmpOGE(face, ConstantFP::get(ft, 2.0)), b.CreateNot(isZ));
+	auto pick = [&](Value *x, Value *y, Value *z) { return b.CreateSelect(isZ, z, b.CreateSelect(isY, y, x)); };   // by the major axis
+	Value *s = b.CreateFMul(b.CreateIntrinsic(Intrinsic::amdgcn_cubesc, {}, {v[0], v[1], v[2]}), scale);
+	Value *t = b.CreateFMul(b.CreateIntrinsic(Intrinsic::amdgcn_cubetc, {}, {v[0], v[1], v[2]}), scale);
+	Value *ds = pick(b.CreateFNeg(b.CreateFMul(sign, g[2])), g[0], b.CreateFMul(sign, g[0]));
+	Value *dt = pick(b.CreateFNeg(g[1]), b.CreateFMul(sign, g[2]), b.CreateFNeg(g[1]));
+	Value *grow = b.CreateFMul(b.CreateFMul(pick(g[0], g[1], g[2]), sign), ConstantFP::get(ft, 2.0));   // how |2 ma| does
+	return {b.CreateFMul(b.CreateFSub(ds, b.CreateFMul(grow, s)), scale), b.CreateFMul(b.CreateFSub(dt, b.CreateFMul(grow, t)), scale)};
+}
+
+// Any call on a texture whose T# is the hardware's own (the native driver's: its mip chains, 1D images, arrays and cubes), by the pattern all
+// of AIR's texture calls follow, as the image intrinsic of that name: what the cases in translate() written for one call each leave.
+// `name`: without "air."; operands: texture, [sampler], [i32: a depth texture's], coordinates, [cube face of a read or write], [array slice],
+// then what the operation takes. False: a form not known. `r`: its result, null for a write.
+static bool imageCall(IRBuilder<> &b, CallInst *c, StringRef name, bool quads, function_ref<Value *(unsigned operand, unsigned dwords)> descriptor,
+                      function_ref<Value *(Value *)> wrapTexel, Value *&r) {
+	enum { Sample, Gather, Lod, Read, Write, Atomic } what;
+	StringRef s = name, atomic;
+	bool compare = false, unclamped = false;
+	if (s.consume_front("sample_compare_") || s.consume_front("sample_"))
+		what = Sample, compare = name.starts_with("sample_compare_");
+	else if (s.consume_front("gather_compare_") || s.consume_front("gather_"))
+		what = Gather, compare = name.starts_with("gather_compare_");
+	else if (s.consume_front("calculate_clamped_lod_") || s.consume_front("calculate_unclamped_lod_"))
+		what = Lod, unclamped = name.starts_with("calculate_un");
+	else if (s.consume_front("read_"))
+		what = Read;
+	else if (s.consume_front("write_"))
+		what = Write;
+	else if (s.consume_front("atomic_") && s.contains("_explicit_")) {
+		what = Atomic;
+		std::tie(atomic, s) = s.split("_explicit_");
+	} else
+		return false;
+	const bool depth = s.consume_front("depth_");
+	if (!depth && !s.consume_front("texture_"))
+		return false;
+	std::string shape = s.take_until([](char ch) { return ch == '.'; }).str();   // "2d_array_grad"
+	const StringRef texel = s.drop_front(shape.size());                          // ".u.v4i32"
+	const bool isSigned = texel.contains(".s."), isFloat = !isSigned && !texel.contains(".u.");
+	auto strip = [&](StringRef end) {
+		if (!StringRef(shape).ends_with(end))
+			return false;
+		shape.resize(shape.size() - end.size());
+		return true;
+	};
+	const bool grad = strip("_grad"), array = strip("_array"), ms = strip("_ms");
+	const bool cube = shape == "cube", buffer = shape == "buffer_1d";
+	const unsigned dims = buffer || shape == "1d" ? 1 : shape == "2d" || cube ? 2 : shape == "3d" ? 3 : 0;   // of a texel's place in a slice
+	const bool sampled = what == Sample || what == Gather || what == Lod;
+	if (!dims || (sampled && (ms || buffer)) || (what == Gather && dims != 2))
+		return false;
+
+	unsigned at = 1;
+	auto take = [&](auto fits) -> Value * { return at < c->arg_size() && fits(c->getArgOperand(at)->getType()) ? c->getArgOperand(at++) : nullptr; };
+	auto isInt = [](Type *t) { return t->isIntegerTy(); };
+	auto isFlag = [](Type *t) { return t->isIntegerTy(1); };
+	auto isReal = [](Type *t) { return t->isFloatTy(); };
+	auto isPointer = [](Type *t) { return t->isPointerTy(); };
+	auto isVector = [](unsigned n, bool real) {
+		return [=](Type *t) {
+			return n == 1 ? (real ? t->isFloatTy() : t->isIntegerTy())
+			              : isa<FixedVectorType>(t) && cast<FixedVectorType>(t)->getNumElements() == n && t->getScalarType()->isFloatTy() == real &&
+			                    t->isIntOrIntVectorTy() != real;
+		};
+	};
+	auto element = [&](Value *v, unsigned i) { return v->getType()->isVectorTy() ? b.CreateExtractElement(v, uint64_t(i)) : v; };
+	Type *ft = b.getFloatTy(), *it = b.getInt32Ty(), *v4f = FixedVectorType::get(ft, 4), *v4i = FixedVectorType::get(it, 4);
+	const unsigned samplerAt = at;
+	const bool sampler = take(isPointer);   // (a read's, in some AIR: not used, but then an offset comes too)
+	if (sampled && !sampler)
+		return false;
+	if (depth && what != Lod && !take(isInt))
+		return false;
+	Value *t = descriptor(0, 8), *rounding = b.getInt32(0);
+
+	if (!sampled) {
+		Value *xy = take(isVector(dims, false)), *face = cube ? take(isInt) : nullptr, *slice = array ? take(isInt) : nullptr;
+		if (!xy || (cube && !face) || (array && !slice))
+			return false;
+		SmallVector<Value *, 6> coords;
+		for (unsigned i = 0; i < dims; i++)
+			coords.push_back(b.CreateZExtOrTrunc(element(xy, i), it));
+		// a constant or run-time offset, added (a read's comes with its sampler, but in 1D the sampler comes alone)
+		const bool offsets = !cube && !ms && !buffer &&
+		                     (what == Read ? sampler && c->arg_size() - at > 2 : what == Atomic && at < c->arg_size() && (atomic == "load" ? c->arg_size() - at > 2 : !isVector(4, false)(c->getArgOperand(at)->getType())));
+		if (offsets) {
+			Value *offset = take(isVector(dims, false));
+			if (!offset)
+				return false;
+			for (unsigned i = 0; i < dims; i++)
+				coords[i] = b.CreateAdd(coords[i], b.CreateSExtOrTrunc(element(offset, i), it));
+		}
+		if (buffer)   // rows of 16384 texels (read_texture_buffer_1d in translate())
+			coords = {b.CreateAnd(coords[0], 16383), b.CreateLShr(coords[0], 14)};
+		if (slice || face) {
+			Value *layer = b.CreateZExtOrTrunc(slice ? slice : face, it);
+			if (slice && face)
+				layer = b.CreateAdd(b.CreateMul(layer, b.getInt32(6)), b.CreateZExtOrTrunc(face, it));
+			coords.push_back(layer);
+		}
+		if (cube)   // its faces as an array's slices: the T#'s type 2D_ARRAY (word 3 [31:28])
+			t = b.CreateInsertElement(t, b.CreateOr(b.CreateAnd(b.CreateExtractElement(t, 3), 0x0fffffff), b.getInt32(13u << 28)), uint64_t(3));
+		const std::string dim = ms ? array ? "2darraymsaa" : "2dmsaa" : buffer ? "2d" : cube ? "2darray" : shape + (array ? "array" : "");
+		SmallVector<Value *, 12> args;
+		if (what == Atomic) {
+			const std::string op = atomic == "exchange" ? "swap" : atomic == "load" ? "" : StringSwitch<StringRef>(atomic)
+			    .Case("fetch_add", "add").Case("fetch_sub", "sub").Case("fetch_and", "and").Case("fetch_or", "or").Case("fetch_xor", "xor")
+			    .Case("fetch_min", isSigned ? "smin" : "umin").Case("fetch_max", isSigned ? "smax" : "umax").Default("?").str();
+			auto *vt = dyn_cast<FixedVectorType>(c->getType());
+			if (!vt || !vt->getElementType()->isIntegerTy(32))
+				return false;
+			Value *old;
+			if (op.empty()) {
+				args = {b.getInt32(1)};
+				args.append(coords);
+				args.append({t, rounding, rounding});
+				const Intrinsic::ID id = Intrinsic::lookupIntrinsicID("llvm.amdgcn.image.load." + dim);
+				if (!id)
+					return false;
+				old = b.CreateBitCast(b.CreateIntrinsic(ft, id, args), it);
+			} else {
+				Value *value = take(isVector(4, false));
+				const Intrinsic::ID id = Intrinsic::lookupIntrinsicID("llvm.amdgcn.image.atomic." + op + "." + dim);
+				if (!value || !id)
+					return false;
+				args = {b.CreateExtractElement(value, uint64_t(0))};
+				args.append(coords);
+				args.append({t, rounding, rounding});
+				old = b.CreateIntrinsic(it, id, args);
+			}
+			r = b.CreateInsertElement(Constant::getNullValue(vt), old, uint64_t(0));
+			return true;
+		}
+		Value *value = nullptr;
+		if (what == Write) {
+			if (!(value = take([](Type *t) { return isa<FixedVectorType>(t) && cast<FixedVectorType>(t)->getNumElements() == 4; })))
+				return false;
+			// (an integer texel as the bits of a float4: the intrinsic takes float data only)
+			value = isFloat ? b.CreateFPCast(value, v4f) : b.CreateBitCast(b.CreateIntCast(value, v4i, isSigned), v4f);
+			args.push_back(value);
+		}
+		args.push_back(b.getInt32(depth ? 1 : 15));
+		args.append(coords);
+		Value *lod = buffer ? nullptr : take(isInt);   // (a multisampled texture's: the sample)
+		const bool mip = lod && !ms && !match(lod, m_Zero());
+		if (mip || ms)
+			args.push_back(lod ? b.CreateZExtOrTrunc(lod, it) : b.getInt32(0));
+		args.append({t, rounding, rounding});
+		const Intrinsic::ID id = Intrinsic::lookupIntrinsicID(std::string("llvm.amdgcn.image.") + (what == Write ? "store." : "load.") + (mip ? "mip." : "") + dim);
+		if (!id)
+			return false;
+		if (what == Write) {
+			b.CreateIntrinsic(b.getVoidTy(), id, args);
+			return true;
+		}
+		r = b.CreateIntrinsic(depth ? ft : v4f, id, args);
+	} else {
+		const unsigned comps = cube ? 3 : dims;
+		Value *xy = take(isVector(comps, true)), *slice = array && what != Lod ? take(isInt) : nullptr, *ref = compare ? take(isReal) : nullptr;
+		if (!xy || (array && what != Lod && !slice) || (compare && !ref))
+			return false;
+		Value *d[2] = {}, *offset = nullptr, *level = nullptr, *value = nullptr, *minLod = nullptr;
+		if (grad && (!(d[0] = take(isVector(comps, true))) || !(d[1] = take(isVector(comps, true))) || !(minLod = take(isReal))))
+			return false;
+		if (what != Lod && !cube && (!take(isFlag) || !(offset = take(isVector(dims, false)))))
+			return false;
+		if (what == Sample && !grad) {
+			if (!(level = take(isFlag)) || !(value = take(isReal)) || !isa<ConstantInt>(level))
+				return false;
+			minLod = take(isReal);   // (older AIR: none)
+		}
+		SmallVector<Value *, 6> coords, slopes;
+		if (cube) {
+			const auto [sc, tc, side] = cubeCoords(b, xy, slice);
+			coords = {sc, tc, side};
+			for (unsigned i = 0; grad && i < 2; i++)
+				slopes.append(cubeSlope(b, xy, d[i]));
+		} else {
+			for (unsigned i = 0; i < dims; i++)
+				coords.push_back(element(xy, i));
+			for (unsigned i = 0; grad && i < 2; i++)
+				for (unsigned k = 0; k < dims; k++)
+					slopes.push_back(element(d[i], k));
+			if (array)
+				coords.push_back(slice ? b.CreateUIToFP(slice, ft) : Constant::getNullValue(ft));
+		}
+		const std::string dim = shape + (array && !cube ? "array" : "");
+		Value *sm = descriptor(samplerAt, 4);
+		SmallVector<Value *, 16> args;
+		std::string op;
+		if (what == Lod) {
+			if (!quads) {   // (no derivatives: a kernel's answer is undefined)
+				r = Constant::getNullValue(c->getType());
+				return true;
+			}
+			op = "getlod";
+			args = {b.getInt32(unclamped ? 2 : 1)};
+			args.append(coords);
+		} else {
+			Value *packed = nullptr;   // x [5:0], y [13:8], z [21:16], 6-bit signed
+			if (offset && !match(offset, m_Zero())) {
+				packed = b.getInt32(0);
+				for (unsigned i = 0; i < dims; i++)
+					packed = b.CreateOr(packed, b.CreateShl(b.CreateAnd(b.CreateSExtOrTrunc(element(offset, i), it), 0x3f), 8 * i));
+			}
+			unsigned mask = depth ? 1 : 15;
+			const char *mode = "";
+			bool clamp = false;
+			if (what == Gather) {
+				if (!depth) {
+					auto *component = dyn_cast_or_null<ConstantInt>(take(isInt));
+					if (!component || component->getZExtValue() > 3)
+						return false;
+					mask = 1u << component->getZExtValue();
+				}
+				mode = ".lz";
+			} else {
+				clamp = minLod && !match(minLod, m_AnyZeroFP());
+				const bool lod = !grad && cast<ConstantInt>(level)->isOne();
+				if (!grad && (lod || !quads)) {   // no derivatives outside a fragment shader: an implicit LOD (and a bias) there is level 0
+					if (!lod)
+						value = Constant::getNullValue(ft);
+					if (clamp)
+						value = b.CreateBinaryIntrinsic(Intrinsic::maxnum, value, minLod);
+					clamp = false;
+					mode = match(value, m_AnyZeroFP()) ? ".lz" : ".l";
+				} else
+					mode = grad ? ".d" : match(value, m_AnyZeroFP()) ? "" : ".b";
+			}
+			op = std::string(what == Gather ? "gather4" : "sample") + (compare ? ".c" : "") + mode + (clamp ? ".cl" : "") + (packed ? ".o" : "");
+			args = {b.getInt32(mask)};
+			if (packed)
+				args.push_back(packed);
+			if (StringRef(mode) == ".b")
+				args.push_back(value);
+			if (compare)
+				args.push_back(ref);
+			args.append(slopes);
+			args.append(coords);
+			if (StringRef(mode) == ".l")
+				args.push_back(value);
+			if (clamp)
+				args.push_back(minLod);
+		}
+		args.append({t, sm, b.getFalse(), rounding, rounding});
+		const Intrinsic::ID id = Intrinsic::lookupIntrinsicID("llvm.amdgcn.image." + op + "." + dim);
+		if (!id)
+			return false;
+		r = b.CreateIntrinsic(what == Lod || (depth && what == Sample) ? ft : v4f, id, args);
+		if (what == Lod)
+			return true;
+	}
+	Type *want = c->getType()->isStructTy() ? cast<StructType>(c->getType())->getElementType(0) : c->getType();
+	r = wrapTexel(want->isIntOrIntVectorTy() ? b.CreateIntCast(b.CreateBitCast(r, v4i), want, isSigned) : b.CreateFPCast(r, want));
+	return true;
+}
+
 // An explicit LOD as the sampler `sm` (its S#) takes it, for levels each sampled as an image of its own, where the hardware's clamps and mip
 // filter see one level: clamped to MIN_LOD and MAX_LOD (word 1, [12:0] and [25:13], in 256ths), then rounded for a nearest mip filter
 // (word 2, [27:26]: 1). ponytail: without a mip filter it keeps its level, as before
@@ -1292,6 +1559,7 @@ static std::string legalize(Function &k) {
 	for (Instruction &i : instructions(k))
 		if (auto *c = dyn_cast<CallInst>(&i); c && c->getCalledFunction() && c->arg_size() > 1 &&
 		                                        (c->getCalledFunction()->getName().starts_with("air.sample_") ||
+		                                         c->getCalledFunction()->getName().starts_with("air.calculate_") ||
 		                                         c->getCalledFunction()->getName().starts_with("air.gather_")))
 			if (auto *g = dyn_cast<GlobalVariable>(c->getArgOperand(1)->stripPointerCasts()); g && g->hasInitializer()) {
 				// The state word: an i64, or the first of an array of them (both seen from the Metal compiler).
@@ -1515,7 +1783,8 @@ static std::string legalize(Function &k) {
 			unsigned shape;
 			bool array, cube;
 		} depth = {0, tex.contains("_array."), tex.contains("_depth_cube")};
-		if ((tex.contains("_depth_2d.") || tex.contains("_depth_2d_array.") || depth.cube) && (getenv("RDNA4_DRAW_SCRATCH") || !(depth.array || depth.cube)))
+		if (!tex.contains("_grad.") && (tex.contains("_depth_2d.") || tex.contains("_depth_2d_array.") || depth.cube) &&
+		    (getenv("RDNA4_DRAW_SCRATCH") || !(depth.array || depth.cube)))
 			depth.shape = depth.cube ? 3 : depth.array ? 2 : 1;
 		auto depthCoords = [&](unsigned at) -> std::array<Value *, 3> {   // operand `at` on: the coordinates, an array's slice; the last null in 2D
 			Value *xy = c->getArgOperand(at), *slice = depth.array ? c->getArgOperand(at + 1) : nullptr;
@@ -1527,7 +1796,28 @@ static std::string legalize(Function &k) {
 		// samples a uint sky)
 		const bool readInt = tex.starts_with("read_texture_2d.u.v4i") || tex.starts_with("read_texture_2d.s.v4i") ||
 		                     tex.starts_with("sample_texture_2d.u.v4i") || tex.starts_with("sample_texture_2d.s.v4i");
-		if (tex.starts_with("sample_texture_2d.v4f") || tex.starts_with("sample_texture_3d.v4f") || tex.starts_with("read_texture_2d.v4f") || readInt) {
+		// The general case (imageCall), of the native driver only: for a call none of the cases below knows, and for forms they refuse
+		auto image = [&]() {
+			return getenv("RDNA4_DRAW_SCRATCH") &&
+			       imageCall(b, c, tex, k.getCallingConv() == CallingConv::AMDGPU_PS,
+			                 [&](unsigned operand, unsigned dwords) -> Value * {
+				                 return operand && constSampler.count(c) ? static_cast<Value *>(constSampler[c]) : descriptor(c->getArgOperand(operand), dwords);
+			                 },
+			                 wrapTexel, r);
+		};
+		auto refused = [&]() {   // a write to another level; a sample's minimum LOD, run-time offset, or any offset into an array
+			const unsigned n = c->arg_size();
+			if (tex.starts_with("write_texture_"))   // (.., value, level, access)
+				return n > 2 && !tex.contains("_buffer_") && !match(c->getArgOperand(n - 2), m_Zero());
+			if (!tex.starts_with("sample_") || tex.starts_with("sample_texture_2d.") || n < 7)
+				return false;
+			// (.., [i1, offset], i1 level, bias or LOD, minimum LOD, access)
+			Value *minLod = c->getArgOperand(n - 2), *offset = c->getArgOperand(n - 6)->getType()->isIntegerTy(1) ? c->getArgOperand(n - 5) : nullptr;
+			return (minLod->getType()->isFloatTy() && c->getArgOperand(n - 3)->getType()->isFloatTy() && !match(minLod, m_AnyZeroFP())) ||
+			       (offset && (!isa<Constant>(offset) || (tex.contains("_array.") && !match(offset, m_Zero()))));
+		};
+		if (refused() && image()) {
+		} else if (tex.starts_with("sample_texture_2d.v4f") || tex.starts_with("sample_texture_3d.v4f") || tex.starts_with("read_texture_2d.v4f") || readInt) {
 			// sample (texture, sampler, float2 coord, i1, int2 offset, i1 level, float bias or LOD, float min LOD, i32) / read (texture,
 			// sampler, uint2, int2, lod, i32), or without the sampler and the offset (texture, uint2, lod, i32: WindowServer's). A sample's
 			// level false: the float is a bias (0: none); true: an explicit LOD. Float or half texels. A 3D texture's sample: float3, int3.
@@ -1921,7 +2211,7 @@ static std::string legalize(Function &k) {
 			if (half)
 				texel = b.CreateFPTrunc(texel, FixedVectorType::get(b.getHalfTy(), 4));
 			r = wrapTexel(texel);   // {texel, i8 0}
-		} else if (tex.starts_with("atomic_fetch_") && tex.contains("_explicit_texture_2d.")) {
+		} else if (tex.starts_with("atomic_fetch_") && tex.contains("_explicit_texture_2d.") && !tex.contains(".v4i64")) {
 			// atomic_fetch_<op>_explicit_texture_2d.{u,s}.v4i32 (texture, uint2 coord, int2 offset, uint4 value, i32 order, i32 scope): the old texel in x;
 			// an older form is without the offset
 			// (vkQuake's depth pyramid ORs into an R32Uint image); the image atomic on .x, relaxed as Metal's texture atomics are
@@ -2258,7 +2548,7 @@ static std::string legalize(Function &k) {
 			Value *mask = b.CreateSelect(b.CreateICmpEQ(bits, zero), zero, b.CreateShl(ones, off));
 			r = b.CreateOr(b.CreateAnd(base, b.CreateNot(mask)), b.CreateAnd(b.CreateShl(ins, off), mask));
 		} else if (name == "get_depth_texture_3d" || ((name.starts_with("get_width_") || name.starts_with("get_height_")) &&
-		           (name.contains("texture_2d") || name.contains("depth_2d") || name.contains("texture_cube") || name.contains("depth_cube") || name.contains("texture_3d")))) {
+		           (name.contains("texture_1d") || name.contains("texture_2d") || name.contains("depth_2d") || name.contains("texture_cube") || name.contains("depth_cube") || name.contains("texture_3d")))) {
 			// (texture, lod), a depth or cube texture's too (the same fields): from the T# the host wrote (src/pvgpu.cpp): width - 1 in word1 [31:30]
 			// and word2 [13:0] << 2, height - 1 in word2 [27:14]; then >> lod, at least 1.
 			Value *t = descriptor(c->getArgOperand(0), 8), *size;
@@ -2301,7 +2591,7 @@ static std::string legalize(Function &k) {
 			r = b.CreateAdd(b.CreateAnd(b.CreateExtractElement(t, 4), 0x3fff), b.getInt32(1));
 			if (name.contains("_cube_"))
 				r = b.CreateUDiv(r, b.getInt32(6));
-		} else if (name.starts_with("get_num_samples_texture_2d_ms")) {
+		} else if (name.starts_with("get_num_samples_texture_2d_ms") || name.starts_with("get_num_samples_depth_2d_ms")) {
 			// (texture): 1 << LAST_LEVEL, which holds a multisampled image's log2 of its samples (word3 [19:15], as Mesa's
 			// ac_build_gfx12_texture_descriptor)
 			Value *w3 = b.CreateExtractElement(descriptor(c->getArgOperand(0), 8), 3);
@@ -2510,7 +2800,7 @@ static std::string legalize(Function &k) {
 			Value *a = c->getArgOperand(0), *bv = c->getArgOperand(1);
 			Value *ge = op == "abs_diff.s" ? b.CreateICmpSGE(a, bv) : b.CreateICmpUGE(a, bv);
 			r = b.CreateSelect(ge, b.CreateSub(a, bv), b.CreateSub(bv, a));
-		} else {
+		} else if (!image()) {
 			return f->getName().str() + " is not supported yet";
 		}
 		if (r)
