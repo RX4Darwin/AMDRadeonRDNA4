@@ -90,7 +90,8 @@ struct Backend {
 	// has no room until what is on it has finished; or why the queue cannot take work at all.
 	uint32_t (*submit)(void *context, uint32_t queue, const Ib *ibs, uint32_t count, uint32_t sequence);
 	uint32_t (*finished)(void *context, uint32_t queue);     // the last sequence the card reported on the queue
-	void     (*lost)(void *context, uint32_t queue);         // work did not finish: the backend gets the queue back, or shuts it
+	// Work did not finish: the backend gets the queue back, or shuts it. True: another client's work was in its way and it goes on now.
+	bool     (*lost)(void *context, uint32_t queue);
 	// Whether the video queue takes work, and its firmware and IP versions (n48n_info). May be null: no video queue.
 	bool     (*video)(void *context, uint32_t &firmware, uint32_t &ipVersion);
 	// Whether the JPEG queue takes work, and `bytes` of a buffer the CPU reaches (a JPEG command buffer to check). May be null.

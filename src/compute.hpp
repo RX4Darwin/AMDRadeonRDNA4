@@ -335,7 +335,18 @@ private:
 	// The video queue for the Vulkan clients (N48N kQueueVcn), once stageVcn's tests passed: vcnSubmit puts a submission on it.
 	bool     vcnReady { false };
 	uint32_t vcnWp { 0 }, vcnFirmware { 0 }, vcnIpVersion { 0 };
-	uint32_t vcnSubmit(uint32_t vmid, const N48N::Ib *ibs, uint32_t count, uint64_t fenceMc, uint32_t sequence);
+	uint32_t vcnSubmit(uint32_t vmid, const N48N::Ib *ibs, uint32_t count, uint32_t fence, uint32_t sequence);   // fence: a pool offset
+	// The jobs on it, oldest first: a stuck one is found and the others put back after a reset (vcnReset).
+	static constexpr uint32_t kVcnJobs = 16;   // (the ring holds that many of the smallest)
+	struct VcnJob { uint32_t fence, sequence, vmid, start, dwords; } vcnJobs[kVcnJobs] {};
+	uint32_t vcnJobCount { 0 }, vcnAddrConfig { 0 };
+	void vcnRetire();
+	void vcnForget(uint32_t vmid);
+	bool vcnReset(uint32_t vmid);
+	bool vcnRestart();
+	bool vcnPower(bool on);
+	void vcnStop();
+	bool vcnStart(bool boot);
 	// The JPEG decoder beside VCN (src/jpeg.cpp), started at the end of stageVcn: its ring and IB test. jpegSubmit puts one checked
 	// command buffer (N48N kQueueJpeg) on it, copied into the kext's memory and decoding in `vmid`'s address space.
 	void stageJpeg();
@@ -844,6 +855,7 @@ private:
 	bool queueSnapValid { false };
 	IOLock *gcLock { nullptr };
 	IOLock *smuLock { nullptr };                // serializes the SMU mailbox
+	IOLock *pspLock { nullptr };                // and the PSP's ring after bring-up (HDCP's commands, vcnStart)
 	uint32_t smuPendingMsg { 0 };               // a message the SMU had not answered when smuSend gave up on it (0: none)
 	uint64_t smuPendingAt { 0 };                // when it was sent (mach_absolute_time)
 	IOLock *smuTableLock { nullptr };           // the SMU driver table: one transfer and the reads of it at a time
@@ -1085,8 +1097,9 @@ public:
 private:
 	friend struct N48nBackend;
 	struct N48nState;
-	// ponytail: 3, as each pins an address space of the 8 the desktop's clients share (rdna4-vmshared=2); more if that proves roomy.
-	static constexpr uint32_t kN48nSessions = 3;
+	// Each keeps one of the 15 address spaces while it is open; MES has some and the runtime's clients share the rest, a job at a time.
+	// Three until 2026-12-24: with three programs playing videos the fourth got none.
+	static constexpr uint32_t kN48nSessions = 6;
 	N48nState *n48n[kN48nSessions] {};
 	uint32_t   n48nRingDwords { 0 };   // what all of them have on the graphics ring (N48nBackend::submit)
 	N48nState *n48nOf(const void *owner) const;

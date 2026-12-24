@@ -541,10 +541,13 @@ uint32_t Client::waitFor(uint64_t sequence, uint64_t timeoutNs) {
 			return kAborted;
 		const uint64_t now = be.now(be.context);
 		if (now - progressAt >= kLostAfterNs) {
-			lost = true;
 			const uint32_t queue = jobCount ? jobs[0].queue : kQueueGfx;   // (the oldest job's: the one that did not finish)
+			if (be.lost(be.context, queue)) {
+				progressAt = be.now(be.context);
+				continue;
+			}
+			lost = true;
 			jobCount = 0;          // their fences are never written
-			be.lost(be.context, queue);
 			return kTimeout;
 		}
 		if (now - start >= timeoutNs)

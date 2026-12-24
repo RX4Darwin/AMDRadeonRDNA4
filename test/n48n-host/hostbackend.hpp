@@ -28,6 +28,7 @@ struct HostBackend {
 	// `finishAt` times since the last submission, or never (~0). The clock moves a millisecond with every pause.
 	uint64_t finishAt = 0, pauses = 0, clockNs = 1, lostCalls = 0;
 	uint32_t lostQueue = ~0u;   // the queue the last Backend::lost named
+	uint32_t lostInTheWay = 0;   // how many times it answers that another client's work was in the way
 	uint32_t finishedSequence = 0, lastSequence = 0, lastCount = 0, busyReplies = 0, submitReply = N48N::kSuccess;
 	// The video queue: off unless `videoOn`; its work finishes only when a test sets `vcnFinished`.
 	bool videoOn = false;
@@ -148,6 +149,7 @@ struct HostBackend {
 			auto *h = static_cast<HostBackend *>(c);
 			h->lostCalls++;
 			h->lostQueue = queue;
+			return h->lostInTheWay && h->lostInTheWay--;
 		};
 		b.now = [](void *c) { return static_cast<HostBackend *>(c)->clockNs; };
 		b.pause = [](void *c) {

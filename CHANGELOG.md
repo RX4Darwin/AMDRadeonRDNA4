@@ -47,6 +47,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **More of Metal's shader functions (#144, by @shaderforge).** The rest of the quad-group functions, sums and the like over vectors,
   `atomic_compare_exchange`, and the smaller or larger of an `atomic<float>`. Atomics on textures added 0 instead of the value; they add it now.
   `test/simd-ops-probe.m`: 306 of 306 kernels right on an RX 9070 XT.
+- **A broken video no longer ends hardware video until the next restart.** One job the video engine could not finish kept every program's
+  decoding and encoding waiting for good. After ten seconds without progress the driver now restarts the engine, as Linux does, drops the
+  job with its program, and lets the others' work go on. On an RX 9070 XT, `test/vcn-hang-probe.c` stopping the engine under three 4K
+  videos (H.264, VP9, AV1) in three programs: 24 of 24 played on without a wrong picture, after a pause of ten seconds.
+- **Six programs can use Vulkan or hardware video at once, three before.** With three playing videos the fourth got neither.
 - **Several videos in one app decode at the same time (#145, by @shaderforge).** They took turns before. Four 4K videos together on an
   RX 9070 XT: VP9 331 frames a second, 221 before; AV1 240, 183 before; every picture the same. One H.264 clip gained nothing there; the
   author measured 351 against 236 with others.

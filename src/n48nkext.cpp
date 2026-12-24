@@ -315,7 +315,7 @@ struct N48nBackend {
 		RDNA4Compute &c = of(context);
 		RDNA4Compute::N48nState &s = me(context);
 		if (queue == N48N::kQueueVcn) {   // the video queue (src/vcn.cpp): its own fence dword in the client's page
-			const uint32_t r = c.vcnSubmit(s.vmid, ibs, count, c.poolMc(static_cast<uint32_t>(s.fencePage) + 8), sequence);
+			const uint32_t r = c.vcnSubmit(s.vmid, ibs, count, static_cast<uint32_t>(s.fencePage) + 8, sequence);
 			if (r == N48N::kSuccess)
 				s.vcnSequence = sequence;
 			return r;
@@ -474,31 +474,30 @@ struct N48nBackend {
 	 * records only the first fault after a clear, every submission's own stray entry comes first, and a hung wave
 	 * here does not fault again when that is cleared (tried: no entry for the address space in 10 s of looking).
 	 * Noticing sooner needs the stray entry gone or the hub's fault interrupt. */
-	static void lost(void *context, uint32_t queue) {
+	static bool lost(void *context, uint32_t queue) {
 		RDNA4Compute &c = of(context);
 		RDNA4Compute::N48nState &s = me(context);
-		// ponytail: a hung video job is only logged; the queue is left as it is (amdgpu stops and starts VCN,
-		// vcn_v5_0_0_ring_reset) until one is seen.
 		if (queue == N48N::kQueueVcn) {
 			VLOG("video work of address space %u did not finish (fence %u of %u)", s.vmid,
 			     *c.poolDw(static_cast<uint32_t>(s.fencePage) + 8), s.vcnSequence);
-			return;
+			return c.vcnReset(s.vmid);
 		}
 		if (queue == N48N::kQueueJpeg) {   // the block stopped and started again (jpeg_v5_0_0_ring_reset): the queue is everyone's again
 			VLOG("JPEG work of address space %u did not finish (fence %u of %u)", s.vmid,
 			     *c.poolDw(static_cast<uint32_t>(s.fencePage) + 16), s.jpegSequence);
 			if (!c.jpegIdle())   // (else a reset already took the job away; another client's picture may be decoding now)
 				c.jpegReset("a job did not finish");
-			return;
+			return false;
 		}
 		if (s.mesSlot >= 0) {   // its own MES queue: taken off (REMOVE_QUEUE, else the reset amdgpu does for a user queue); ring 0 is not involved
 			c.mesQueueRemoveSlotLocked(static_cast<uint32_t>(s.mesSlot), c.n48nPasid(s), s.ringUseCount, "vulkan client: work did not finish");
 			s.mesSlot = -1;
 			s.mesDwords = 0;
-			return;
+			return false;
 		}
 		if (!c.gfxRingRelease(s.vmid, c.poolDw(static_cast<uint32_t>(s.fencePage)), s.ringSequence, "vulkan client"))
 			c.gfxClientWedge("vulkan client");
+		return false;
 	}
 	static uint64_t now(void *) {
 		uint64_t ns = 0;
@@ -939,6 +938,7 @@ void RDNA4Compute::n48nClose(const void *owner) {
 		mesQueueRemoveSlotLocked(static_cast<uint32_t>(s->mesSlot), n48nPasid(*s), left == N48N::kSuccess ? 0 : 1, "vulkan client close");
 	n48nRingDwords -= s->ringDwords;
 	wr(IpDiscovery::HwGc, Reg { 0, static_cast<uint16_t>(GcCtx1Cntl.dword + s->vmid - 1) }, 0);   // the context goes off before its table does
+	vcnForget(s->vmid);
 	if (vcnReady)
 		(void)mmHubContextSet(s->vmid, 0);
 	n48nReleaseVmid(s);
@@ -999,6 +999,7 @@ void RDNA4Compute::n48nResume() {
 
 // A session forgotten without writing to the card: its system memory freed, its address space given back.
 void RDNA4Compute::n48nDrop(N48nState *s) {
+	vcnForget(s->vmid);
 	for (uint32_t h = 1; h < N48N_MAX_BOS; h++) {
 		const N48N::Buffer *b = s->client.buffer(h);
 		if (b && b->memory.system)
