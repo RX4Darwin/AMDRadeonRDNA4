@@ -433,7 +433,8 @@ static void depths()
                    [NSString stringWithFormat:@"%lu wrong pixels", (unsigned long)wrong]);
         }
     }
-    // what is not copied, as before: the whole-texture form fails the command buffer, the range form leaves it out
+    // depth and stencil copies that go through (what arrives: depth-copy-probe); into another size: the part the two share, as colour's
+    // what is not copied: the whole-texture form fails the command buffer, the range form leaves it out
     const Shape d32 = {MTLTextureType2D, MTLPixelFormatDepth32Float, 4, 64, 64, 1, 1, priv, kTarget};
     Shape d16 = d32, smaller = d32, stencil = d32, both = d32, samples = d32;
     d16.format = MTLPixelFormatDepth16Unorm;
@@ -442,13 +443,13 @@ static void depths()
     both.format = MTLPixelFormatDepth32Float_Stencil8;
     samples.type = MTLTextureType2DMultisample;
     refused("whole Depth16Unorm into Depth32Float (refused)", d16, d32);
-    refused("whole depth into another size (refused)", d32, smaller);
-    refused("whole Stencil8 (refused)", stencil, stencil);
-    refused("whole Depth32Float_Stencil8 (refused)", both, both);
     refused("whole multisampled depth (refused)", samples, samples);
-    noError("range of depth into another size (left out)", d32, smaller, false);
-    noError("range of a Stencil8 texture (left out)", stencil, stencil, false);
-    noError("range of a Depth32Float_Stencil8 texture (left out)", both, both, false);
+    for (int i = 0; i < 2; i++) {
+        const bool whole = i == 0;
+        noError(whole ? "whole depth into another size" : "range of depth into another size", d32, smaller, whole);
+        noError(whole ? "whole Stencil8" : "range of a Stencil8 texture", stencil, stencil, whole);
+        noError(whole ? "whole Depth32Float_Stencil8" : "range of a Depth32Float_Stencil8 texture", both, both, whole);
+    }
     noError("range of a multisampled depth texture (left out)", samples, samples, false);
 }
 

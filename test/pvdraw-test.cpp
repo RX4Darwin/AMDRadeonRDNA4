@@ -222,6 +222,21 @@ int main() {
 		const uint32_t want[8] = {0x01234567, 0xc0540000, 0x0007c00f, 0x90000fac, 63, 0x00400000, 0x00008000, 0};
 		CHECK(!std::memcmp(t, want, sizeof(want)));
 	}
+	// tiledSliceBytes: against AddrLib's HwlComputeSurfaceInfo (ADDR3_64KB_2D); tiledImage of one level and slice as msaaImage of one sample
+	{
+		static const uint32_t kTiled[][5] = {   // width, height, bytes a texel, levels, 64 KiB blocks a slice
+			{1, 1, 4, 1, 1},        {128, 128, 4, 1, 1},   {129, 128, 4, 1, 2},  {64, 128, 4, 8, 1},   {65, 128, 4, 8, 2},
+			{128, 128, 4, 8, 2},    {300, 200, 4, 9, 10},   {1024, 1024, 4, 11, 86}, {2560, 1440, 4, 1, 240}, {256, 256, 1, 1, 1},
+			{257, 1, 1, 1, 2},      {128, 256, 1, 9, 1},   {129, 129, 1, 8, 2},  {1024, 1024, 1, 11, 22}, {1920, 1080, 1, 1, 40}};
+		for (const auto &c : kTiled)
+			CHECK(tiledSliceBytes(c[0], c[1], c[2], c[3]) == uint64_t(c[4]) << 16);
+		uint32_t a[8], z[8];
+		tiledImage(a, 0x1234500ull, 22, 4 | 1u << 9, 2560, 1440, 1, 0, 0, 9, 1);
+		msaaImage(z, 0x1234500ull, 22, 4 | 1u << 9, 2560, 1440, 0);
+		CHECK(!memcmp(a, z, sizeof a));
+		tiledImage(a, 0x1234500ull, 22, 4 | 1u << 9, 256, 128, 9, 2, 5, 13, 7);
+		CHECK((a[1] >> 12 & 31) == 8 && (a[1] >> 25 & 31) == 2 && (a[3] >> 15 & 31) == 5 && (a[3] >> 20 & 31) == 3 && a[3] >> 28 == 13 && a[4] == 6);
+	}
 	// linearVolume: a 5x3x4 RGBA8 3D image, the hardware's pitch (DEPTH the depth, no pitch).
 	{
 		uint32_t t[8];

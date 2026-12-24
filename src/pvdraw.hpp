@@ -387,6 +387,31 @@ static inline void msaaImage(uint32_t *t, uint64_t gpu, uint32_t format, uint32_
 	t[4] = 0;
 }
 
+// The bytes of one slice of a 64KB_2D image of one sample with its `levels` mip levels, as the hardware lays them out (AddrLib's Gfx12Lib
+// GetMipOffset, bpp 1 or 4: blocks of 256x256 or 128x128 texels): the levels that fit half a block share one block, the others whole blocks
+// of their own. The slices of an array follow each other.
+static inline uint64_t tiledSliceBytes(uint32_t w, uint32_t h, uint32_t bpp, uint32_t levels) {
+	const uint32_t block = bpp == 1 ? 256 : 128;
+	uint64_t bytes = 0;
+	for (uint32_t l = 0; l < levels; l++) {
+		const uint32_t lw = (w + (1u << l) - 1) >> l, lh = (h + (1u << l) - 1) >> l;
+		if (levels > 1 && lw <= block / 2 && lh <= block)
+			return bytes + 65536;
+		bytes += static_cast<uint64_t>((lw + block - 1) & ~(block - 1)) * ((lh + block - 1) & ~(block - 1)) * bpp;
+	}
+	return bytes;
+}
+
+// A 64KB_2D image's T# of one sample (a depth or a stencil buffer's levels and slices): w x h its level 0, `levels` all it has, those from
+// `first` to `last` seen; `slices` of TYPE 2D (9, one slice), 2D_ARRAY (13) or CUBE (11, six a cube).
+static inline void tiledImage(uint32_t *t, uint64_t gpu, uint32_t format, uint32_t sel, uint32_t w, uint32_t h, uint32_t levels, uint32_t first,
+                              uint32_t last, uint32_t type, uint32_t slices) {
+	linearImage(t, gpu, format, sel, w, h, 1);
+	t[1] |= (levels - 1) << 12 | first << 25;            // MAX_MIP, BASE_LEVEL
+	t[3] = sel | last << 15 | 3u << 20 | type << 28;     // LAST_LEVEL, SW_MODE 64KB_2D
+	t[4] = (slices - 1) & 0x3fff;
+}
+
 // A linear 3D image's T#, as linearImage: its slices `depth` deep, the hardware's own pitches: rows the row's bytes aligned to 128, slices
 // `height` rows of them aligned to 256 (rdna4-mtltex3d, 2026-11-04).
 static inline void linearVolume(uint32_t *t, uint64_t gpu, uint32_t format, uint32_t sel, uint32_t w, uint32_t h, uint32_t depth) {

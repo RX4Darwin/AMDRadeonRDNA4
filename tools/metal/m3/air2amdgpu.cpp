@@ -1998,7 +1998,7 @@ static std::string legalize(Function &k) {
 			const bool zero = match(value, m_AnyZeroFP()), lod = level->isOne(), bias = !lod && !zero;
 			const bool quads = k.getCallingConv() == CallingConv::AMDGPU_PS;   // implicit LODs need pixel quads (as the 2D case)
 			// plain, bias (GL's shadow lookups through Apple's GL-on-Metal renderer: OpenMW's shadows), explicit LOD, LOD 0
-			const unsigned mode = !quads || (lod && zero) ? 3 : bias ? 1 : lod ? 2 : 0;
+			const unsigned mode = lod && !zero ? 2 : lod || !quads ? 3 : bias ? 1 : 0;
 #define DEPTH_SAMPLES(c, o, shape) {Intrinsic::amdgcn_image_sample_##c##o##shape, Intrinsic::amdgcn_image_sample_##c##b_##o##shape, \
                                     Intrinsic::amdgcn_image_sample_##c##l_##o##shape, Intrinsic::amdgcn_image_sample_##c##lz_##o##shape}
 #define DEPTH_SHAPE(shape) {{DEPTH_SAMPLES(, , shape), DEPTH_SAMPLES(, o_, shape)}, {DEPTH_SAMPLES(c_, , shape), DEPTH_SAMPLES(c_, o_, shape)}}
@@ -2675,7 +2675,11 @@ static std::string legalize(Function &k) {
 			r = b.CreateSelect(b.CreateFCmpOGT(x, zero), ConstantFP::get(c->getType(), 1.0),
 			                   b.CreateSelect(b.CreateFCmpOLT(x, zero), ConstantFP::get(c->getType(), -1.0), zero));
 		} else if (op == "any" || op == "all") {   // of a bool vector
-			r = b.CreateIntrinsic(op == "any" ? Intrinsic::vector_reduce_or : Intrinsic::vector_reduce_and, {c->getArgOperand(0)->getType()}, {c->getArgOperand(0)});
+			Value *v = c->getArgOperand(0);
+			// Three as four, the last one neutral: LLVM reduces <3 x i1> as an i3, and has 8 bytes of stack for that which nothing uses
+			if (auto *t = dyn_cast<FixedVectorType>(v->getType()); t && t->getNumElements() == 3)
+				v = b.CreateShuffleVector(v, op == "any" ? Constant::getNullValue(t) : Constant::getAllOnesValue(t), ArrayRef<int>{0, 1, 2, 3});
+			r = b.CreateIntrinsic(op == "any" ? Intrinsic::vector_reduce_or : Intrinsic::vector_reduce_and, {v->getType()}, {v});
 		} else if (op == "dfdx" || op == "dfdy" || op == "fwidth") {
 			// Fine derivatives inside the pixel quad (lanes 0 1 / 2 3 in raster order): x = lane | 1 - lane & ~1, y = lane | 2 - lane & ~2,
 			// each component through DPP quad_perm in whole-quad mode; fwidth = |dfdx| + |dfdy|.
@@ -4913,9 +4917,12 @@ static bool knownGemm(Module &m, Function *air, StringRef name, const MDNode *ar
 	return !Linker::linkModules(m, std::move(lib), Linker::LinkOnlyNeeded);
 }
 
+#include "mesh.hpp"
+
 // The kernel `fname` of `input` (AIR bitcode, or a metallib holding it, or a container of linked functions) as a code object; the reason
 // when it cannot be translated.
 static std::string translate(StringRef input, StringRef requested, Kernel &out) {
+	const bool drawsMesh = requested.consume_back(kMeshVertex);   // the vertex function that draws what this mesh function makes
 	std::vector<LinkEntry> linkedFns;
 	if (input.starts_with("RDLK")) {
 		linkedFns = linkEntries(input);
@@ -4947,7 +4954,24 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 		if (k->getNumOperands() >= 3 && mdconst::dyn_extract<Function>(k->getOperand(0)) == air)
 			args = dyn_cast<MDNode>(k->getOperand(2));
 	}
-	if (!air || !args)
+	uint32_t meshNote[RDNA4_MTLC_MESH_WORDS] = {};   // a mesh or object function's, a kernel from here on (mesh.hpp)
+	SmallPtrSet<const Function *, 16> called;
+	const bool anywhere = air && loadsPointers(air, called);   // (before the body is replaced or changed)
+	for (const char *list : {"air.mesh", "air.object"})
+		for (unsigned i = 0; air && !args && m->getNamedMetadata(list) && i < m->getNamedMetadata(list)->getNumOperands(); i++)
+			if (const MDNode *md = m->getNamedMetadata(list)->getOperand(i); mdconst::dyn_extract<Function>(md->getOperand(0)) == air) {
+				const bool mesh = list[4] == 'm';
+				if (mesh && drawsMesh) {
+					MeshLayout layout;
+					if (const std::string why = meshLayout(cast<MDNode>(md->getOperand(2)), layout); !why.empty())
+						return why;
+					air = meshVertex(*m, (fname + kMeshVertex).str(), layout, md);
+					return translateShader(*m, air, md, true, out);
+				}
+				if (const std::string why = meshKernel(*m, air, md, mesh, args, meshNote); !why.empty())
+					return why;
+			}
+	if (!air || !args || drawsMesh)
 		return "no AIR kernel named " + fname.str();
 
 	// What each argument of the AIR function is.
@@ -4956,8 +4980,6 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 	struct Arg { Role role; int location; };
 	std::map<unsigned, Arg> roles;
 	int maxLocation = -1;
-	SmallPtrSet<const Function *, 16> called;
-	const bool anywhere = loadsPointers(air, called);   // (before the body is replaced or changed)
 	uint32_t written = 0, constOnly = 0, notConstOnly = 0, texturesWritten = 0, groupBuffers = 0;
 	for (const MDOperand &op : args->operands()) {
 		const auto *a = cast<MDNode>(op);
@@ -5252,6 +5274,8 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 		return "ld.lld failed: " + linkErrors;
 	gLldSpent |= !linked.canRunAgain;
 	out.hsaco = (*elf)->getBuffer().str();
+	if (meshNote[0])
+		out.hsaco.append(reinterpret_cast<const char *>(meshNote), sizeof(meshNote));
 	const uint32_t trailer[2] = {RDNA4_MTLC_WRITTEN, anywhere ? ~0u : written};
 	out.hsaco.append(reinterpret_cast<const char *>(trailer), sizeof(trailer));
 	out.buffers = nBuffers;
