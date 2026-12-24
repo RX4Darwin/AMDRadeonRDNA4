@@ -1998,7 +1998,7 @@ static std::string legalize(Function &k) {
 			const bool zero = match(value, m_AnyZeroFP()), lod = level->isOne(), bias = !lod && !zero;
 			const bool quads = k.getCallingConv() == CallingConv::AMDGPU_PS;   // implicit LODs need pixel quads (as the 2D case)
 			// plain, bias (GL's shadow lookups through Apple's GL-on-Metal renderer: OpenMW's shadows), explicit LOD, LOD 0
-			const unsigned mode = !quads || (lod && zero) ? 3 : bias ? 1 : lod ? 2 : 0;
+			const unsigned mode = lod && !zero ? 2 : lod || !quads ? 3 : bias ? 1 : 0;
 #define DEPTH_SAMPLES(c, o, shape) {Intrinsic::amdgcn_image_sample_##c##o##shape, Intrinsic::amdgcn_image_sample_##c##b_##o##shape, \
                                     Intrinsic::amdgcn_image_sample_##c##l_##o##shape, Intrinsic::amdgcn_image_sample_##c##lz_##o##shape}
 #define DEPTH_SHAPE(shape) {{DEPTH_SAMPLES(, , shape), DEPTH_SAMPLES(, o_, shape)}, {DEPTH_SAMPLES(c_, , shape), DEPTH_SAMPLES(c_, o_, shape)}}
