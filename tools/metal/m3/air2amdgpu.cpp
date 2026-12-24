@@ -37,9 +37,11 @@
 #include "llvm/IR/PatternMatch.h"
 #include "llvm/IR/ReplaceConstant.h"
 #include "llvm/IR/InstIterator.h"
+#include "llvm/ADT/MapVector.h"
 #include "llvm/IR/DiagnosticHandler.h"
 #include "llvm/IR/DiagnosticInfo.h"
 #include "llvm/IR/DiagnosticPrinter.h"
+#include "llvm/IR/Dominators.h"
 #include "llvm/IR/IntrinsicsAMDGPU.h"
 #include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/MemoryModelRelaxationAnnotations.h"
@@ -3519,6 +3521,64 @@ static void remaindersOf16(Function &f) {
 	}
 }
 
+// Whether `f` can come to call itself.
+static bool recursive(Function *f) {
+	SmallPtrSet<Function *, 16> seen;
+	SmallVector<Function *, 16> next{f};
+	while (!next.empty())
+		for (Instruction &i : instructions(*next.pop_back_val()))
+			if (auto *c = dyn_cast<CallInst>(&i); c && c->getCalledFunction() && !c->getCalledFunction()->isDeclaration()) {
+				if (c->getCalledFunction() == f)
+					return true;
+				if (seen.insert(c->getCalledFunction()).second)
+					next.push_back(c->getCalledFunction());
+			}
+	return false;
+}
+
+// Whether the comparisons of one float with constants on the way to `c` exclude each other. PyTorch's gamma(x) from 12 up is
+// exp(log_gamma(x)), and its log_gamma(x) below 12 is log(gamma(x)): inlined into each other they never end, but the third is behind
+// x < 12 and x >= 12.
+static bool neverReached(CallInst *c) {
+	Function &f = *c->getFunction();
+	DominatorTree dt(f);
+	MapVector<Value *, SmallVector<std::pair<FCmpInst *, bool>, 4>> known;   // the comparisons of a value, and their outcomes
+	for (BasicBlock &bb : f) {
+		Instruction *end = bb.getTerminator();
+		Value *condition;
+		BasicBlock *yes, *no;
+		if (!match(end, m_Br(m_Value(condition), yes, no)) || yes == no)
+			continue;
+		auto *cmp = dyn_cast<FCmpInst>(condition);
+		if (!cmp || !isa<ConstantFP>(cmp->getOperand(1)))
+			continue;
+		for (BasicBlock *to : {yes, no})
+			if (dt.dominates(BasicBlockEdge(&bb, to), c->getParent()))
+				known[cmp->getOperand(0)].push_back({cmp, to == yes});
+	}
+	for (auto &comparisons : known) {
+		const auto &all = comparisons.second;
+		// The outcomes change only at the constants: them, their neighbours, the infinities and NaN tried stand for every value.
+		const fltSemantics &type = comparisons.first->getType()->getFltSemantics();
+		SmallVector<APFloat, 16> tries{APFloat::getInf(type), APFloat::getInf(type, true)};
+		if (none_of(all, [](const auto &k) { return k.first->hasNoNaNs(); }))
+			tries.push_back(APFloat::getNaN(type));
+		for (const auto &k : all) {
+			const APFloat at = cast<ConstantFP>(k.first->getOperand(1))->getValueAPF();
+			APFloat below = at, above = at;
+			below.next(true), above.next(false);
+			tries.append({at, below, above});
+		}
+		if (none_of(tries, [&](const APFloat &v) {
+			    return all_of(all, [&](const auto &k) {
+				    return FCmpInst::compare(v, cast<ConstantFP>(k.first->getOperand(1))->getValueAPF(), k.first->getPredicate()) == k.second;
+			    });
+		    }))
+			return true;
+	}
+	return false;
+}
+
 // The first error LLVM reports in a translation: it goes on after one ("no libcall available for frem", an operation it cannot make, no
 // registers left) and gives code that computes something else, which must not be run. Warnings are printed, as without this.
 struct LlvmErrors : DiagnosticHandler {
@@ -3556,10 +3616,26 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 	for (GlobalVariable &g : m.globals())
 		if (g.getAddressSpace() == 3 && g.getAlign().valueOrOne() < Align(16) && m.getDataLayout().getTypeAllocSize(g.getValueType()) >= 16)
 			g.setAlignment(Align(16));
+	std::map<Function *, bool> recurses;
+	unsigned deep = 0;   // the calls of recursive functions inlined
 	for (bool again = true; again;) {
 		again = false;
 		for (Instruction &i : instructions(*entry))
 			if (auto *c = dyn_cast<CallInst>(&i); c && c->getCalledFunction() && !c->getCalledFunction()->isDeclaration()) {
+				Function *callee = c->getCalledFunction();
+				if (!recurses.count(callee))
+					recurses[callee] = recursive(callee);
+				if (recurses[callee]) {
+					if (neverReached(c)) {
+						if (!c->getType()->isVoidTy())
+							c->replaceAllUsesWith(PoisonValue::get(c->getType()));
+						c->eraseFromParent();
+						again = true;
+						break;
+					}
+					if (++deep > 256)
+						return callee->getName().str() + " calls itself without a known end, which is not supported yet";
+				}
 				InlineFunctionInfo ifi;
 				if (!InlineFunction(*c, ifi).isSuccess())
 					return "cannot inline " + c->getCalledFunction()->getName().str();
@@ -3567,7 +3643,11 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 				break;
 			}
 	}
-	// Inlined functions go (the AIR function too): their original bodies would only have to be legalised as well.
+	// Inlined functions go (the AIR function too): their original bodies would only have to be legalised as well. Those that call each
+	// other have no other user left, but keep each other: without their bodies first (PyTorch's gamma has a local array: no pipeline).
+	for (auto &[f, calls] : recurses)
+		if (calls)
+			f->deleteBody();
 	for (bool again = true; again;) {
 		again = false;
 		for (Function &f : make_early_inc_range(m))
