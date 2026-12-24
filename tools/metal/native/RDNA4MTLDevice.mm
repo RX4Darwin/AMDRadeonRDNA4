@@ -6451,6 +6451,8 @@ typedef struct {
 	float blendColour[4];
 	uint64_t indexGpu;                  // an indexed draw's indices (0: not indexed), 16- or 32-bit
 	uint32_t indexBytes;
+	uint32_t indexRoom;                 // (argsGpu) how many indices there are from indexGpu to the end of their buffer
+	uint64_t argsGpu;                   // an indirect draw whose arguments the card reads, there (0: they are in count .. baseInstance)
 	uint64_t depthGpu;                  // the pass's Depth32Float attachment (0: none), its size, the state's test and write
 	uint32_t depthWidth, depthHeight, depthCompare, depthWrite;
 	uint64_t stencilGpu;                // the pass's Stencil8 attachment (0: none; the size the depth's), the state's words, the references
@@ -9932,6 +9934,7 @@ static NSArray<RDNA4MTLTexture *> *depthLayers(MTLRenderPassAttachmentDescriptor
 		if (indexBuffer) {
 			d.indexGpu = indexBuffer.gpuAddress + indexOffset;
 			d.indexBytes = indexType == MTLIndexTypeUInt32 ? 4 : 2;
+			d.indexRoom = (uint32_t)MIN((indexBuffer.length - MIN(indexOffset, indexBuffer.length)) / d.indexBytes, (NSUInteger)UINT32_MAX);
 			[_commandBuffer hold:indexBuffer];
 		}
 		if (_depthState && (_depth || _stencil)) {
@@ -10066,11 +10069,20 @@ static NSArray<RDNA4MTLTexture *> *depthLayers(MTLRenderPassAttachmentDescriptor
 			static const BOOL tinyScissor = getenv("RDNA4_TINYSCISSOR") != nullptr;   // (diagnostic) a pixel a draw: what the card's shading costs
 			if (tinyScissor)
 				dd.scissor[2] = dd.scissor[3] = dd.covered[2] = dd.covered[3] = 1;
-			// An indirect draw's arguments (MTLDraw(Indexed)PrimitivesIndirectArguments), as the PV host's. The kernel that wrote them may still
-			// run: read without waiting for it from a buffer in the Mac's memory, vkQuake's walls went missing for a frame (2026-12-24).
-			if (indirect) {
+			// An indirect draw's arguments (MTLDraw(Indexed)PrimitivesIndirectArguments). While the kernel that writes them may still run, the
+			// card reads them itself: read by the CPU without waiting, vkQuake's walls went missing for a frame, and waiting cost it 2 % of
+			// its speed (2026-12-24). RDNA4_CARDARGS=0: the CPU waits and reads.
+			static const BOOL cardArgs = !getenv("RDNA4_CARDARGS") || atoi(getenv("RDNA4_CARDARGS"));
+			const NSUInteger argsBytes = dd.indexGpu ? 20 : 16;
+			if (cardArgs && indirect && indirectOffset % 4 == 0 && indirectOffset + argsBytes <= indirect.length &&
+			    [device indexMemoryBusy:indirect.gpuAddress + indirectOffset bytes:argsBytes]) {
+				dd.argsGpu = indirect.gpuAddress + indirectOffset;
+				dd.count = dd.instances = 1;   // (at least: not known here)
+				if (dd.indexGpu && !dd.indexRoom)
+					return nil;
+			} else if (indirect) {
 				uint32_t a[5] = {};
-				if (NSError *why = readIndirect(device, indirect, indirectOffset, a, dd.indexGpu ? 20 : 16, @"an indirect draw's arguments"))
+				if (NSError *why = readIndirect(device, indirect, indirectOffset, a, argsBytes, @"an indirect draw's arguments"))
 					return why;
 				dd.count = a[0], dd.instances = a[1];
 				if (dd.indexGpu) {
@@ -16010,12 +16022,24 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		PUT(0xc0016900u), PUT(0x018), PUT(0x11000106u);
 		dumpSamples(d->visibility);
 	}
-	PUT(0xc0027600u), PUT(0x8e), PUT(d->start), PUT(d->baseInstance);
-	PUT(0xc0002f00u), PUT(d->instances);
-	if (d->indexGpu)   // DRAW_INDEX_2 {max indices, address, count, initiator}
-		PUT(0xc0042700u), PUT(d->count), PUT((uint32_t)d->indexGpu), PUT((uint32_t)(d->indexGpu >> 32)), PUT(d->count), PUT(0);
-	else
-		PUT(0xc0012d00u), PUT(d->count), PUT(2);
+	if (d->argsGpu) {
+		// As RADV: PFP_SYNC_ME (the arguments' reader behind the barrier that follows what wrote them), SET_BASE 1 the arguments, INDEX_BASE
+		// and INDEX_BUFFER_SIZE, DRAW_(INDEX_)INDIRECT {offset, where the first vertex and the base instance go (USER_DATA_GS_2/3), initiator}
+		PUT(0xc0004200u), PUT(0);
+		PUT(0xc0021100u), PUT(1), PUT((uint32_t)d->argsGpu), PUT((uint32_t)(d->argsGpu >> 32));
+		if (d->indexGpu) {
+			PUT(0xc0012600u), PUT((uint32_t)d->indexGpu), PUT((uint32_t)(d->indexGpu >> 32));
+			PUT(0xc0001300u), PUT(d->indexRoom);
+		}
+		PUT(d->indexGpu ? 0xc0032500u : 0xc0032400u), PUT(0), PUT(0x8e), PUT(0x8f), PUT(d->indexGpu ? 0 : 2);
+	} else {
+		PUT(0xc0027600u), PUT(0x8e), PUT(d->start), PUT(d->baseInstance);
+		PUT(0xc0002f00u), PUT(d->instances);
+		if (d->indexGpu)   // DRAW_INDEX_2 {max indices, address, count, initiator}
+			PUT(0xc0042700u), PUT(d->count), PUT((uint32_t)d->indexGpu), PUT((uint32_t)(d->indexGpu >> 32)), PUT(d->count), PUT(0);
+		else
+			PUT(0xc0012d00u), PUT(d->count), PUT(2);
+	}
 	if (d->visibility) {
 		dumpSamples(d->visibility + 8);
 		PUT(0xc0016900u), PUT(0x018), PUT(4);   // DB_COUNT_CONTROL as the stream has it
@@ -16224,8 +16248,9 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	_batchPrimResetDirty = primResetStrip ? YES : (stripped ? _batchPrimResetDirty : NO);
 	_lastSlot = slot;
 	_drawsInFlight = YES;
+	const uint64_t indexUse = (uint64_t)(d->argsGpu ? d->indexRoom : d->count) * d->indexBytes;
 	if (d->indexGpu)
-		widenRange(_slotUse[slot][0], d->indexGpu, (uint64_t)d->count * d->indexBytes);
+		widenRange(_slotUse[slot][0], d->indexGpu, indexUse);
 	if ((p.vs[7] | p.ps[7]) >> 17 & 1)
 		_slotUse[slot][1][0] = 0, _slotUse[slot][1][1] = UINT64_MAX;   // a shader that writes memory
 	if (overlap && !inlineFinish) {
@@ -16239,7 +16264,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		}
 		_overlapRun = YES;
 		if (d->indexGpu)
-			_runRange[_runRanges][0] = d->indexGpu, _runRange[_runRanges][1] = d->indexGpu + (uint64_t)d->count * d->indexBytes, _runRanges++;
+			_runRange[_runRanges][0] = d->indexGpu, _runRange[_runRanges][1] = d->indexGpu + indexUse, _runRanges++;
 	}
 	const uint32_t cx = d->covered[0], cy = d->covered[1], cx2 = MIN(cx + d->covered[2], (uint32_t)t.width), cy2 = MIN(cy + d->covered[3], (uint32_t)t.height);
 	if (cx < cx2 && cy < cy2)
