@@ -934,6 +934,31 @@ static uint32_t lod48(uint16_t half) {   // a half's value as gfx12's 4.8 fixed 
 	return v >= 15.996 ? 0xfff : static_cast<uint32_t>(v * 256 + 0.5);
 }
 
+// A constant int2 offset as the hardware takes it: x [5:0], y [13:8], 6-bit signed.
+static uint32_t packedOffset(Constant *offset) {
+	uint32_t packed = 0;
+	for (unsigned i = 0; i < 2; i++)
+		if (auto *e = dyn_cast_or_null<ConstantInt>(offset->getAggregateElement(i)))
+			packed |= (static_cast<uint32_t>(e->getSExtValue()) & 0x3f) << (8 * i);
+	return packed;
+}
+
+// A direction as the hardware's cube coordinates, as Mesa's ac_prepare_cube_coords: s, t = sc, tc / |ma| + 1.5 (cubema is twice the major
+// axis) and the face (cubeid), of cube `slice` of an array (null: none) slice * 8 + cubeid.
+static std::array<Value *, 3> cubeCoords(IRBuilder<> &b, Value *dir, Value *slice) {
+	Type *ft = b.getFloatTy();
+	Value *x = b.CreateExtractElement(dir, uint64_t(0)), *y = b.CreateExtractElement(dir, 1), *z = b.CreateExtractElement(dir, 2);
+	Value *ma = b.CreateIntrinsic(Intrinsic::amdgcn_cubema, {}, {x, y, z});
+	Value *invma = b.CreateFDiv(ConstantFP::get(ft, 1.0), b.CreateUnaryIntrinsic(Intrinsic::fabs, ma));
+	Value *bias15 = ConstantFP::get(ft, 1.5);
+	Value *sc = b.CreateFAdd(b.CreateFMul(b.CreateIntrinsic(Intrinsic::amdgcn_cubesc, {}, {x, y, z}), invma), bias15);
+	Value *tc = b.CreateFAdd(b.CreateFMul(b.CreateIntrinsic(Intrinsic::amdgcn_cubetc, {}, {x, y, z}), invma), bias15);
+	Value *face = b.CreateIntrinsic(Intrinsic::amdgcn_cubeid, {}, {x, y, z});
+	if (slice)
+		face = b.CreateFAdd(b.CreateFMul(b.CreateUIToFP(slice, ft), ConstantFP::get(ft, 8.0)), face);
+	return {sc, tc, face};
+}
+
 // An explicit LOD as the sampler `sm` (its S#) takes it, for levels each sampled as an image of its own, where the hardware's clamps and mip
 // filter see one level: clamped to MIN_LOD and MAX_LOD (word 1, [12:0] and [25:13], in 256ths), then rounded for a nearest mip filter
 // (word 2, [27:26]: 1). ponytail: without a mip filter it keeps its level, as before
@@ -1484,6 +1509,20 @@ static std::string legalize(Function &k) {
 		if (const size_t coh = texName.find(".device_coherent"); coh != std::string::npos)
 			texName.erase(coh, strlen(".device_coherent"));
 		const StringRef tex = texName;
+		// A depth texture call's shape: 1 depth2d, 2 depth2d_array, 3 depthcube(_array), 0 none. The paravirtual host (without
+		// RDNA4_DRAW_SCRATCH) keeps the first slice of an array or a cube only: those stay refused there.
+		struct {
+			unsigned shape;
+			bool array, cube;
+		} depth = {0, tex.contains("_array."), tex.contains("_depth_cube")};
+		if ((tex.contains("_depth_2d.") || tex.contains("_depth_2d_array.") || depth.cube) && (getenv("RDNA4_DRAW_SCRATCH") || !(depth.array || depth.cube)))
+			depth.shape = depth.cube ? 3 : depth.array ? 2 : 1;
+		auto depthCoords = [&](unsigned at) -> std::array<Value *, 3> {   // operand `at` on: the coordinates, an array's slice; the last null in 2D
+			Value *xy = c->getArgOperand(at), *slice = depth.array ? c->getArgOperand(at + 1) : nullptr;
+			if (depth.cube)
+				return cubeCoords(b, xy, slice);
+			return {b.CreateExtractElement(xy, uint64_t(0)), b.CreateExtractElement(xy, 1), slice ? b.CreateUIToFP(slice, b.getFloatTy()) : nullptr};
+		};
 		// (an integer texture's sample too: the hardware gives the stored integers as they are, filtering off; Geekbench 7's path tracer
 		// samples a uint sky)
 		const bool readInt = tex.starts_with("read_texture_2d.u.v4i") || tex.starts_with("read_texture_2d.s.v4i") ||
@@ -1646,42 +1685,38 @@ static std::string legalize(Function &k) {
 			if (tex.starts_with("sample_texture_2d_grad.v4f16"))
 				texel = b.CreateFPTrunc(texel, FixedVectorType::get(b.getHalfTy(), 4));
 			r = wrapTexel(texel);
-		} else if (tex.starts_with("sample_compare_depth_cube.f32")) {
-			// (texture, sampler, i32, float3 direction, float reference, i1 level, float bias or LOD[, float min LOD, i32]): a point light's
-			// shadow lookup. ponytail: a depth cube keeps only face 0 of level 0 in memory (RDNA4MTLTexture depthLevel:slice: makes the
-			// others as attachments of their own), so there is nothing to compare with: 1.0, lit (a game's, 2026-12-04; before,
-			// the whole shader was refused and its draws left out).
-			r = wrapTexel(ConstantFP::get(b.getFloatTy(), 1.0));
-		} else if (tex.starts_with("sample_depth_2d.f32") || tex.starts_with("sample_compare_depth_2d.f32")) {
+		} else if (!depth.shape && tex.starts_with("sample_compare_depth_cube.f32")) {
+			r = wrapTexel(ConstantFP::get(b.getFloatTy(), 1.0));   // (the paravirtual host's cubes: nothing to compare with, lit)
+		} else if (depth.shape && (tex.starts_with("sample_depth_") || tex.starts_with("sample_compare_depth_"))) {
 			// depth2d: sample (texture, sampler, i32, float2 coord, i1, int2 offset, i1 level, float bias or LOD, float min LOD, i32) and
-			// sample_compare with the reference after the coordinates (the sampler's DEPTH_COMPARE_FUNC: ref OP texel, 1.0 or 0.0). The
-			// texture's T# is its depth as 32_FLOAT, 64KB_2D (RDNA4MTLTexture descriptor:). Shadow maps (Daggerfall Unity).
+			// sample_compare with the reference after the coordinates (the sampler's DEPTH_COMPARE_FUNC: ref OP texel, 1.0 or 0.0). An array's
+			// slice (uint) comes after the coordinates; a cube's have no i1 and offset. The texture's T# is its depth as 32_FLOAT, 64KB_2D
+			// (RDNA4MTLTexture descriptor:). Shadow maps (Daggerfall Unity), cascades and point lights' cubes.
 			const bool compare = tex.starts_with("sample_compare");
-			const unsigned at = compare ? 5 : 4;   // the i1 after the coordinates (and the reference)
-			if (c->arg_size() < at + 4)
+			const unsigned at = 4 + depth.array + compare;                // after the coordinates, the slice and the reference
+			const unsigned levelAt = depth.cube ? at : at + 2;            // the i1 level kind, then its value
+			if (c->arg_size() < levelAt + 2)
 				return f->getName().str() + " with fewer operands than known";
-			auto *offset = dyn_cast<Constant>(c->getArgOperand(at + 1));
-			auto *level = dyn_cast<ConstantInt>(c->getArgOperand(at + 2));
-			Value *value = c->getArgOperand(at + 3);
+			auto *offset = depth.cube ? nullptr : dyn_cast<Constant>(c->getArgOperand(at + 1));
+			auto *level = dyn_cast<ConstantInt>(c->getArgOperand(levelAt));
+			Value *value = c->getArgOperand(levelAt + 1);
 			// (older AIR, a game's shadow maps: nothing after the value, no minimum LOD and no i32)
-			if (!offset || !level || (c->arg_size() > at + 4 && !match(c->getArgOperand(at + 4), m_AnyZeroFP())))
+			if ((!offset && !depth.cube) || !level || (c->arg_size() > levelAt + 2 && !match(c->getArgOperand(levelAt + 2), m_AnyZeroFP())))
 				return f->getName().str() + " with a run-time offset or level kind, or a minimum LOD, is not supported yet";
-			uint32_t packed = 0;
-			for (unsigned i = 0; i < 2; i++)
-				if (auto *e = dyn_cast_or_null<ConstantInt>(offset->getAggregateElement(i)))
-					packed |= (static_cast<uint32_t>(e->getSExtValue()) & 0x3f) << (8 * i);
+			const uint32_t packed = offset ? packedOffset(offset) : 0;
 			const bool zero = match(value, m_AnyZeroFP()), lod = level->isOne(), bias = !lod && !zero;
 			const bool quads = k.getCallingConv() == CallingConv::AMDGPU_PS;   // implicit LODs need pixel quads (as the 2D case)
 			// plain, bias (GL's shadow lookups through Apple's GL-on-Metal renderer: OpenMW's shadows), explicit LOD, LOD 0
 			const unsigned mode = !quads || (lod && zero) ? 3 : bias ? 1 : lod ? 2 : 0;
-			static const Intrinsic::ID ids[2][2][4] = {   // [compare][offset][plain, bias, lod, lod zero]
-				{{Intrinsic::amdgcn_image_sample_2d, Intrinsic::amdgcn_image_sample_b_2d, Intrinsic::amdgcn_image_sample_l_2d, Intrinsic::amdgcn_image_sample_lz_2d},
-				 {Intrinsic::amdgcn_image_sample_o_2d, Intrinsic::amdgcn_image_sample_b_o_2d, Intrinsic::amdgcn_image_sample_l_o_2d, Intrinsic::amdgcn_image_sample_lz_o_2d}},
-				{{Intrinsic::amdgcn_image_sample_c_2d, Intrinsic::amdgcn_image_sample_c_b_2d, Intrinsic::amdgcn_image_sample_c_l_2d, Intrinsic::amdgcn_image_sample_c_lz_2d},
-				 {Intrinsic::amdgcn_image_sample_c_o_2d, Intrinsic::amdgcn_image_sample_c_b_o_2d, Intrinsic::amdgcn_image_sample_c_l_o_2d, Intrinsic::amdgcn_image_sample_c_lz_o_2d}}};
+#define DEPTH_SAMPLES(c, o, shape) {Intrinsic::amdgcn_image_sample_##c##o##shape, Intrinsic::amdgcn_image_sample_##c##b_##o##shape, \
+                                    Intrinsic::amdgcn_image_sample_##c##l_##o##shape, Intrinsic::amdgcn_image_sample_##c##lz_##o##shape}
+#define DEPTH_SHAPE(shape) {{DEPTH_SAMPLES(, , shape), DEPTH_SAMPLES(, o_, shape)}, {DEPTH_SAMPLES(c_, , shape), DEPTH_SAMPLES(c_, o_, shape)}}
+			static const Intrinsic::ID ids[3][2][2][4] = {   // [2D, 2D array, cube][compare][offset][plain, bias, lod, lod zero]
+				DEPTH_SHAPE(2d), DEPTH_SHAPE(2darray), DEPTH_SHAPE(cube)};
+#undef DEPTH_SHAPE
+#undef DEPTH_SAMPLES
 			Value *t = descriptor(c->getArgOperand(0), 8);
 			Value *sm = constSampler.count(c) ? static_cast<Value *>(constSampler[c]) : descriptor(c->getArgOperand(1), 4);
-			Value *xy = c->getArgOperand(3);
 			Type *ft = b.getFloatTy();
 			SmallVector<Value *, 12> args = {b.getInt32(1)};
 			if (packed)
@@ -1689,8 +1724,10 @@ static std::string legalize(Function &k) {
 			if (mode == 1)   // (LLVM's order: offset, bias, compare value, coordinates)
 				args.push_back(value);
 			if (compare)
-				args.push_back(c->getArgOperand(4));
-			args.append({b.CreateExtractElement(xy, uint64_t(0)), b.CreateExtractElement(xy, 1)});
+				args.push_back(c->getArgOperand(at - 1));
+			for (Value *v : depthCoords(3))
+				if (v)
+					args.push_back(v);
 			if (mode == 2)
 				args.push_back(value);
 			args.append({t, sm, b.getFalse(), b.getInt32(0), b.getInt32(0)});
@@ -1698,33 +1735,65 @@ static std::string legalize(Function &k) {
 			if (mode == 1)
 				types.push_back(ft);   // the bias's own overload
 			types.append({ft, t->getType(), sm->getType()});
-			Value *d = b.CreateIntrinsic(ids[compare][packed != 0][mode], types, args);
-			r = wrapTexel(d);
-		} else if (tex.starts_with("read_depth_2d.f32")) {
+			r = wrapTexel(b.CreateIntrinsic(ids[depth.shape - 1][compare][packed != 0][mode], types, args));
+		} else if (depth.shape && (tex.starts_with("gather_depth_") || tex.starts_with("gather_compare_depth_"))) {
+			// (texture, sampler, i32, coord[, slice][, reference][, i1, int2 offset], i32): the four depths around the coordinate, or how each
+			// compares, at level 0 (image_gather4_lz, _c_lz), in the colour gather's order
+			const bool compare = tex.starts_with("gather_compare");
+			const unsigned at = 4 + depth.array + compare;
+			if (c->arg_size() < at + (depth.cube ? 0 : 2))
+				return f->getName().str() + " with fewer operands than known";
+			auto *offset = depth.cube ? nullptr : dyn_cast<Constant>(c->getArgOperand(at + 1));
+			if (!offset && !depth.cube)
+				return f->getName().str() + " with a run-time offset is not supported yet";
+			const uint32_t packed = offset ? packedOffset(offset) : 0;
+#define DEPTH_GATHERS(shape) {{Intrinsic::amdgcn_image_gather4_lz_##shape, Intrinsic::amdgcn_image_gather4_lz_o_##shape}, \
+                              {Intrinsic::amdgcn_image_gather4_c_lz_##shape, Intrinsic::amdgcn_image_gather4_c_lz_o_##shape}}
+			static const Intrinsic::ID ids[3][2][2] = {DEPTH_GATHERS(2d), DEPTH_GATHERS(2darray), DEPTH_GATHERS(cube)};   // [shape][compare][offset]
+#undef DEPTH_GATHERS
+			Value *t = descriptor(c->getArgOperand(0), 8);
+			Value *sm = constSampler.count(c) ? static_cast<Value *>(constSampler[c]) : descriptor(c->getArgOperand(1), 4);
+			SmallVector<Value *, 12> args = {b.getInt32(1)};
+			if (packed)
+				args.push_back(b.getInt32(packed));
+			if (compare)
+				args.push_back(c->getArgOperand(at - 1));
+			for (Value *v : depthCoords(3))
+				if (v)
+					args.push_back(v);
+			args.append({t, sm, b.getFalse(), b.getInt32(0), b.getInt32(0)});
+			r = wrapTexel(b.CreateIntrinsic(ids[depth.shape - 1][compare][packed != 0],
+			                                {FixedVectorType::get(b.getFloatTy(), 4), b.getFloatTy(), t->getType(), sm->getType()}, args));
+		} else if (tex.starts_with("read_depth_2d.f32") || (depth.shape == 2 && tex.starts_with("read_depth_2d_array.f32"))) {
 			// depth2d read (texture, sampler, i32, uint2 or ushort2, int2 offset, lod, i32): its depth as 32_FLOAT (as the sample
 			// above) through image_load(_mip). G-buffer depth in Quake II's ray-traced effects (BeauBender/quake2's ref_metal). Without the
 			// sampler: (texture, i32, coord, lod, i32), no offset (MetalGraphicsPlayground's SSAO kernels).
 			const bool samplerless = !c->getArgOperand(1)->getType()->isPointerTy();
 			Value *t = descriptor(c->getArgOperand(0), 8), *xy = c->getArgOperand(samplerless ? 2 : 3);
-			Value *offset = samplerless ? ConstantAggregateZero::get(xy->getType()) : c->getArgOperand(4), *lod = c->getArgOperand(samplerless ? 3 : 5);
+			// (an array's slice after the coordinates)
+			const unsigned next = (samplerless ? 3 : 4) + depth.array;
+			Value *offset = samplerless ? ConstantAggregateZero::get(xy->getType()) : c->getArgOperand(next), *lod = c->getArgOperand(samplerless ? next : next + 1);
 			Value *x = b.CreateZExt(b.CreateExtractElement(xy, uint64_t(0)), b.getInt32Ty());
 			Value *y = b.CreateZExt(b.CreateExtractElement(xy, 1), b.getInt32Ty());
 			if (!isa<ConstantAggregateZero>(offset)) {
 				x = b.CreateAdd(x, b.CreateSExtOrTrunc(b.CreateExtractElement(offset, uint64_t(0)), b.getInt32Ty()));
 				y = b.CreateAdd(y, b.CreateSExtOrTrunc(b.CreateExtractElement(offset, 1), b.getInt32Ty()));
 			}
-			Value *d = match(lod, m_Zero())
-			               ? b.CreateIntrinsic(Intrinsic::amdgcn_image_load_2d, {b.getFloatTy(), b.getInt32Ty(), t->getType()},
-			                                   {b.getInt32(1), x, y, t, b.getInt32(0), b.getInt32(0)})
-			               : b.CreateIntrinsic(Intrinsic::amdgcn_image_load_mip_2d, {b.getFloatTy(), b.getInt32Ty(), t->getType()},
-			                                   {b.getInt32(1), x, y, b.CreateZExtOrTrunc(lod, b.getInt32Ty()), t, b.getInt32(0), b.getInt32(0)});
+			SmallVector<Value *, 8> args = {b.getInt32(1), x, y};
+			if (depth.array)
+				args.push_back(b.CreateZExtOrTrunc(c->getArgOperand(next - 1), b.getInt32Ty()));
+			const bool mip = !match(lod, m_Zero());
+			if (mip)
+				args.push_back(b.CreateZExtOrTrunc(lod, b.getInt32Ty()));
+			args.append({t, b.getInt32(0), b.getInt32(0)});
+			static const Intrinsic::ID ids[2][2] = {{Intrinsic::amdgcn_image_load_2d, Intrinsic::amdgcn_image_load_mip_2d},
+			                                        {Intrinsic::amdgcn_image_load_2darray, Intrinsic::amdgcn_image_load_mip_2darray}};
+			Value *d = b.CreateIntrinsic(ids[depth.array][mip], {b.getFloatTy(), b.getInt32Ty(), t->getType()}, args);
 			r = wrapTexel(d);
 		} else if (tex.starts_with("sample_texture_cube.v4f") || tex.starts_with("sample_texture_cube_array.v4f")) {
 			// (texture, sampler, float3 direction, i1 level, float bias or LOD, float min LOD, i32): vkQuake's sky through MoltenVK
-			// (2026-11-21). The direction as the hardware's cube coordinates, as Mesa's ac_prepare_cube_coords: the face (cubeid) and
-			// s, t = sc, tc / |ma| + 1.5 (cubema is twice the major axis). A cube array's (a game's reflections, 2026-12-04):
-			// the uint slice after the direction, the face slice * 8 + cubeid (ac_prepare_cube_coords; the texture's slices are its
-			// cubes' faces, 6 each, and its T# typed CUBE).
+			// (2026-11-21). A cube array's (a game's reflections, 2026-12-04): the uint slice after the direction (the texture's slices are
+			// its cubes' faces, 6 each, and its T# typed CUBE).
 			const bool array = tex.starts_with("sample_texture_cube_array");
 			const unsigned at = array ? 4 : 3;   // the i1 level kind
 			if (c->arg_size() < at + 2)
@@ -1736,15 +1805,7 @@ static std::string legalize(Function &k) {
 			Value *t = descriptor(c->getArgOperand(0), 8), *dir = c->getArgOperand(2);
 			Value *sm = constSampler.count(c) ? static_cast<Value *>(constSampler[c]) : descriptor(c->getArgOperand(1), 4);
 			Type *ft = b.getFloatTy(), *v4f = FixedVectorType::get(ft, 4);
-			Value *x = b.CreateExtractElement(dir, uint64_t(0)), *y = b.CreateExtractElement(dir, 1), *z = b.CreateExtractElement(dir, 2);
-			Value *ma = b.CreateIntrinsic(Intrinsic::amdgcn_cubema, {}, {x, y, z});
-			Value *invma = b.CreateFDiv(ConstantFP::get(ft, 1.0), b.CreateUnaryIntrinsic(Intrinsic::fabs, ma));
-			Value *bias15 = ConstantFP::get(ft, 1.5);
-			Value *sc = b.CreateFAdd(b.CreateFMul(b.CreateIntrinsic(Intrinsic::amdgcn_cubesc, {}, {x, y, z}), invma), bias15);
-			Value *tc = b.CreateFAdd(b.CreateFMul(b.CreateIntrinsic(Intrinsic::amdgcn_cubetc, {}, {x, y, z}), invma), bias15);
-			Value *face = b.CreateIntrinsic(Intrinsic::amdgcn_cubeid, {}, {x, y, z});
-			if (array)
-				face = b.CreateFAdd(b.CreateFMul(b.CreateUIToFP(c->getArgOperand(3), ft), ConstantFP::get(ft, 8.0)), face);
+			const auto [sc, tc, face] = cubeCoords(b, dir, array ? c->getArgOperand(3) : nullptr);
 			const bool zero = match(value, m_AnyZeroFP()), lod = level->isOne(), bias = !lod && !zero;
 			const bool quads = k.getCallingConv() == CallingConv::AMDGPU_PS;   // implicit LODs need pixel quads (as the 2D case)
 			const unsigned mode = !quads && !(lod && !zero) ? 3 : bias ? 1 : lod ? (zero ? 3 : 2) : 0;
@@ -2232,10 +2293,14 @@ static std::string legalize(Function &k) {
 				Value *last = b.CreateAnd(b.CreateLShr(b.CreateExtractElement(t, 3), 15), 31);
 				r = b.CreateSelect(b.CreateICmpNE(last, b.getInt32(0)), b.CreateAdd(b.CreateSub(last, first), b.getInt32(1)), r);
 			}
-		} else if (name.starts_with("get_array_size_texture_1d_array") || name.starts_with("get_array_size_texture_2d_array")) {
-			// (texture): the T#'s layers - 1 in word4 [13:0] (pvdraw.hpp linearArray1d / linearArray2d), plus one (Quake II's water)
+		} else if (name.starts_with("get_array_size_texture_1d_array") || name.starts_with("get_array_size_texture_2d_array") ||
+		           name.starts_with("get_array_size_depth_2d_array") || name.starts_with("get_array_size_texture_cube_array") ||
+		           name.starts_with("get_array_size_depth_cube_array")) {
+			// (texture): the T#'s layers - 1 in word4 [13:0] (pvdraw.hpp linearArray1d / linearArray2d), plus one (Quake II's water); six a cube
 			Value *t = descriptor(c->getArgOperand(0), 8);
 			r = b.CreateAdd(b.CreateAnd(b.CreateExtractElement(t, 4), 0x3fff), b.getInt32(1));
+			if (name.contains("_cube_"))
+				r = b.CreateUDiv(r, b.getInt32(6));
 		} else if (name.starts_with("get_num_samples_texture_2d_ms")) {
 			// (texture): 1 << LAST_LEVEL, which holds a multisampled image's log2 of its samples (word3 [19:15], as Mesa's
 			// ac_build_gfx12_texture_descriptor)

@@ -2306,7 +2306,8 @@ enum { kWrittenRanges = 8 };   // ranges kept apart (more: the two nearest merge
 @property (readonly, direct) BOOL isDepth;        // Depth32Float, Stencil8 or both in VRAM, 64KB_2D (as the PV host's buffers), for the depth block only
 @property (readonly, direct) BOOL sampleable;     // shaders may read it: a colour texture, or a depth texture's depth (not a Stencil8 one)
 @property (readonly, direct) uint64_t depthBytes;    // a depth texture's depth (Depth32Float) from gpuBase, 0: none
-@property (readonly, direct) uint64_t stencilBytes;  // its stencil (Stencil8) after the depth, 0: none
+@property (readonly, direct) uint64_t stencilBytes;  // its stencil (Stencil8), 0: none
+@property (readonly, direct) uint64_t stencilBase;   // where that is
 @property (readonly, direct) uint32_t samples;       // 2 or 4: a multisampled texture's samples, in VRAM, 64KB_2D (as the PV host's msaaSurface); else 1
 @property (readonly) uint64_t gpuBase;    // the first row's GPU address (page aligned); a method, as memory: test/'s probes ask by name
 @property (readonly, direct) NSUInteger rowBytes; // a multiple of 256
@@ -3073,10 +3074,12 @@ static void trimDirtyRects(std::vector<RDNA4DirtyRect> &rects)
 	uint64_t _handle;       // (gpuResourceID) its T#'s slot
 	rdna4_buffer_t _vram;   // a depth or multisampled texture's, or a private render target's (_vramTarget)
 	BOOL _vramTarget;       // a MTLStorageModePrivate render target in the card's memory, laid out as one in host memory would be
-	uint64_t _depthBytes, _stencilBytes;
-	// A depth (and stencil) cube or array or one with mip levels: its images other than level 0 of slice 0 (that one is itself), each a
-	// depth texture of its own made at first use (depthLevel:slice:). ponytail: as attachments only (EnvironmentMapping's cube passes); a
-	// shader sampling it reads level 0 of slice 0.
+	uint64_t _depthBytes, _stencilBytes;   // of one image (a slice)
+	// A depth (and stencil) cube or array: level 0 of its slices one after another, all their depths _depthPitch apart, then all their
+	// stencils _stencilPitch apart, the first _stencilAt after the first depth. Its images of other mip levels (_depthPitch 0: not one after
+	// another) are each a depth texture of its own made at first use (depthLevel:slice:). ponytail: those as attachments only, a shader
+	// sampling it reads level 0.
+	uint64_t _depthPitch, _stencilPitch, _stencilAt;
 	NSUInteger _depthLevels, _depthSlices;
 	NSMutableDictionary<NSNumber *, RDNA4MTLTexture *> *_depthImages;
 	uint32_t _samples;
@@ -3098,21 +3101,28 @@ static void trimDirtyRects(std::vector<RDNA4DirtyRect> &rects)
 	// whole 256x256-pixel blocks, as the PV host's (src/pvgpu.cpp stencilFor): the depth block's 64KB_2D layout fits in them; the stencil
 	// after the depth (a multiple of 64 KiB from it)
 	_samples = (uint32_t)MAX(d.sampleCount, (NSUInteger)1);
+	_type = d.textureType;
+	const BOOL cube = _type == MTLTextureTypeCube || _type == MTLTextureTypeCubeArray, array = _type == MTLTextureType2DArray || _type == MTLTextureTypeCubeArray;
+	_depthSlices = cube || array ? MAX(d.arrayLength, (NSUInteger)1) * (cube ? 6 : 1) : 0;
 	const uint64_t pixels = (uint64_t)((d.width + 255) & ~(NSUInteger)255) * ((d.height + 255) & ~(NSUInteger)255) * _samples;
 	_depthBytes = d.pixelFormat == MTLPixelFormatStencil8 ? 0 : pixels * 4;
+	// Slices as the hardware steps from one to the next: whole 64 KiB tiles, of 4 bytes a pixel 128x128 (addrlib's 64KB_2D, whose tiles do not
+	// change with the slice)
+	if (_depthBytes && _depthSlices)
+		_depthBytes = (uint64_t)((d.width + 127) & ~(NSUInteger)127) * ((d.height + 127) & ~(NSUInteger)127) * 4;
 	// Depth16Unorm (Dawn's, Chrome's compositor) stored as Depth32Float: the same values in [0, 1], finer; ponytail: a CPU or blit copy would see
 	// 4 bytes a pixel, none so far (depth textures have no CPU copy)
 	_stencilBytes = d.pixelFormat == MTLPixelFormatDepth32Float || d.pixelFormat == MTLPixelFormatDepth16Unorm ? 0 : pixels;
-	const kern_return_t kr = allocVram(device, _depthBytes + _stencilBytes, &_vram, YES);
+	const uint64_t slices = MAX(_depthSlices, (NSUInteger)1);
+	_depthPitch = _depthBytes, _stencilPitch = _stencilBytes, _stencilAt = slices * _depthBytes;
+	const kern_return_t kr = allocVram(device, slices * (_depthBytes + _stencilBytes), &_vram, YES);
 	if (kr) {
-		rdna4Error([NSString stringWithFormat:@"a %lux%lu depth texture", (unsigned long)d.width, (unsigned long)d.height], kr);
+		rdna4Error([NSString stringWithFormat:@"a %lux%lu depth texture of %llu slices", (unsigned long)d.width, (unsigned long)d.height, slices], kr);
 		return nil;
 	}
 	_isDepth = YES;
-	_type = d.textureType;
 	_depthLevels = d.mipmapLevelCount;
-	_depthSlices = d.textureType == MTLTextureTypeCube ? 6 : d.textureType == MTLTextureType2DArray ? d.arrayLength : 0;
-	_layers = d.textureType == MTLTextureType2DArray ? d.arrayLength : 0;   // (arrayLength)
+	_layers = array ? d.arrayLength : 0;   // (arrayLength)
 	_device = device;
 	_width = d.width;
 	_height = d.height;
@@ -3497,6 +3507,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 }
 
 - (BOOL)sampleable { return !_isDepth || _depthBytes; }
+- (uint64_t)stencilBase { return self.gpuBase + _stencilAt; }
 
 - (void)descriptor:(uint32_t[8])t
 {
@@ -3506,6 +3517,10 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	}
 	if (_isDepth) {   // its depth as the depth block wrote it: 32_FLOAT, 64KB_2D (Depth16Unorm is stored so too), read as (d, 0, 0, 1)
 		msaaImage(t, self.gpuBase, 22, 4 | 1u << 9, (uint32_t)_width, (uint32_t)_height, _samples == 4 ? 2 : _samples == 2 ? 1 : 0);
+		if (_depthSlices) {   // TYPE CUBE or 2D_ARRAY, and its slices (of a level that has no others beside it, the one)
+			t[3] = (t[3] & 0x0fffffffu) | (_type == MTLTextureType2DArray ? 13u : 11u) << 28;
+			t[4] = (uint32_t)(_depthPitch ? _depthSlices - 1 : 0) & 0x3fff;
+		}
 		return;
 	}
 	if (_samples > 1) {   // its samples (64KB_2D, as the resolve's source)
@@ -3649,8 +3664,9 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 			                                      (unsigned long)t->_format], 0);
 			return nil;
 		}
-		RDNA4MTLTexture *src = (l || slices.location) ? [t depthLevel:l slice:slices.location] : t;
-		if ((l || slices.location) && src == t) {
+		RDNA4MTLTexture *src = l ? [t depthLevel:l slice:slices.location] : t;
+		const NSUInteger s = l ? 0 : slices.location;   // (another level's slice is a texture of its own)
+		if (l && src == t) {
 			rdna4Error([NSString stringWithFormat:@"a view of depth level %lu slice %lu of format %lu",
 			                                      (unsigned long)l, (unsigned long)slices.location, (unsigned long)t->_format], 0);
 			return nil;
@@ -3658,14 +3674,16 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 		_isDepth = YES;
 		_vram = src->_vram;
 		if (validStencil) {
-			_offset = src->_offset + src->_depthBytes;
-			_depthBytes = 0;
+			_offset = src->_offset + src->_stencilAt + s * src->_stencilPitch;
 			_stencilBytes = src->_stencilBytes;
 		} else {
-			_offset = src->_offset;
+			_offset = src->_offset + s * src->_depthPitch;
 			_depthBytes = src->_depthBytes;
+			_depthPitch = l ? 0 : src->_depthPitch;
 			_stencilBytes = (format == MTLPixelFormatDepth32Float_Stencil8) ? src->_stencilBytes : 0;
+			_stencilAt = src->_stencilAt + s * src->_stencilPitch - s * src->_depthPitch;
 		}
+		_stencilPitch = l ? 0 : src->_stencilPitch;
 		_samples = src->_samples;
 		_device = src->_device;
 		_width = src->_width;
@@ -3673,11 +3691,11 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 		_format = format;
 		_usage = t->_usage;
 		_type = (type == MTLTextureType2D || type == MTLTextureType2DMultisample ||
-		         type == MTLTextureType2DArray || type == MTLTextureTypeCube) ? type : src->_type;
+		         type == MTLTextureType2DArray || type == MTLTextureTypeCube || type == MTLTextureTypeCubeArray) ? type : src->_type;
 		_depthLevels = MIN(levels.length ?: 1, maxLevels - l);
-		_depthSlices = (_type == MTLTextureTypeCube || _type == MTLTextureType2DArray)
+		_depthSlices = (_type == MTLTextureTypeCube || _type == MTLTextureType2DArray || _type == MTLTextureTypeCubeArray)
 		               ? MIN(slices.length ?: maxSlices, maxSlices - slices.location) : 0;
-		_layers = _type == MTLTextureType2DArray ? _depthSlices : 0;
+		_layers = _type == MTLTextureType2DArray ? _depthSlices : _type == MTLTextureTypeCubeArray ? _depthSlices / 6 : 0;
 		_parent = t;
 		return self;
 	}
@@ -3815,8 +3833,9 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 
 - (id<MTLTexture>)newTextureViewWithPixelFormat:(MTLPixelFormat)format
 {
+	const BOOL cube = _type == MTLTextureTypeCube || _type == MTLTextureTypeCubeArray;
 	return [self newTextureViewWithPixelFormat:format textureType:self.textureType levels:NSMakeRange(0, self.mipmapLevelCount)
-	                                    slices:NSMakeRange(0, self.arrayLength)];
+	                                    slices:NSMakeRange(0, self.arrayLength * (cube ? 6 : 1))];
 }
 
 - (id<MTLTexture>)parentTexture { return _parent; }
@@ -3829,6 +3848,10 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 {
 	if (!_isDepth || (!level && !slice) || level >= MAX(_depthLevels, (NSUInteger)1) || slice >= MAX(_depthSlices, (NSUInteger)1))
 		return self;
+	if (!level && (_depthPitch || _stencilPitch))
+		return [self level:0 slice:slice] ?: self;
+	if (_parent)   // (a view's other levels are its parent's)
+		return [_parent depthLevel:_parentLevel + level slice:_parentSlice + slice];
 	@synchronized(self) {
 		NSNumber *key = @(level | slice << 8);
 		RDNA4MTLTexture *t = _depthImages[key];
@@ -8562,6 +8585,20 @@ template <typename T> struct StepPool {
 	}
 };
 
+// The slices of a layered pass's depth or stencil attachment, one a layer, as many as it has
+static NSArray<RDNA4MTLTexture *> *depthLayers(MTLRenderPassAttachmentDescriptor *a, NSUInteger count)
+{
+	RDNA4MTLTexture *t = (RDNA4MTLTexture *)a.texture;
+	NSMutableArray *layers = [NSMutableArray arrayWithObject:[t depthLevel:a.level slice:a.slice]];
+	for (NSUInteger l = 1; l < count; l++) {
+		RDNA4MTLTexture *layer = [t depthLevel:a.level slice:a.slice + l];
+		if (layer == t)   // (its answer for one it does not have)
+			break;
+		[layers addObject:layer];
+	}
+	return layers;
+}
+
 @implementation RDNA4MTLRenderEncoder {
 	RDNA4MTLCommandBuffer *_commandBuffer;
 	RDNA4MTLTexture *_targets[8];   // the pass's colour attachments of this device
@@ -8581,6 +8618,7 @@ template <typename T> struct StepPool {
 	__unsafe_unretained id<MTLTexture> _textures[2][kMaxTextures];
 	id<MTLSamplerState> _samplers[2][kStageTextures];
 	uint32_t _samplerWords[2][kStageTextures][4];   // their S#s (0: none of this device's), copied whole into each draw
+	NSArray<RDNA4MTLTexture *> *_depthLayers, *_stencilLayers;   // a layered pass's: each layer's slice of them, from _depth and _stencil on
 	RDNA4MTLTexture *_depth, *_stencil;   // the pass's depth and stencil attachments of this device (the same texture for Depth32Float_Stencil8)
 	RDNA4MTLDepthStencilState *_depthState;
 	uint32_t _stencilRef;   // front in 0-7, back in 8-15
@@ -8725,23 +8763,39 @@ template <typename T> struct StepPool {
 	_depth = zt.isDepth && zt.depthBytes ? zt : nil;
 	_stencil = st.isDepth && st.stencilBytes ? st : nil;
 	[commandBuffer hold:_depth];   // (the draws capture it unretained)
+	if (pass.renderTargetArrayLength > 1) {
+		_layerCount = pass.renderTargetArrayLength;
+		_depthLayers = _depth ? depthLayers(z, _layerCount) : nil;
+		_stencilLayers = _stencil ? depthLayers(sa, _layerCount) : nil;
+	}
 	// their clears on the card behind the draws before them, as the colour's (the depth's was the CPU's, a step that drained the draws)
 	const float zf = (float)z.clearDepth;
 	uint32_t zbits;
 	memcpy(&zbits, &zf, 4);
-	const RDNA4Copy zfill = { 0, _depth.gpuBase, _depth && z.loadAction == MTLLoadActionClear ? _depth.depthBytes : 0, zbits };
-	const RDNA4Copy sfill = { 0, _stencil.gpuBase + _stencil.depthBytes, _stencil && sa.loadAction == MTLLoadActionClear ? _stencil.stencilBytes : 0,
-		                      (sa.clearStencil & 0xff) * 0x01010101u };
-	if (zfill.bytes || sfill.bytes) {
+	NSMutableData *clears = [NSMutableData data];   // RDNA4Copy fills
+	auto clear = [&](uint64_t at, uint64_t bytes, uint32_t pattern) {
+		RDNA4Copy *last = (RDNA4Copy *)((uint8_t *)clears.mutableBytes + clears.length) - 1;
+		if (clears.length && last->dst + last->bytes == at && last->pattern == pattern)   // (a slice right after the one before)
+			last->bytes += bytes;
+		else {
+			const RDNA4Copy fill = { 0, at, bytes, pattern };
+			[clears appendBytes:&fill length:sizeof fill];
+		}
+	};
+	if (_depth && z.loadAction == MTLLoadActionClear)
+		for (RDNA4MTLTexture *t in _depthLayers ?: @[ _depth ])
+			clear(t.gpuBase, t.depthBytes, zbits);
+	if (_stencil && sa.loadAction == MTLLoadActionClear)
+		for (RDNA4MTLTexture *t in _stencilLayers ?: @[ _stencil ])
+			clear(t.stencilBase, t.stencilBytes, (sa.clearStencil & 0xff) * 0x01010101u);
+	if (clears.length) {
 		RDNA4MTLDevice *device = (RDNA4MTLDevice *)commandBuffer.device;
 		[commandBuffer recordDraw:^NSError * {
-			RDNA4Copy fills[2];
-			uint32_t n = 0;
-			if (zfill.bytes)
-				fills[n++] = zfill;
-			if (sfill.bytes)
-				fills[n++] = sfill;
-			return [device gpuBarrier:fills count:n];
+			const NSUInteger count = clears.length / sizeof(RDNA4Copy), most = 16;   // (as many as surely fit in a barrier's IB)
+			NSError *why = nil;
+			for (NSUInteger at = 0; at < count && !why; at += most)
+				why = [device gpuBarrier:(const RDNA4Copy *)clears.bytes + at count:(uint32_t)MIN(count - at, most)];
+			return why;
 		}];
 	}
 	// The colour clears no 32-bit fill makes, as draws: before, the CPU's (a drain, then 66 MB of a 4K RGBA16Float target every frame of
@@ -9244,7 +9298,7 @@ template <typename T> struct StepPool {
 			d.depthWrite = _depthState.write;
 		}
 		if (_stencil && _depthState) {
-			d.stencilGpu = _stencil.gpuBase + _stencil.depthBytes;
+			d.stencilGpu = _stencil.stencilBase;
 			d.stencilDepthControl = _depthState.stencilDepthControl;
 			d.stencilControl = _depthState.stencilControl;
 			d.stencilReadMask = _depthState.readMask;
@@ -9270,8 +9324,9 @@ template <typename T> struct StepPool {
 		// the shader exports).
 		NSMutableArray<NSNumber *> *more = nil;
 		NSMutableArray<RDNA4MTLTexture *> *moreTargets = nil;
-		// (a layered draw: once a layer, into that layer of each attachment; ponytail: the depth attachment's layer 0 for all)
-		const NSUInteger layers = pipeline && (pipelineVs[7] >> 18 & 1) && _layered[d.attachment] ? _layerCount : 0;
+		// (a layered draw: once a layer, into that layer of each attachment)
+		const NSUInteger layers = pipeline && (pipelineVs[7] >> 18 & 1) ? _layerCount : 0;
+		NSArray<RDNA4MTLTexture *> *depthLayers = layers ? _depthLayers : nil, *stencilLayers = layers ? _stencilLayers : nil;
 		// (a draw that picks its viewport: once a viewport. ponytail: primitives of different viewports that overlap blend by viewport, not in their order)
 		std::vector<MTLViewport> viewports;
 		std::vector<MTLScissorRect> scissors;
@@ -9509,6 +9564,10 @@ template <typename T> struct StepPool {
 			for (NSUInteger run = 0; run < runs * MAX(viewports.size(), (size_t)1) && !why; run++) {
 				const NSUInteger l = run % runs, v = run / runs;
 				dd.layer = layers ? (uint32_t)l + 1 : 0;
+				if (dd.depthGpu && l < depthLayers.count)
+					dd.depthGpu = depthLayers[l].gpuBase;
+				if (dd.stencilGpu && l < stencilLayers.count)
+					dd.stencilGpu = stencilLayers[l].stencilBase;
 				if (!viewports.empty()) {
 					dd.viewportIndex = (uint32_t)v + 1;
 					dd.viewport[0] = (float)viewports[v].originX, dd.viewport[1] = (float)viewports[v].originY;
@@ -9833,9 +9892,10 @@ static BOOL copyDepthImage(RDNA4MTLCommandBuffer *cb, RDNA4MTLTexture *from, NSU
 	// (depthLevel: answers the texture itself for an image it cannot give)
 	if ((f == from && (fromLevel || fromSlice)) || (t == to && (toLevel || toSlice)) || f.width != t.width || f.height != t.height)
 		return NO;
-	[cb hold:from];   // (and with them their images)
-	[cb hold:to];
-	cardRowCopy(cb, f.gpuBase, f.depthBytes, t.gpuBase, t.depthBytes, t.depthBytes, 1);
+	[cb hold:f];
+	[cb hold:t];
+	// (an array's slice has no room beyond its tiles, a texture of its own may)
+	cardRowCopy(cb, f.gpuBase, f.depthBytes, t.gpuBase, t.depthBytes, MIN(f.depthBytes, t.depthBytes), 1);
 	return YES;
 }
 
@@ -15578,7 +15638,8 @@ enum { kCopyLayouts = 2 * kSlots };
 	const NSUInteger n = descriptor.sampleCount;
 	if ((f == MTLPixelFormatDepth32Float || f == MTLPixelFormatDepth16Unorm || f == MTLPixelFormatStencil8 || f == MTLPixelFormatDepth32Float_Stencil8) &&
 	    ((descriptor.textureType == MTLTextureType2D && n == 1) || (descriptor.textureType == MTLTextureType2DMultisample && (n == 2 || n == 4)) ||
-	     ((descriptor.textureType == MTLTextureTypeCube || descriptor.textureType == MTLTextureType2DArray) && n == 1)) &&
+	     ((descriptor.textureType == MTLTextureTypeCube || descriptor.textureType == MTLTextureType2DArray ||
+	       descriptor.textureType == MTLTextureTypeCubeArray) && n == 1)) &&
 	    descriptor.width && descriptor.height && descriptor.width <= 16384 && descriptor.height <= 16384)
 		return [[RDNA4MTLTexture alloc] initDepthWithDevice:self descriptor:descriptor];
 	RDNA4MTLTexture *t = [[RDNA4MTLTexture alloc] initWithDevice:self descriptor:descriptor];
