@@ -933,6 +933,20 @@ static uint32_t lod48(uint16_t half) {   // a half's value as gfx12's 4.8 fixed 
 	const double v = (1.0 + m / 1024.0) * double(1u << e) / 32768.0;
 	return v >= 15.996 ? 0xfff : static_cast<uint32_t>(v * 256 + 0.5);
 }
+
+// An explicit LOD as the sampler `sm` (its S#) takes it, for levels each sampled as an image of its own, where the hardware's clamps and mip
+// filter see one level: clamped to MIN_LOD and MAX_LOD (word 1, [12:0] and [25:13], in 256ths), then rounded for a nearest mip filter
+// (word 2, [27:26]: 1). ponytail: without a mip filter it keeps its level, as before
+static Value *samplerLod(IRBuilder<> &b, Value *sm, Value *lod) {
+	Type *ft = b.getFloatTy();
+	auto clamp = [&](unsigned shift) {
+		Value *bits = b.CreateAnd(b.CreateLShr(b.CreateExtractElement(sm, uint64_t(1)), shift), b.getInt32(0x1fff));
+		return b.CreateFMul(b.CreateUIToFP(bits, ft), ConstantFP::get(ft, 1.0 / 256));
+	};
+	lod = b.CreateBinaryIntrinsic(Intrinsic::minnum, b.CreateBinaryIntrinsic(Intrinsic::maxnum, lod, clamp(0)), clamp(13));
+	Value *filter = b.CreateAnd(b.CreateLShr(b.CreateExtractElement(sm, uint64_t(2)), 26), b.getInt32(3));
+	return b.CreateSelect(b.CreateICmpEQ(filter, b.getInt32(1)), b.CreateUnaryIntrinsic(Intrinsic::floor, b.CreateFAdd(lod, ConstantFP::get(ft, 0.5))), lod);
+}
 static Constant *airSampler(LLVMContext &ctx, uint64_t st) {
 	static const uint32_t clamp[4] = {6, 2, 0, 1};   // zero -> CLAMP_BORDER, edge -> CLAMP_LAST_TEXEL, repeat -> WRAP, mirror -> MIRROR
 	// less, less_equal, greater, greater_equal, equal, not_equal, always, never -> SQ_TEX_DEPTH_COMPARE
@@ -1443,7 +1457,7 @@ static std::string legalize(Function &k) {
 			return got;
 		};
 		// An explicit LOD sampled as levels floor(lod) and the next, each at its level 0, blended by the LOD's fraction (a linear mip filter).
-		// ponytail: always blended (a nearest mip filter too), the sampler's LOD clamps ignored.
+		// The callers give the LOD as the sampler takes it (samplerLod).
 		auto sampleLevels = [&](Value *lod, function_ref<Value *(Value *)> sampleAt) {
 			Type *ft = b.getFloatTy();
 			Value *l = b.CreateBinaryIntrinsic(Intrinsic::minnum, b.CreateBinaryIntrinsic(Intrinsic::maxnum, lod, ConstantFP::get(ft, 0.0)),
@@ -1564,7 +1578,7 @@ static std::string legalize(Function &k) {
 				if (mode == 2 && !cube && drawStage) {
 					// An explicit LOD in a draw's shader (WindowServer's glass blurs each level from the one before, Tahoe); kernels'
 					// explicit LODs read level 0 as before
-					texel = sampleLevels(value, [&](Value *level) -> Value * {
+					texel = sampleLevels(samplerLod(b, sm, value), [&](Value *level) -> Value * {
 						Value *lt = levelDescriptor(c->getArgOperand(0), level);
 						SmallVector<Value *, 10> la = {b.getInt32(15)};
 						if (packed)
@@ -1749,7 +1763,7 @@ static std::string legalize(Function &k) {
 			types.append({t->getType(), sm->getType()});
 			args.append({t, sm, b.getFalse(), b.getInt32(0), b.getInt32(0)});
 			// an explicit LOD in a draw's shader: the cube's levels as the 2D case's (MetalGraphicsPlayground's prefiltered environment)
-			Value *texel = mode == 2 && drawStage ? sampleLevels(value, [&](Value *level) -> Value * {
+			Value *texel = mode == 2 && drawStage ? sampleLevels(samplerLod(b, sm, value), [&](Value *level) -> Value * {
 				Value *lt = levelDescriptor(c->getArgOperand(0), level);
 				return b.CreateIntrinsic(ids[3], {v4f, ft, lt->getType(), sm->getType()},
 				                         {b.getInt32(15), sc, tc, face, lt, sm, b.getFalse(), b.getInt32(0), b.getInt32(0)});
@@ -3495,7 +3509,8 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		Type *e = vt ? vt->getElementType() : t;
 		// or 32-bit integers (WindowServer's brim_init_lpf/brim_jump_lpf on Tahoe: int2 into an RG32 integer target): their bits exported
 		// as they are, the host's SPI_SHADER_COL_FORMAT and CB format saying integer
-		return e && (e == f32 || e->isHalfTy() || e == i32) && (!vt || vt->getNumElements() <= 4);
+		// or 16-bit ones (MoltenVK's clears of RGBA8 and RGBA16 integer targets return ushort4, short4): widened (toVec4)
+		return e && (e == f32 || e->isHalfTy() || e == i32 || e->isIntegerTy(16)) && (!vt || vt->getNumElements() <= 4);
 	};
 	// (Read now: compile() below deletes the AIR function once it is inlined.)
 	bool noColour = !vertex && air->getReturnType()->isVoidTy();
@@ -3510,6 +3525,8 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	// blends with Source1Color): exported beside the colour (header bit 18), not as it
 	int dualMember = -1;
 	int layerMember = -1;   // the vertex output that is [[render_target_array_index]] (header bit 18; RDNA4_MTLC_TABLE_LAYER)
+	int viewportMember = -1;   // the vertex output that is [[viewport_array_index]] (header bit 29; RDNA4_MTLC_TABLE_VIEWPORT)
+	int pointSizeMember = -1;   // the vertex output that is [[point_size]] (header bit 30): exported to pos1.x
 	int depthMember = -1;   // the struct member that is the fragment's depth
 	for (unsigned k = 0; k < outputs->getNumOperands(); k++) {
 		const auto *o = cast<MDNode>(outputs->getOperand(k));
@@ -3519,7 +3536,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		else if (vertex && kind == "air.vertex_output")
 			vars.push_back({k, fnv(mdString(o, 1)), false, 0});
 		else if (vertex && kind == "air.point_size")
-			continue;   // only triangles are drawn: a point's size is not used
+			pointSizeMember = static_cast<int>(k);
 		// ponytail: clip distances dropped: what a user clip plane would cut is drawn (OpenMW's water reflection draws what is under the
 		// water too); the hardware's (POS1 export, PA_CL_VS_OUT_CNTL CLIP_DIST_ENA) when that shows
 		else if (vertex && kind == "air.clip_distance")
@@ -3529,6 +3546,9 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		// own (the misc position export, PA_CL_VS_OUT_CNTL, slices in the colour block) when that shows.
 		else if (vertex && kind == "air.render_target_array_index")
 			layerMember = static_cast<int>(k);
+		// the viewport likewise: the host runs the draw once for each, with that viewport and scissor
+		else if (vertex && kind == "air.viewport_array_index")
+			viewportMember = static_cast<int>(k);
 		// ponytail: [[sample_mask]] only as "none": a pixel whose mask is 0 is discarded, the others write every sample (exact for one
 		// sample; vkQuake's ambient-occlusion pass on MSAA); the mask export (DB_SHADER_CONTROL.MASK_EXPORT_ENABLE, MRTZ) when that shows
 		else if (!vertex && kind == "air.sample_mask")
@@ -3700,7 +3720,17 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	IRBuilder<> b(BasicBlock::Create(ctx, "entry", f));
 	// A value as four floats' bits (missing components 0, w 1 as Metal's vertex outputs have none) and back; for float4 the identity.
 	auto components = [](Type *t) { auto *vt = dyn_cast<FixedVectorType>(t); return vt ? vt->getNumElements() : 1u; };
-	auto toVec4 = [&](Value *v) -> Value * {
+	// (a fragment output of short is widened with its sign: an SINT target takes the 32 bits)
+	std::vector<bool> signedOut;
+	for (unsigned k = 0; outputs && k < outputs->getNumOperands(); k++) {
+		const auto *o = cast<MDNode>(outputs->getOperand(k));
+		signedOut.push_back(false);
+		for (unsigned j = 0; j + 1 < o->getNumOperands(); j++)
+			if (mdString(o, j) == "air.arg_type_name")
+				signedOut[k] = mdString(o, j + 1).rfind("short", 0) == 0;
+	}
+	auto toVec4 = [&](Value *v, int member = -1) -> Value * {
+		const bool sign = member >= 0 && static_cast<size_t>(member) < signedOut.size() && signedOut[member];
 		Value *r = ConstantVector::get({ConstantFP::get(f32, 0.0), ConstantFP::get(f32, 0.0), ConstantFP::get(f32, 0.0), ConstantFP::get(f32, 1.0)});
 		const bool vec = v->getType()->isVectorTy();
 		for (unsigned k = 0; k < components(v->getType()); k++) {
@@ -3708,7 +3738,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			if (x->getType()->isHalfTy())
 				x = b.CreateFPExt(x, f32);
 			else if (x->getType()->isIntegerTy())
-				x = b.CreateBitCast(b.CreateZExt(x, i32), f32);
+				x = b.CreateBitCast(sign ? b.CreateSExt(x, i32) : b.CreateZExt(x, i32), f32);
 			r = b.CreateInsertElement(r, x, k);
 		}
 		return r;
@@ -3921,16 +3951,25 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		b.SetInsertPoint(pos);
 		Value *r = callAir(b.CreateAdd(f->getArg(kVertexId), f->getArg(kFirstVertex)));
 		Value *p = r->getType()->isStructTy() ? b.CreateExtractValue(r, static_cast<unsigned>(position)) : r;
-		if (layerMember >= 0) {   // of another layer than the host's: outside the view (x, y, z = 2w)
-			Value *at = b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(RDNA4_MTLC_TABLE_LAYER)), PointerType::get(ctx, 4));
+		for (const auto &[member, slot] : {std::pair<int, uint32_t>{layerMember, RDNA4_MTLC_TABLE_LAYER}, {viewportMember, RDNA4_MTLC_TABLE_VIEWPORT}}) {
+			if (member < 0)
+				continue;
+			// of another layer or viewport than the host's: outside the view (x, y, z = 2w)
+			Value *at = b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(slot)), PointerType::get(ctx, 4));
 			Value *drawn = b.CreateAlignedLoad(b.getInt32Ty(), at, Align(4));
-			Value *mine = b.CreateAdd(b.CreateZExtOrTrunc(b.CreateExtractValue(r, static_cast<unsigned>(layerMember)), b.getInt32Ty()), b.getInt32(1));
+			Value *mine = b.CreateAdd(b.CreateZExtOrTrunc(b.CreateExtractValue(r, static_cast<unsigned>(member)), b.getInt32Ty()), b.getInt32(1));
 			Value *other = b.CreateAnd(b.CreateICmpNE(drawn, b.getInt32(0)), b.CreateICmpNE(drawn, mine));
 			Value *w = b.CreateExtractElement(p, 3), *away = b.CreateFMul(w, ConstantFP::get(b.getFloatTy(), 2.0));
 			Value *outside = b.CreateInsertElement(b.CreateVectorSplat(4, away), w, 3);
 			p = b.CreateSelect(other, outside, p);
 		}
-		exportF32(12, p, false);   // pos0
+		if (pointSizeMember >= 0) {   // pos1.x: a point's diameter in pixels
+			Value *size = b.CreateFPExt(b.CreateExtractValue(r, static_cast<unsigned>(pointSizeMember)), b.getFloatTy());
+			exportF32(12, p, false, false);
+			exportF32(13, b.CreateInsertElement(ConstantAggregateZero::get(v4f32), size, uint64_t(0)), false);
+		} else {
+			exportF32(12, p, false);   // pos0
+		}
 		std::vector<Value *> values;
 		for (const Var &v : vars)
 			values.push_back(toVec4(b.CreateExtractValue(r, v.index)));
@@ -3995,7 +4034,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			else
 				b.CreateIntrinsic(Intrinsic::amdgcn_exp, {f32}, {b.getInt32(0), b.getInt32(0), undef, undef, undef, undef, b.getTrue(), b.getTrue()});
 		} else {
-			Value *out = toVec4(colour->getType()->isStructTy() ? b.CreateExtractValue(colour, colourMember) : colour);
+			Value *out = colour->getType()->isStructTy() ? toVec4(b.CreateExtractValue(colour, colourMember), static_cast<int>(colourMember)) : toVec4(colour, 0);
 			if (depthMember >= 0 && colour->getType()->isStructTy() && static_cast<unsigned>(depthMember) != colourMember) {
 				Value *undef = PoisonValue::get(f32);
 				b.CreateIntrinsic(Intrinsic::amdgcn_exp, {f32}, {b.getInt32(8), b.getInt32(1), b.CreateExtractValue(colour, static_cast<unsigned>(depthMember)),
@@ -4008,7 +4047,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 				Value *sel = b.CreateAlignedLoad(i32, at, Align(4));
 				for (unsigned n = 0; n < 8; n++)
 					if ((writes >> n & 1) && static_cast<unsigned>(memberOf[n]) != colourMember)
-						out = b.CreateSelect(b.CreateICmpEQ(sel, b.getInt32(n)), toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(memberOf[n]))), out);
+						out = b.CreateSelect(b.CreateICmpEQ(sel, b.getInt32(n)), toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(memberOf[n])), memberOf[n]), out);
 			}
 			{   // alpha to coverage, one sample a pixel: kept when the table's flag is 0 or the alpha is at least 0.5
 				Value *at = b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE)), PointerType::get(ctx, 4));
@@ -4037,7 +4076,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			} else if (together) {   // mrt0 .. mrtn-1; done and the valid mask on the last only
 				const unsigned targets = __builtin_popcount(together);
 				for (unsigned n = 0; n < targets; n++)
-					exportColour(n, n ? toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(memberOf[n]))) : out, n + 1 == targets);
+					exportColour(n, n ? toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(memberOf[n])), memberOf[n]) : out, n + 1 == targets);
 			} else {
 				exportColour(0, out, true);   // mrt0 (missing components 0, alpha 1)
 			}
@@ -4140,7 +4179,8 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		return "explicit LODs with textures through handles: their levels have no T#s";
 	const uint32_t head[8] = {0x58464752 /* "RGFX" */, vertex ? 1u : 2u, static_cast<uint32_t>(code.size()), regs[0], regs[1], regs[2], regs[3],
 	                          static_cast<uint32_t>(vars.size()) | writes << 20 | (attachment > 0 ? static_cast<uint32_t>(attachment) << 28 : 0) |
-	                          (noColour ? 1u << 31 : 0) | (f->hasFnAttribute("rdna4-levels") ? 1u << 16 : 0) | (dualMember >= 0 || layerMember >= 0 ? 1u << 18 : 0) | (depthMember >= 0 ? 1u << 19 : 0) |
+	                          (noColour ? 1u << 31 : 0) | (f->hasFnAttribute("rdna4-levels") ? 1u << 16 : 0) | (dualMember >= 0 || layerMember >= 0 ? 1u << 18 : 0) |
+	                          (viewportMember >= 0 ? 1u << 29 : 0) | (pointSizeMember >= 0 ? 1u << 30 : 0) | (depthMember >= 0 ? 1u << 19 : 0) |
 	                          (written || writesTexture || readsFramebuffer ? 1u << 17 : 0)};
 	out.hsaco.assign(reinterpret_cast<const char *>(head), sizeof(head));
 	out.hsaco += code.str();

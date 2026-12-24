@@ -2117,6 +2117,7 @@ static BOOL isTargetFormat(MTLPixelFormat f)
 	switch (f) {
 	case 70: case 71: case 80: case 81: case 115: case 110: case 65: case 10: case 25: case 90: case 94: case 103: case 104: case 63: case 53:
 	case 55: case 105: case 125: case 92: case 30: case 13: case 12: case 32: case 72: case 22: case 62: case 112:
+	case 20: case 60: case 1: case 33: case 73: case 23: case 113: case 123: case 91: case 14: case 34: case 74: case 24: case 64: case 114: case 124: case 54:
 		return YES;
 	default: return NO;
 	}
@@ -4693,8 +4694,9 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 // RGBA16Snorm as four 16-bit values).
 // ponytail: a CPU fill; a GPU clear when it shows in a profile.
 // A clear colour as the texture's pixel (8 bytes: a 4-byte pixel twice).
-- (uint64_t)pixelFor:(MTLClearColor)c
+- (uint64_t)pixelFor:(MTLClearColor)c exact:(BOOL *)exact
 {
+	*exact = YES;
 	const double ch[4] = { c.red, c.green, c.blue, c.alpha };
 	uint64_t bits[4];
 	memcpy(bits, ch, sizeof bits);
@@ -4703,10 +4705,15 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 		px = doubleAsHalf(bits[0]) | doubleAsHalf(bits[1]) << 16 | (uint64_t)doubleAsHalf(bits[2]) << 32 | (uint64_t)doubleAsHalf(bits[3]) << 48;
 	else if (_format == MTLPixelFormatRGBA16Snorm)
 		px = snormN(bits[0], 16) | (uint64_t)snormN(bits[1], 16) << 16 | (uint64_t)snormN(bits[2], 16) << 32 | (uint64_t)snormN(bits[3], 16) << 48;
-	else {
+	else if (_format == MTLPixelFormatRGBA16Unorm)
+		px = unormN(bits[0], 16) | (uint64_t)unormN(bits[1], 16) << 16 | (uint64_t)unormN(bits[2], 16) << 32 | (uint64_t)unormN(bits[3], 16) << 48;
+	else if (_format == MTLPixelFormatRGBA16Uint || _format == MTLPixelFormatRGBA16Sint) {
+		const double low = _format == MTLPixelFormatRGBA16Sint ? -32768 : 0, top = _format == MTLPixelFormatRGBA16Sint ? 32767 : 65535;
+		for (int k = 0; k < 4; k++)
+			px |= (uint64_t)(uint16_t)(int32_t)fmin(fmax(ch[k], low), top) << 16 * k;
+	} else {
 		uint32_t pattern = 0;
-		if (!clearPattern((uint32_t)_format, bits, pattern))
-			RLOG(@"RDNA4MTL: a clear of a format %lu target to (%g %g %g %g): cleared to zero", (unsigned long)_format, c.red, c.green, c.blue, c.alpha);
+		*exact = clearPattern((uint32_t)_format, bits, pattern);
 		px = pattern | (uint64_t)pattern << 32;
 	}
 	return px;
@@ -4715,9 +4722,12 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 - (BOOL)fillFor:(MTLClearColor)c pattern:(uint32_t *)pattern bytes:(uint64_t *)bytes
 {
 	const uint32_t bpp = self.bpp;
-	const uint64_t px = [self pixelFor:c];
+	if (bpp > 8)
+		return NO;
+	BOOL exact;
+	const uint64_t px = [self pixelFor:c exact:&exact];
 	// (1- and 2-byte pixels: clearPattern repeats the pixel through the 32 bits)
-	if ((_type != MTLTextureType2D && _samples < 2) || !_fm || (bpp != 1 && bpp != 2 && bpp != 4 && bpp != 8) || (uint32_t)px != (uint32_t)(px >> 32) ||
+	if (!exact || (_type != MTLTextureType2D && _samples < 2) || !_fm || (bpp != 1 && bpp != 2 && bpp != 4 && bpp != 8) || (uint32_t)px != (uint32_t)(px >> 32) ||
 	    (self.gpuBase & 3))
 		return NO;
 	*pattern = (uint32_t)px;
@@ -4733,7 +4743,10 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *top, const uint8_t *bo
 		return;
 	}
 	[self wroteAll];
-	const uint64_t px = [self pixelFor:c];
+	BOOL exact;
+	const uint64_t px = [self pixelFor:c exact:&exact];
+	if (!exact)
+		RLOG(@"RDNA4MTL: a clear of a format %lu target to (%g %g %g %g): cleared to zero", (unsigned long)_format, c.red, c.green, c.blue, c.alpha);
 	const uint32_t bpp = self.bpp;
 	uint8_t one[16];
 	for (uint32_t i = 0; i < bpp; i++)
@@ -6138,11 +6151,15 @@ typedef struct {
 	float viewport[4];                  // x, y, width, height in pixels
 	float depthRange[2];                // the viewport's znear and zfar (Quake II's view weapon: 0 to 0.3)
 	uint32_t openGLClip;                // the pipeline's: OpenGL's clip space depth, -w..w
-	uint32_t faceCull;                  // an OpenGL draw's PA_SU_SC_MODE_CNTL bits: CULL_FRONT 1, CULL_BACK 2, FACE 4 (clockwise is the front)
+	uint32_t faceCull;                  // PA_SU_SC_MODE_CNTL's bits: CULL_FRONT 1, CULL_BACK 2, FACE 4 (clockwise is the front)
+	uint32_t lines, depthClamp;         // triangles as their edges (MTLTriangleFillModeLines); depths clamped, not clipped (MTLDepthClipModeClamp)
+	float depthBias[3];                 // the constant, the slope's scale, the clamp (the first two 0: none)
+	uint32_t depthUnorm16;              // the depth attachment is Depth16Unorm (stored as floats): the bias's unit is 2^-16
 	uint32_t scissor[4];                // x, y, width, height in pixels (the whole target when none was set)
 	uint32_t covered[4];                // what of it the draw can write: its vertices' bounds where those are known (bound:), else the scissor
 	uint32_t attachment;                // the colour attachment the draw goes into (RDNA4_MTLC_TABLE_ATTACHMENT)
 	uint32_t layer;                     // the layer + 1 of a layered pass the draw runs for, 0 all (RDNA4_MTLC_TABLE_LAYER)
+	uint32_t viewportIndex;             // the viewport + 1 of several the draw runs for, 0 all (RDNA4_MTLC_TABLE_VIEWPORT)
 	const uint32_t *levelT;             // for shaders that sample explicit levels: 7 T#s (levels 1-7) for each texture of levelMask, stage 0's
 	uint16_t levelMask[2];              // textures then stage 1's, each in ascending order (levelT NULL: none recorded)
 	const uint64_t *handles;            // for shaders that use texture handles: per stage, textures 31-127's T# slots (else NULL)
@@ -7106,7 +7123,8 @@ static id<MTLRenderPipelineState> clearPipeline(RDNA4MTLDevice *device, MTLPixel
 	id<MTLLibrary> library = bundleLibrary(device);
 	MTLRenderPipelineDescriptor *d = [MTLRenderPipelineDescriptor new];
 	d.vertexFunction = [library newFunctionWithName:@"rdna4_clear_vertex"];
-	d.fragmentFunction = [library newFunctionWithName:[NSString stringWithFormat:@"rdna4_clear_fragment%lu", (unsigned long)attachment]];
+	d.fragmentFunction = [library newFunctionWithName:[NSString stringWithFormat:integerFormat(format) ? @"rdna4_clear_integer%lu" : @"rdna4_clear_fragment%lu",
+	                                                                             (unsigned long)attachment]];
 	d.colorAttachments[attachment].pixelFormat = format;
 	d.rasterSampleCount = MAX(samples, (NSUInteger)1);
 	NSError *error = nil;
@@ -7119,7 +7137,7 @@ static id<MTLRenderPipelineState> clearPipeline(RDNA4MTLDevice *device, MTLPixel
 	return p;
 }
 
-// Integer colour formats (a float4 fragment output does not clear them): R8, R16, RG8, R32, RG16, RGBA8, RGB10A2, RG32, RGBA16, RGBA32 Uint/Sint.
+// Integer colour formats (cleared by rdna4_clear_integer<n>, not by a float4 fragment output): R8, R16, RG8, R32, RG16, RGBA8, RGB10A2, RG32, RGBA16, RGBA32 Uint/Sint.
 static BOOL integerFormat(MTLPixelFormat f)
 {
 	switch (f) {
@@ -7225,8 +7243,9 @@ static BOOL integerFormat(MTLPixelFormat f)
 		if (_blob[k].length < 4 * kHead || h[0] != kRgfxMagic || h[1] != (uint32_t)k + 1 || h[2] > room[k] || (h[7] & 0xffff) > 16 ||
 		    4ull * kHead + h[2] + 8ull * (h[7] & 0xffff) > _blob[k].length)
 			return rdna4Error([NSString stringWithFormat:@"%@: not a %s shader that fits its slot", fn[k].name, k ? "fragment" : "vertex"], 0);
-		// (several attachments: the PV host's choice; bit 17 writes memory, 18 dual source (vertex: picks its layer), 19 depth)
-		if (h[7] & 0x7fff0000u & ~(k ? 0x7fff0000u : 0x00070000u))
+		// (several attachments: the PV host's choice; bit 17 writes memory, 18 dual source (vertex: picks its layer), 19 depth; the vertex
+		// stage's 29: picks its viewport, 30: exports a point's size)
+		if (h[7] & 0x7fff0000u & ~(k ? 0x7fff0000u : 0x60070000u))
 			return rdna4Error([NSString stringWithFormat:@"%@: attributes 0x%x not supported yet", fn[k].name, h[7]], 0);
 	}
 	const uint32_t *vs = (const uint32_t *)_blob[0].bytes, *ps = (const uint32_t *)_blob[1].bytes;
@@ -7347,6 +7366,7 @@ RDNA4_ANSWER_MISSING
 @interface RDNA4MTLSamplerState : NSObject <MTLSamplerState>
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLSamplerDescriptor *)d;
 @property (readonly) const uint32_t *words;   // its S# (SQ_IMG_SAMP_WORD0-3)
+- (instancetype)initWithSampler:(RDNA4MTLSamplerState *)s lodMinClamp:(float)lo lodMaxClamp:(float)hi;   // the same with other LOD clamps
 @end
 
 @implementation RDNA4MTLSamplerState {
@@ -7357,7 +7377,20 @@ RDNA4_ANSWER_MISSING
 @synthesize label;
 
 // As the PV host's (src/pvgpu.cpp stageTextures): Metal's address modes as the hardware's CLAMP_*, the filters, unnormalised coordinates.
-// ponytail: border transparent black.
+static uint32_t lodClamps(float lo, float hi)   // word 1: MIN_LOD [12:0], MAX_LOD [25:13], in 256ths
+{
+	auto lod = [](float v) { return (uint32_t)(MAX(0.f, MIN(v, 4095 / 256.f)) * 256); };
+	return lod(lo) | lod(hi) << 13;
+}
+- (instancetype)initWithSampler:(RDNA4MTLSamplerState *)s lodMinClamp:(float)lo lodMaxClamp:(float)hi
+{
+	if (!(self = [super init]))
+		return nil;
+	_device = s->_device, label = s.label;
+	memcpy(_s, s->_s, sizeof _s);
+	_s[1] = (_s[1] & ~0x3ffffffu) | lodClamps(lo, hi);
+	return self;
+}
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLSamplerDescriptor *)d
 {
 	if (!(self = [super init]))
@@ -7366,13 +7399,15 @@ RDNA4_ANSWER_MISSING
 	_device = device;
 	_s[0] = clamp[d.sAddressMode & 7] | clamp[d.tAddressMode & 7] << 3 | clamp[d.rAddressMode & 7] << 6 | (d.normalizedCoordinates ? 0 : 1u << 15) |
 	        ((uint32_t)d.compareFunction & 7) << 12;   // DEPTH_COMPARE_FUNC: SQ_TEX_DEPTH_COMPARE has MTLCompareFunction's order (sample_compare)
-	auto lod = [](float v) { return (uint32_t)(MAX(0.f, MIN(v, 4095 / 256.f)) * 256); };   // 4.8 fixed
-	_s[1] = lod(d.lodMinClamp) | lod(d.lodMaxClamp) << 13;
+	_s[1] = lodClamps(d.lodMinClamp, d.lodMaxClamp);
 	_s[2] = (uint32_t)(d.magFilter & 3) << 20 | (uint32_t)(d.minFilter & 3) << 22 | (uint32_t)(d.mipFilter & 3) << 26;
 	// maxAnisotropy as Mesa's ac_build_sampler_descriptor: MAX_ANISO_RATIO its log2, ANISO_THRESHOLD, ANISO_BIAS, the XY filters' ANISO_* kind
 	if (const uint32_t ratio = d.maxAnisotropy > 1 ? 31 - __builtin_clz((uint32_t)MIN(d.maxAnisotropy, (NSUInteger)16)) : 0)
 		_s[0] |= ratio << 9 | ratio >> 1 << 16 | ratio << 21, _s[2] |= 2u << 20 | 2u << 22;
-	_s[3] = 0;
+	// BORDER_COLOR_TYPE: transparent black, opaque black, opaque white, as MTLSamplerBorderColor; clamp to zero is the border's too, always the first
+	const BOOL border = d.sAddressMode == MTLSamplerAddressModeClampToBorderColor || d.tAddressMode == MTLSamplerAddressModeClampToBorderColor ||
+	                    d.rAddressMode == MTLSamplerAddressModeClampToBorderColor;
+	_s[3] = border ? (uint32_t)(d.borderColor & 3) << 30 : 0;
 	return self;
 }
 
@@ -7390,6 +7425,11 @@ RDNA4_ANSWER_MISSING
 
 RDNA4_ANSWER_MISSING
 @end
+// A sampler with the LOD clamps given beside it, in place of its own
+static id<MTLSamplerState> clampedSampler(id<MTLSamplerState> s, float lo, float hi)
+{
+	return [(id)s isKindOfClass:[RDNA4MTLSamplerState class]] ? [[RDNA4MTLSamplerState alloc] initWithSampler:(RDNA4MTLSamplerState *)s lodMinClamp:lo lodMaxClamp:hi] : s;
+}
 
 // An argument buffer's encoder (MoltenVK's descriptor sets: it makes them whatever tier we answer). Its layout is the shader's struct as Apple's
 // compiler lays it out: the arguments in index order, a buffer, texture or sampler an 8-byte handle (gpuAddress, gpuResourceID: air2amdgpu reads
@@ -7802,6 +7842,15 @@ static NSError *indirectGroups(RDNA4MTLDevice *device, id<MTLBuffer> b, NSUInteg
 {
 	for (NSUInteger i = 0; i < r.length; i++)
 		[self setSamplerState:s[i] atIndex:r.location + i];
+}
+- (void)setSamplerState:(id<MTLSamplerState>)s lodMinClamp:(float)lo lodMaxClamp:(float)hi atIndex:(NSUInteger)i
+{
+	[self setSamplerState:clampedSampler(s, lo, hi) atIndex:i];
+}
+- (void)setSamplerStates:(const id<MTLSamplerState> __unsafe_unretained[])s lodMinClamps:(const float[])lo lodMaxClamps:(const float[])hi withRange:(NSRange)r
+{
+	for (NSUInteger i = 0; i < r.length; i++)
+		[self setSamplerState:s[i] lodMinClamp:lo[i] lodMaxClamp:hi[i] atIndex:r.location + i];
 }
 - (void)setThreadgroupMemoryLength:(NSUInteger)length atIndex:(NSUInteger)index
 {
@@ -8434,6 +8483,7 @@ template <typename T> struct StepPool {
 	// whose vertex shader writes [[render_target_array_index]] draws once into each layer (RDNA4_MTLC_TABLE_LAYER)
 	RDNA4MTLTexture *_layered[8];
 	NSUInteger _layeredLevel[8], _layerCount;
+	NSUInteger _layerBase[8];   // the attachment's slice: layer l of the pass is its slice _layerBase + l
 	DrawStep *_lastStep;   // its last recorded draw (for DrawStep::next only)
 	RDNA4MTLRenderPipeline *_pipeline;
 	uint64_t _addresses[2][kTableBuffers];
@@ -8452,9 +8502,13 @@ template <typename T> struct StepPool {
 	MTLStoreAction _store[8];
 	MTLViewport _viewport;
 	MTLScissorRect _scissor;
+	std::vector<MTLViewport> _viewports;   // of setViewports:count:, setScissorRects:count: where there are several (the first is _viewport, _scissor)
+	std::vector<MTLScissorRect> _scissors;
 	BOOL _provokingLast;   // (setProvokingVertexMode:)
 	MTLCullMode _cull;
 	MTLWinding _winding;   // (0: clockwise, Metal's default)
+	BOOL _lines, _depthClamp;   // (setTriangleFillMode:, setDepthClipMode:)
+	float _depthBias[3];
 	float _blendColour[4];
 }
 @synthesize label;
@@ -8495,6 +8549,7 @@ template <typename T> struct StepPool {
 	RDNA4MTLTexture *first = nil;
 	NSUInteger clearAt[4], drawClears = 0;   // the colour clears made by draws once the pass is set up
 	MTLClearColor clearTo[4];
+	NSArray<RDNA4MTLTexture *> *clearLayers[4];
 	for (NSUInteger i = 0; i < 8; i++) {
 		MTLRenderPassColorAttachmentDescriptor *a = pass.colorAttachments[i];
 		if (!a.texture)
@@ -8514,11 +8569,16 @@ template <typename T> struct StepPool {
 			continue;
 		[commandBuffer hold:t];   // (the draws capture it unretained)
 		NSMutableArray<RDNA4MTLTexture *> *layers = [NSMutableArray arrayWithObject:t];   // what a clear clears: a layered pass's every layer
-		if (pass.renderTargetArrayLength > 1 && a.texture.arrayLength * (a.texture.textureType == MTLTextureTypeCube ? 6 : 1) > 1) {
+		const BOOL cube = a.texture.textureType == MTLTextureTypeCube || a.texture.textureType == MTLTextureTypeCubeArray;
+		const NSUInteger slices = a.texture.arrayLength * (cube ? 6 : 1);
+		if (pass.renderTargetArrayLength > 1 && slices > 1) {
 			_layered[i] = (RDNA4MTLTexture *)a.texture, _layeredLevel[i] = a.level, _layerCount = pass.renderTargetArrayLength;
-			for (NSUInteger l = 1; l < _layerCount; l++)
-				if (RDNA4MTLTexture *layer = [_layered[i] level:a.level slice:l])
+			_layerBase[i] = a.slice;
+			for (NSUInteger l = 1; l < _layerCount && a.slice + l < slices; l++)
+				if (RDNA4MTLTexture *layer = [_layered[i] level:a.level slice:a.slice + l]) {
 					[layers addObject:layer];
+					[commandBuffer hold:layer];
+				}
 		}
 		first = first ?: t;
 		_store[i] = a.storeAction;
@@ -8536,9 +8596,10 @@ template <typename T> struct StepPool {
 		// 3 GB/s into host memory, and Mixxx's high-detail waveforms clear a 74 MB target and two of 5 MB every frame: 10 ms of the
 		// card's time a frame, more than the frame's draws (2026-11-30).
 		const BOOL fills = [t fillFor:c pattern:&pattern bytes:&bytes];
-		const BOOL draws = !integerFormat(t.pixelFormat) && i < 4 && drawClears < 4;
+		const BOOL draws = i < 4 && drawClears < 4;
 
 		if (draws && (!fills || (bytes >= kDrawClearBytes && layers.count == 1))) {
+			clearLayers[drawClears] = layers;
 			clearAt[drawClears] = i, clearTo[drawClears++] = c;   // a draw once the pass is set up (below)
 			continue;
 		}
@@ -8604,17 +8665,26 @@ template <typename T> struct StepPool {
 		const MTLClearColor c = clearTo[k];
 		id<MTLRenderPipelineState> p = clearPipeline((RDNA4MTLDevice *)commandBuffer.device, t.pixelFormat, t.samples, clearAt[k]);
 		if (!p) {
-			[commandBuffer record:^NSError * {
-				[t clearTo:c];
-				[commandBuffer drewInto:t];
-				return nil;
-			}];
+			for (RDNA4MTLTexture *layer in clearLayers[k])
+				[commandBuffer record:^NSError * {
+					[layer clearTo:c];
+					[commandBuffer drewInto:layer];
+					return nil;
+				}];
 			continue;
 		}
 		const float colour[4] = { (float)c.red, (float)c.green, (float)c.blue, (float)c.alpha };
+		const double channels[4] = { c.red, c.green, c.blue, c.alpha };
+		uint32_t whole[4];   // an integer target's, signed or not, as its bits
+		for (int i = 0; i < 4; i++)
+			whole[i] = channels[i] < 0 ? (uint32_t)(int32_t)fmax(channels[i], INT32_MIN) : (uint32_t)fmin(channels[i], UINT32_MAX);
 		[self setRenderPipelineState:p];
-		[self setFragmentBytes:colour length:sizeof colour atIndex:0];
-		[self drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+		[self setFragmentBytes:integerFormat(t.pixelFormat) ? (const void *)whole : colour length:sizeof colour atIndex:0];
+		for (RDNA4MTLTexture *layer in clearLayers[k]) {   // (each layer of a layered pass; before, the first only)
+			_targets[clearAt[k]] = layer;
+			[self drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
+		}
+		_targets[clearAt[k]] = t;
 	}
 	if (drawClears) {   // as a new pass is: no pipeline, fragment buffer 0 unbound
 		_pipeline = nil;
@@ -8683,9 +8753,25 @@ template <typename T> struct StepPool {
 	for (NSUInteger i = 0; i < r.length; i++)
 		[self setFragmentSamplerState:s[i] atIndex:r.location + i];
 }
-// ponytail: the LOD clamps are the sampler's own, not these (Apple's GL-on-Metal renderer sets samplers so, 2026-11-21)
-- (void)setVertexSamplerState:(id<MTLSamplerState>)s lodMinClamp:(float)lo lodMaxClamp:(float)hi atIndex:(NSUInteger)i { [self setVertexSamplerState:s atIndex:i]; }
-- (void)setFragmentSamplerState:(id<MTLSamplerState>)s lodMinClamp:(float)lo lodMaxClamp:(float)hi atIndex:(NSUInteger)i { [self setFragmentSamplerState:s atIndex:i]; }
+// (Apple's GL-on-Metal renderer sets samplers so, 2026-11-21)
+- (void)setVertexSamplerState:(id<MTLSamplerState>)s lodMinClamp:(float)lo lodMaxClamp:(float)hi atIndex:(NSUInteger)i
+{
+	[self setVertexSamplerState:clampedSampler(s, lo, hi) atIndex:i];
+}
+- (void)setFragmentSamplerState:(id<MTLSamplerState>)s lodMinClamp:(float)lo lodMaxClamp:(float)hi atIndex:(NSUInteger)i
+{
+	[self setFragmentSamplerState:clampedSampler(s, lo, hi) atIndex:i];
+}
+- (void)setVertexSamplerStates:(const id<MTLSamplerState> __unsafe_unretained[])s lodMinClamps:(const float[])lo lodMaxClamps:(const float[])hi withRange:(NSRange)r
+{
+	for (NSUInteger i = 0; i < r.length; i++)
+		[self setVertexSamplerState:s[i] lodMinClamp:lo[i] lodMaxClamp:hi[i] atIndex:r.location + i];
+}
+- (void)setFragmentSamplerStates:(const id<MTLSamplerState> __unsafe_unretained[])s lodMinClamps:(const float[])lo lodMaxClamps:(const float[])hi withRange:(NSRange)r
+{
+	for (NSUInteger i = 0; i < r.length; i++)
+		[self setFragmentSamplerState:s[i] lodMinClamp:lo[i] lodMaxClamp:hi[i] atIndex:r.location + i];
+}
 
 - (void)drawIndexedPrimitives:(MTLPrimitiveType)type indexCount:(NSUInteger)count indexType:(MTLIndexType)indexType
                   indexBuffer:(id<MTLBuffer>)indexBuffer indexBufferOffset:(NSUInteger)offset instanceCount:(NSUInteger)instances
@@ -8786,7 +8872,7 @@ template <typename T> struct StepPool {
 - (void)bound:(RDNA4Draw *)d pipeline:(RDNA4MTLRenderPipeline *)p indices:(id<MTLBuffer>)ib offset:(NSUInteger)io type:(MTLIndexType)it
 {
 	uint32_t a, m;
-	if (![p positionFrom:&a matrix:&m] || !d->count || d->count > 256 || d->instances != 1)
+	if (![p positionFrom:&a matrix:&m] || !d->count || d->count > 256 || d->instances != 1 || !d->type)   // (a point reaches past its vertex)
 		return;
 	const uint32_t *rec = p.attributes + 4 * a, bi = rec[2] & 0xff, kind = rec[2] >> 8 & 15, comps = rec[2] >> 12 & 7;
 	if (kind || comps < 2 || comps > 4 || (rec[2] >> 16 & 0xff) != MTLVertexStepFunctionPerVertex || bi >= kTableBuffers)
@@ -8885,13 +8971,23 @@ template <typename T> struct StepPool {
 	[self bind:1 buffer:chunk offset:at index:index];
 }
 
-- (void)setViewport:(MTLViewport)viewport { _viewport = viewport; }
-- (void)setScissorRect:(MTLScissorRect)rect { _scissor = rect; }
-// ponytail: one viewport and scissor (the first of several: Maps passes one); no depth bias, depth clipped (Metal's default)
-- (void)setViewports:(const MTLViewport[])v count:(NSUInteger)n { if (n) _viewport = v[0]; }
-- (void)setScissorRects:(const MTLScissorRect[])r count:(NSUInteger)n { if (n) _scissor = r[0]; }
-- (void)setDepthBias:(float)bias slopeScale:(float)slope clamp:(float)clamp { }
-- (void)setDepthClipMode:(MTLDepthClipMode)mode { }
+- (void)setViewport:(MTLViewport)viewport { [self setViewports:&viewport count:1]; }
+- (void)setScissorRect:(MTLScissorRect)rect { [self setScissorRects:&rect count:1]; }
+// Several of them matter to a vertex shader that writes [[viewport_array_index]] only: such a draw runs once for each. Any other uses the first.
+- (void)setViewports:(const MTLViewport[])v count:(NSUInteger)n
+{
+	if (n)
+		_viewport = v[0];
+	_viewports.assign(v, v + (n > 1 ? MIN(n, (NSUInteger)16) : 0));
+}
+- (void)setScissorRects:(const MTLScissorRect[])r count:(NSUInteger)n
+{
+	if (n)
+		_scissor = r[0];
+	_scissors.assign(r, r + (n > 1 ? MIN(n, (NSUInteger)16) : 0));
+}
+- (void)setDepthBias:(float)bias slopeScale:(float)slope clamp:(float)clamp { _depthBias[0] = bias, _depthBias[1] = slope, _depthBias[2] = clamp; }
+- (void)setDepthClipMode:(MTLDepthClipMode)mode { _depthClamp = mode == MTLDepthClipModeClamp; }
 - (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)a
 {
 	_blendColour[0] = r, _blendColour[1] = g, _blendColour[2] = b, _blendColour[3] = a;
@@ -8908,9 +9004,9 @@ template <typename T> struct StepPool {
 	for (NSUInteger i = 0; i < r.length; i++)
 		[self bind:1 buffer:b[i] offset:o[i] index:r.location + i];
 }
-- (void)setCullMode:(MTLCullMode)mode { _cull = mode; }      // ponytail: of OpenGL's draws only; Metal's cull nothing (CA's quads face the viewer)
+- (void)setCullMode:(MTLCullMode)mode { _cull = mode; }
 - (void)setFrontFacingWinding:(MTLWinding)winding { _winding = winding; }
-- (void)setTriangleFillMode:(MTLTriangleFillMode)mode { }
+- (void)setTriangleFillMode:(MTLTriangleFillMode)mode { _lines = mode == MTLTriangleFillModeLines; }
 // AMD's Metal driver's private call, which Apple's GL-on-Metal renderer makes on AMD's device (see the device's className): GL's provoking
 // vertex, 1 the last (GL_LAST_VERTEX_CONVENTION, GL's default), 0 the first (Metal's).
 - (void)setProvokingVertexMode:(NSUInteger)mode { _provokingLast = mode == 1; }
@@ -8960,6 +9056,8 @@ template <typename T> struct StepPool {
 		d.depthRange[0] = (float)_viewport.znear, d.depthRange[1] = (float)_viewport.zfar;
 		d.openGLClip = _pipeline && _pipeline.openGLClip;
 		d.faceCull = (_cull == MTLCullModeFront ? 1 : _cull == MTLCullModeBack ? 2 : 0) | (_winding == MTLWindingClockwise ? 4 : 0);
+		d.lines = _lines, d.depthClamp = _depthClamp, d.depthUnorm16 = _depth.pixelFormat == MTLPixelFormatDepth16Unorm;
+		memcpy(d.depthBias, _depthBias, sizeof d.depthBias);
 		d.scissor[0] = (uint32_t)_scissor.x, d.scissor[1] = (uint32_t)_scissor.y;
 		d.scissor[2] = (uint32_t)_scissor.width, d.scissor[3] = (uint32_t)_scissor.height;
 		memcpy(d.blendColour, _blendColour, sizeof d.blendColour);
@@ -9088,9 +9186,14 @@ template <typename T> struct StepPool {
 		NSMutableArray<RDNA4MTLTexture *> *moreTargets = nil;
 		// (a layered draw: once a layer, into that layer of each attachment; ponytail: the depth attachment's layer 0 for all)
 		const NSUInteger layers = pipeline && (pipelineVs[7] >> 18 & 1) && _layered[d.attachment] ? _layerCount : 0;
-		NSMutableArray *layerOf = layers ? [NSMutableArray arrayWithCapacity:8] : nil;   // {texture, level} of each attachment, or NSNull
+		// (a draw that picks its viewport: once a viewport. ponytail: primitives of different viewports that overlap blend by viewport, not in their order)
+		std::vector<MTLViewport> viewports;
+		std::vector<MTLScissorRect> scissors;
+		if (pipeline && (pipelineVs[7] >> 29 & 1))
+			viewports = _viewports, scissors = _scissors;
+		NSMutableArray *layerOf = layers ? [NSMutableArray arrayWithCapacity:8] : nil;   // {texture, level, first slice} of each attachment, or NSNull
 		for (uint32_t k = 0; layers && k < 8; k++)
-			[layerOf addObject:_layered[k] ? @[ _layered[k], @(_layeredLevel[k]) ] : (id)[NSNull null]];
+			[layerOf addObject:_layered[k] ? @[ _layered[k], @(_layeredLevel[k]), @(_layerBase[k]) ] : (id)[NSNull null]];
 		for (uint32_t k = d.attachment + 1; k < 8; k++)
 			if ((writes >> k & 1) && [pipeline blendOf:k][9] && _targets[k]) {
 				[more ?: (more = [NSMutableArray array]) addObject:@(k)];
@@ -9103,7 +9206,9 @@ template <typename T> struct StepPool {
 			[_commandBuffer hold:target];
 		}
 		memcpy(d.covered, d.scissor, sizeof d.covered);
-		if (pipeline)
+		if (!viewports.empty())   // (their union: anywhere)
+			d.covered[0] = d.covered[1] = 0, d.covered[2] = (uint32_t)target.width, d.covered[3] = (uint32_t)target.height;
+		else if (pipeline)
 			[self bound:&d pipeline:pipeline indices:indexBuffer offset:indexOffset type:indexType];
 		d.levelT = step->levels.empty() ? NULL : step->levels.data();
 		d.handles = (const uint64_t *)handles.bytes;
@@ -9312,10 +9417,22 @@ template <typename T> struct StepPool {
 			// attachment k's texture for layer l of a layered draw, else `plain`
 			auto layerTarget = [&](uint32_t k, NSUInteger l, RDNA4MTLTexture *plain) -> RDNA4MTLTexture * {
 				NSArray *of = layerOf ? layerOf[k] : nil;
-				return [of isKindOfClass:[NSArray class]] ? [(RDNA4MTLTexture *)of[0] level:[of[1] unsignedIntegerValue] slice:l] : plain;
+				return [of isKindOfClass:[NSArray class]] ? [(RDNA4MTLTexture *)of[0] level:[of[1] unsignedIntegerValue] slice:[of[2] unsignedIntegerValue] + l] : plain;
 			};
-			for (NSUInteger l = 0; l < MAX(layers, (NSUInteger)1) && !why; l++) {
+			const NSUInteger runs = MAX(layers, (NSUInteger)1);
+			for (NSUInteger run = 0; run < runs * MAX(viewports.size(), (size_t)1) && !why; run++) {
+				const NSUInteger l = run % runs, v = run / runs;
 				dd.layer = layers ? (uint32_t)l + 1 : 0;
+				if (!viewports.empty()) {
+					dd.viewportIndex = (uint32_t)v + 1;
+					dd.viewport[0] = (float)viewports[v].originX, dd.viewport[1] = (float)viewports[v].originY;
+					dd.viewport[2] = (float)viewports[v].width, dd.viewport[3] = (float)viewports[v].height;
+					dd.depthRange[0] = (float)viewports[v].znear, dd.depthRange[1] = (float)viewports[v].zfar;
+					if (v < scissors.size()) {
+						dd.scissor[0] = (uint32_t)scissors[v].x, dd.scissor[1] = (uint32_t)scissors[v].y;
+						dd.scissor[2] = (uint32_t)scissors[v].width, dd.scissor[3] = (uint32_t)scissors[v].height;
+					}
+				}
 				RDNA4MTLTexture *into = layerTarget(dd.attachment, l, target);
 				// (diagnostic, RDNA4_SURFSEQ=<height>) when a draw samples which IOSurface of that height: a window's frames as WindowServer
 				// composes them, a frame shown twice where one surface follows itself (bench/surfstat.sh)
@@ -14519,6 +14636,14 @@ enum { kCopyLayouts = 2 * kSlots };
 	// sample positions of a quad's four pixels (radeonsi's si_state_msaa.c), PA_SC_SAMPLE_PROPERTIES.MAX_SAMPLE_DIST (RADV's).
 	static const uint32_t kLocs[3] = { 0, 0x0000cc44u, 0x622ae6aeu }, kCentroid[3] = { 0, 0x10101010u, 0x32103210u }, kMaxDist[3] = { 0, 4, 6 };
 	const uint32_t logSamples = t.samples == 4 ? 2 : t.samples == 2 ? 1 : 0;
+	// PA_SU_SC_MODE_CNTL: the culled faces and the winding; as lines POLY_MODE with both sides' PTYPE lines, else triangles; both sides'
+	// POLY_OFFSET_ENABLE for a depth bias (RADV's radv_emit_raster_state); PROVOKING_VTX_LAST
+	const BOOL depthBias = d->depthGpu && (d->depthBias[0] != 0 || d->depthBias[1] != 0);
+	const uint32_t rasterMode = d->faceCull | (d->lines ? 1u << 3 | 1u << 5 | 1u << 8 : 2u << 5 | 2u << 8) | (depthBias ? 3u << 11 : 0) |
+	                            (d->provokingLast ? 1u << 19 : 0);
+	// PA_CL_CLIP_CNTL: DX_LINEAR_ATTR_CLIP_ENA, DX_CLIP_SPACE_DEF (Metal's depth 0..w, OpenGL's -w..w; without a depth attachment too),
+	// ZCLIP_NEAR_DISABLE and ZCLIP_FAR_DISABLE where depths are clamped (to PA_SC_VPORT_ZMIN_0 and ZMAX_0, by the depth block)
+	const uint32_t clipMode = 1u << 24 | (d->openGLClip ? 0 : 1u << 19) | (d->depthClamp ? 3u << 26 : 0);
 	const struct { uint32_t opcode, reg, value; } patch[] = {
 		// SPI_SHADER_PGM_RSRC1, RSRC2 of the GS and PS; RSRC2's USER_SGPR: 4 for the vertex stage (and ES_VGPR_COMP_CNT 1: InstanceID
 		// in v4), 2 for the fragment stage (air2amdgpu.cpp)
@@ -14533,7 +14658,7 @@ enum { kCopyLayouts = 2 * kSlots };
 		{ 0x69, 0x111, floatBits(-v[3] / 2) }, { 0x69, 0x112, floatBits(v[1] + v[3] / 2) },   // YSCALE (Metal's y up), YOFFSET
 		{ 0x79, 0x242, kPrimitive[d->type][0] }, { 0x79, 0x266, kPrimitive[d->type][1] },     // VGT_PRIMITIVE_TYPE, VGT_GS_OUT_PRIM_TYPE
 		{ 0x76, 0x31, outs ? (outs - 1) | ins << 11 : 0x400u },          // SPI_SHADER_GS_OUT_CONFIG_PS
-		{ 0x69, 0x207, 0x00000240u | (d->openGLClip ? d->faceCull : 4u) | (d->provokingLast ? 1u << 19 : 0) },   // PA_SU_SC_MODE_CNTL: clockwise front, or an OpenGL draw's winding and culled faces; PROVOKING_VTX_LAST
+		{ 0x69, 0x207, rasterMode }, { 0x69, 0x204, clipMode },          // PA_SU_SC_MODE_CNTL, PA_CL_CLIP_CNTL
 		{ 0x69, 0x1e0, blend[2] ? first.control : 0 },                   // CB_BLEND0_CONTROL
 		{ 0x69, 0x1d8, dualSource ? 0u : blend[2] ? first.opt : 0x06000600u },   // SX_MRT0_BLEND_OPT: else BLEND_DISABLED; NONE for dual source
 		{ 0x69, 0x216, dualSource ? 0x00cc0011u : 0x00cc0010u },         // CB_COLOR_CONTROL: ROP3 copy, MODE normal; DISABLE_DUAL_QUAD
@@ -14577,6 +14702,7 @@ enum { kCopyLayouts = 2 * kSlots };
 	((uint32_t *)misc)[(0x800 + RDNA4_MTLC_TABLE_ATTACHMENT) / 4] = d->attachment;
 	((uint32_t *)misc)[(0x800 + RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE) / 4] = p.alphaToCoverage;
 	((uint32_t *)misc)[(0x400 + RDNA4_MTLC_TABLE_LAYER) / 4] = d->layer;
+	((uint32_t *)misc)[(0x400 + RDNA4_MTLC_TABLE_VIEWPORT) / 4] = d->viewportIndex;
 	// the target as an image, for shaders that read it (framebuffer fetch: RDNA4_MTLC_TABLE_FRAMEBUFFER). ponytail: a pixel the same draw
 	// covers twice reads its first write, not the value from before the draw (the PV host's reads a staged copy).
 	[t descriptor:(uint32_t *)((uint8_t *)misc + 0x800 + RDNA4_MTLC_TABLE_FRAMEBUFFER)];
@@ -14633,7 +14759,12 @@ enum { kCopyLayouts = 2 * kSlots };
 		const float zn = d->depthRange[0], zf = d->depthRange[1], from = gl ? 2 * zn - zf : zn;
 		PUT(0xc0026900u), PUT(0x113), PUT(floatBits(zf - zn)), PUT(floatBits(zn));   // PA_CL_VPORT_ZSCALE, ZOFFSET
 		PUT(0xc0026900u), PUT(0x115), PUT(floatBits(fminf(from, zf))), PUT(floatBits(fmaxf(from, zf)));   // PA_SC_VPORT_ZMIN_0, ZMAX_0
-		PUT(0xc0016900u), PUT(0x204), PUT(1u << 24 | (gl ? 0 : 1u << 19));   // PA_CL_CLIP_CNTL: DX_LINEAR_ATTR_CLIP_ENA, DX_CLIP_SPACE_DEF
+	}
+	if (depthBias) {   // PA_SU_POLY_OFFSET_DB_FMT_CNTL, CLAMP, FRONT_SCALE, FRONT_OFFSET, BACK_SCALE, BACK_OFFSET (RADV's radv_emit_depth_bias): the
+		// slope times 16; the unit 2^-16 for Depth16Unorm, else that of the depth's float (NEG_NUM_DB_BITS -23, DB_IS_FLOAT_FMT)
+		const uint32_t scale = floatBits(d->depthBias[1] * 16), offset = floatBits(d->depthBias[0]);
+		PUT(0xc0066900u), PUT(0x2de), PUT(d->depthUnorm16 ? 0xf0u : 0x1e9u), PUT(floatBits(d->depthBias[2]));
+		PUT(scale), PUT(offset), PUT(scale), PUT(offset);
 	}
 	PUT(0xc0046900u), PUT(0x105);   // CB_BLEND_RED .. ALPHA
 	for (int i = 0; i < 4; i++)
@@ -14642,6 +14773,15 @@ enum { kCopyLayouts = 2 * kSlots };
 		PUT(0xc0006900u | ins << 16), PUT(0x199);
 		for (uint32_t k = 0; k < ins; k++)
 			PUT(p.inputCntl[k]);
+	}
+	// A vertex shader that exports [[point_size]] (pos1.x): SPI_SHADER_POS_FORMAT with pos1 whatever is drawn; for points PA_CL_VS_OUT_CNTL
+	// VS_OUT_MISC_VEC_ENA and USE_VTX_POINT_SIZE (its other bits as the stream's) and PA_SU_POINT_MINMAX open (halves in 1/16 pixels). A point
+	// of a shader without one is the stream's one pixel.
+	if (vs[7] >> 30 & 1) {
+		PUT(0xc0016900u), PUT(0x193), PUT(0x44);
+		PUT(0xc0016900u), PUT(0x206), PUT(0x60000000u | 1u << 21 | (d->type ? 0 : 1u << 16));
+		if (!d->type)
+			PUT(0xc0016900u), PUT(0x281), PUT(0x40000000u);
 	}
 	PUT(0xc0016900u), PUT(0x191), PUT(p.sprite ? 0x86bu : 0x869u);   // SPI_INTERP_CONTROL_0
 	const uint32_t seqState = m;   // the state above, the dynamic part below (the tables' addresses, the draw)
