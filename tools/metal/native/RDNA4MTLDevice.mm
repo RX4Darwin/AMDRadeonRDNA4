@@ -444,6 +444,7 @@ struct HeapPlace { __unsafe_unretained RDNA4MTLHeap *heap; uint64_t offset; rdna
 - (void)flushDirtyVramSync;
 - (void)markGpuDirty;
 - (BOOL)consumeGpuDirty;
+- (void)reachable;                             // it is in a residency set: kernels may write it unannounced (consumeGpuDirty)
 - (void)ensureImported;
 // A copy in VRAM of a host buffer the card reads again and again (a model's weights), kept while nothing writes the buffer: see cardCopy:.
 @property (readonly) uint64_t writesEncoded;   // (encoding) grows with every write of the card's encoded so far that could be to it
@@ -1486,7 +1487,7 @@ static void cardWroteHost(const void *at, uint64_t bytes)
 	BOOL _syncHostFailed;
 	uint64_t _dirtyLo, _dirtyHi;
 	std::atomic<bool> _hasDirty;
-	std::atomic<bool> _gpuDirty;
+	std::atomic<bool> _gpuDirty, _reachable;
 	BOOL _inDirtyList;
 	BOOL _stageChunk;
 	uint64_t _l2UsedGen;
@@ -2109,7 +2110,8 @@ static NSUInteger cardCopiesDrop(void)
 	RTRACE(16, @"a copy on the card of %lu bytes of host memory (%.1f MB of copies)", (unsigned long)_length, gCardBytes.load() / 1e6);
 	return card;
 }
-- (BOOL)consumeGpuDirty { return _gpuDirty.exchange(false, std::memory_order_acq_rel); }
+- (BOOL)consumeGpuDirty { return _gpuDirty.exchange(false, std::memory_order_acq_rel) || _reachable.load(std::memory_order_acquire); }
+- (void)reachable { _reachable.store(true, std::memory_order_release); }
 - (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { return MTLPurgeableStateNonVolatile; }
 
 RDNA4_ANSWER_MISSING
@@ -8138,12 +8140,19 @@ RDNA4_ANSWER_MISSING
 
 typedef NSError * (^RDNA4Op)(void);   // a recorded step: the work queue runs them in order and stops at the first error
 
+API_AVAILABLE(macos(15.0)) @interface RDNA4MTLResidencySet : NSObject <MTLResidencySet>
+- (instancetype)initWithDevice:(id<MTLDevice>)device label:(NSString *)label;
+- (id)inUse;   // (a command buffer's commit) what keeps the allocations a later commit takes out of it, for as long as it is held
+- (void)addSurfacesTo:(NSMutableArray<RDNA4MTLTexture *> * __strong *)surfaces;   // its committed textures over IOSurfaces
+@end
+
 @interface RDNA4MTLCommandQueue : NSObject <MTLCommandQueue>
 @property (readonly) dispatch_queue_t handlers;   // where its command buffers' handlers run: the app's (setCompletionQueue:) or its own
 @property (readonly) dispatch_queue_t gate;       // its command buffers on their way to the work queue, in order (events waited for there)
 - (void)reserve:(id)commandBuffer;     // enqueue: its place in the queue's order
 - (void)releaseSlot;                   // a command buffer that had one of the queue's limited places completed, or went uncommitted
 - (void)committed:(id)commandBuffer;   // commit: it and the committed ones after it go to the work queue, in enqueue order
+- (NSArray *)residencySets;   // (RDNA4MTLResidencySet) those added to it, nil: none
 @end
 
 // A recorded dispatch's kernargs (a buffer address per index, then the sizes and the texture table's address) and grid, as DrawStep.
@@ -8176,6 +8185,7 @@ struct DispatchStep {
 - (NSArray<RDNA4MTLTexture *> *)refreshShadows:(NSArray<RDNA4MTLTexture *> *)shadowed;
 - (BOOL)refreshLate:(NSArray<RDNA4MTLTexture *> *)late;   // those, when the step runs (work queue), once a command buffer each; YES if any copied
 - (void)uses:(id<MTLResource>)resource;   // (encoding) a texture or buffer of this device it reads or writes (resourceIdle)
+- (NSMutableArray<RDNA4MTLTexture *> *)residentSurfaces;   // (encoding) the IOSurface textures of its and its queue's residency sets, nil: none
 - (void)mayWrite:(id)resource;   // (encoding) the card may write this buffer or texture; nil: any buffer (cardCopy:)
 - (void)writesTo:(id<MTLTexture>)texture;   // (encoding) it may write `texture`: commitAndWaitUntilSubmitted waits if an IOSurface's
 - (void)drewInto:(RDNA4MTLTexture *)target;   // (work queue) a shadowed IOSurface's copy drawn: written back to it at the end
@@ -8818,6 +8828,7 @@ static std::shared_ptr<NSRange> indirectRange(RDNA4MTLCommandBuffer *cb, id<MTLI
 		_commandBuffer = commandBuffer;
 		_dispatchType = type;
 		_tableDirty = YES;
+		_used = [commandBuffer residentSurfaces];   // (as if useResource: named them)
 	}
 	return self;
 }
@@ -12514,6 +12525,7 @@ static void letGoLater(NSMutableArray<RDNA4Op> *__strong &ops)
 	__unsafe_unretained id _usedRecent[64];   // (uses:) the same, marked as used by this command buffer
 	__unsafe_unretained id _holdRecent[64];   // (hold:) what it took last, by pointer: set once taken, so a match is in _holds
 	id<MTLBuffer> _chunk;   // set*Bytes data (stage:)
+	NSMutableArray *_residencySets;   // (useResidencySet:)
 	uint8_t *_chunkCpu;     // its contents (-contents retains and autoreleases the buffer: a set*Bytes call each)
 	NSUInteger _chunkUsed;
 	NSMutableArray<RDNA4MTLBuffer *> *_stagedChunks;
@@ -12609,6 +12621,7 @@ static void letGoLater(NSMutableArray<RDNA4Op> *__strong &ops)
 		CFRelease(holds);
 	_chunk = nil, _chunkCpu = NULL, _chunkUsed = 0;
 	_stagedChunks = nil;
+	_residencySets = nil;
 	_refreshed = nil, _refreshedLate = nil;
 	_stagedVramCopies.clear();
 	_stagedVramError = nil;
@@ -13179,6 +13192,33 @@ static int64_t earlyBacklog(void)
 
 // The work queue runs the steps in order: a draw is submitted behind the draws before it; anything else (a dispatch, a CPU clear, copy or
 // build) first waits for them. The command buffer completes once its last draw has, then presents its drawables.
+- (void)useResidencySet:(id<MTLResidencySet>)set API_AVAILABLE(macos(15.0))
+{
+	if (![(id)set isKindOfClass:[RDNA4MTLResidencySet class]] || [_residencySets containsObject:set])
+		return;
+	[self hold:set];
+	[_residencySets ?: (_residencySets = [NSMutableArray array]) addObject:(RDNA4MTLResidencySet *)set];
+}
+- (void)useResidencySets:(const id<MTLResidencySet> __unsafe_unretained[])sets count:(NSUInteger)count API_AVAILABLE(macos(15.0))
+{
+	for (NSUInteger i = 0; i < count; i++)
+		[self useResidencySet:sets[i]];
+}
+// Not in WindowServer: every dispatch of its queues would copy its surfaces in and out. ponytail: a set given to the command buffer after
+// the encoder was made, or committed after, is not looked at.
+- (NSMutableArray<RDNA4MTLTexture *> *)residentSurfaces
+{
+	NSMutableArray<RDNA4MTLTexture *> *surfaces = nil;
+	if (@available(macOS 15.0, *)) {
+		if (isWindowServer())
+			return nil;
+		for (RDNA4MTLResidencySet *set in _residencySets)
+			[set addSurfacesTo:&surfaces];
+		for (RDNA4MTLResidencySet *set in [_queue residencySets])
+			[set addSurfacesTo:&surfaces];
+	}
+	return surfaces;
+}
 - (void)commitAndHold { [self commit]; }   // (Apple's GL-on-Metal renderer: committed as any other)
 - (void)commit
 {
@@ -13195,6 +13235,13 @@ static int64_t earlyBacklog(void)
 	struct sigaction now;
 	if (gAbortStack && !sigaction(SIGABRT, NULL, &now) && now.sa_handler != abortStack)
 		signal(SIGABRT, abortStack);
+	if (@available(macOS 15.0, *)) {
+		// its and its queue's residency sets, and with them what is in them, until it has run
+		for (RDNA4MTLResidencySet *set in _residencySets)
+			[self hold:[set inUse]];
+		for (RDNA4MTLResidencySet *set in [_queue residencySets])
+			[self hold:set], [self hold:[set inUse]];
+	}
 	[self enqueue];
 	_committedUs = nowUs();
 	statAdd(kStatEncodeUs, _committedUs - _createdUs);
@@ -13501,6 +13548,42 @@ RDNA4_ANSWER_MISSING
 	NSMutableArray *_order;   // enqueued, not yet submitted, in enqueue order
 	dispatch_semaphore_t _slots;   // Metal's places for uncompleted command buffers (nil: no limit)
 	std::atomic<bool> _unlimited;  // a wait for one gave up
+	std::mutex _setsLock;
+	NSArray *_sets;   // (addResidencySet:) replaced, never changed
+}
+
+- (NSArray *)residencySets
+{
+	std::lock_guard<std::mutex> hold(_setsLock);
+	return _sets;
+}
+- (void)addResidencySets:(const id<MTLResidencySet> __unsafe_unretained[])sets count:(NSUInteger)count API_AVAILABLE(macos(15.0))
+{
+	std::lock_guard<std::mutex> hold(_setsLock);
+	NSMutableArray *all = [NSMutableArray arrayWithArray:_sets ?: @[]];
+	for (NSUInteger i = 0; i < count; i++)
+		if ([(id)sets[i] isKindOfClass:[RDNA4MTLResidencySet class]] && ![all containsObject:sets[i]])
+			[all addObject:sets[i]];
+	_sets = all.count ? [all copy] : nil;
+}
+- (void)removeResidencySets:(const id<MTLResidencySet> __unsafe_unretained[])sets count:(NSUInteger)count API_AVAILABLE(macos(15.0))
+{
+	std::lock_guard<std::mutex> hold(_setsLock);
+	NSMutableArray *left = [NSMutableArray arrayWithArray:_sets ?: @[]];
+	for (NSUInteger i = 0; i < count; i++)
+		if (sets[i])
+			[left removeObjectIdenticalTo:sets[i]];
+	_sets = left.count ? [left copy] : nil;
+}
+- (void)addResidencySet:(id<MTLResidencySet>)set API_AVAILABLE(macos(15.0))
+{
+	const id<MTLResidencySet> __unsafe_unretained one[] = { set };
+	[self addResidencySets:one count:1];
+}
+- (void)removeResidencySet:(id<MTLResidencySet>)set API_AVAILABLE(macos(15.0))
+{
+	const id<MTLResidencySet> __unsafe_unretained one[] = { set };
+	[self removeResidencySets:one count:1];
 }
 
 // Metal limits a queue's uncompleted command buffers, 64 unless asked otherwise: commandBuffer waits for one to complete. Without that a
@@ -13692,58 +13775,158 @@ enum { kArgsStep = 256, kArgsBytes = 1 << 20 };   // (whole L2 lines of 128 byte
 - (id<MTLDevice>)device { return _device; }
 @end
 
-// A residency set: our allocations are always resident (nothing of a process's is paged out), so a set only keeps what is in it, for
-// what it is asked (MLX makes one for every allocation, and would not start without one, 2026-12-21). Queues' and command buffers' residency
-// calls are answered by RDNA4_ANSWER_MISSING (nothing).
-API_AVAILABLE(macos(15.0)) @interface RDNA4MTLResidencySet : NSObject <MTLResidencySet>
-- (instancetype)initWithDevice:(id<MTLDevice>)device label:(NSString *)label;
+// What a set's commits took out of it, for the command buffers committed before (RDNA4MTLResidencySet's inUse), each keeping its own and the
+// later ones.
+@interface RDNA4ResidencyUse : NSObject {
+@public
+	NSMutableArray *_removed;
+	RDNA4ResidencyUse *_next;
+}
+@end
+@implementation RDNA4ResidencyUse
 @end
 
+// A residency set. Memory here is mapped for the card from when it is made until it goes: the kext evicts nothing and pages nothing out, a
+// buffer or texture is reached through its address or handle with or without useResource:, useHeap: or a set, and memory that does not fit is
+// refused when it is asked for. So requestResidency and endResidency have nothing to do, and a queue or command buffer needs its sets only
+// for these:
+// - a set keeps what is in it, from add until the commit after its remove (Metal's: what is added or removed counts at the next commit, though
+//   allAllocations, allocationCount and containsAllocation: tell at once; allocatedSize is the last commit's);
+// - a command buffer keeps its sets' committed allocations until it has run: an app that uses sets has no useResource: calls and may let go
+//   of a resource the card still reads;
+// - this driver copies some memory between the card and the Mac, and is told by useResource: what a kernel reaches through a pointer: managed
+//   buffers (reachable) and textures over IOSurfaces (addSurfacesTo:) of a set count as told.
+// MLX makes one for every allocation and commits each, and would not start without one (2026-12-21): a commit costs what changed, not the set.
 @implementation RDNA4MTLResidencySet {
 	id<MTLDevice> __weak _device;
 	NSString *_label;
-	NSHashTable<id<MTLAllocation>> *_allocations;   // (strong: Metal's set keeps what is added until it is removed)
+	NSHashTable *_current;                 // what is in it, committed or not
+	NSMapTable<id, NSNumber *> *_committed;   // what was at the last commit: its bytes then
+	NSHashTable *_changed;                 // added or removed since
+	NSMutableArray<RDNA4MTLTexture *> *_surfaces;   // the committed textures over IOSurfaces
+	uint64_t _bytes;
+	RDNA4ResidencyUse * __weak _use;       // the latest command buffers' (inUse), while one is on its way
 }
 - (instancetype)initWithDevice:(id<MTLDevice>)device label:(NSString *)label
 {
-	if ((self = [super init]))
-		_device = device, _label = [label copy], _allocations = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory];
+	if ((self = [super init])) {
+		const NSPointerFunctionsOptions identity = NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality;
+		_device = device, _label = [label copy];
+		_current = [NSHashTable hashTableWithOptions:identity], _changed = [NSHashTable hashTableWithOptions:identity];
+		_committed = [NSMapTable mapTableWithKeyOptions:identity valueOptions:NSPointerFunctionsStrongMemory];
+	}
 	return self;
 }
 - (id<MTLDevice>)device { return _device; }
 - (NSString *)label { return _label; }
-- (uint64_t)allocatedSize
-{
-	@synchronized(self) {
-		uint64_t bytes = 0;
-		for (id<MTLAllocation> a in _allocations)
-			bytes += a.allocatedSize;
-		return bytes;
-	}
-}
+- (uint64_t)allocatedSize { @synchronized(self) { return _bytes; } }
 - (void)requestResidency {}
 - (void)endResidency {}
-- (void)commit {}
-- (void)addAllocation:(id<MTLAllocation>)allocation { @synchronized(self) { [_allocations addObject:allocation]; } }
-- (void)addAllocations:(const id<MTLAllocation> _Nonnull[])allocations count:(NSUInteger)count
+- (void)commit
 {
+	NSMutableArray *removed = nil;   // (let go of after the lock)
 	@synchronized(self) {
-		for (NSUInteger i = 0; i < count; i++)
-			[_allocations addObject:allocations[i]];
+		for (id a in _changed) {
+			NSNumber *was = [_committed objectForKey:a];
+			const BOOL surface = [a isKindOfClass:[RDNA4MTLTexture class]] && !((RDNA4MTLTexture *)a).isDepth &&
+			                     (((RDNA4MTLTexture *)a).shadowed || ((RDNA4MTLTexture *)a).onSurface);
+			if ([_current containsObject:a]) {
+				if (was)   // (removed and added again)
+					continue;
+				const uint64_t bytes = [a respondsToSelector:@selector(allocatedSize)] ? [(id<MTLAllocation>)a allocatedSize] : 0;
+				[_committed setObject:@(bytes) forKey:a];
+				_bytes += bytes;
+				if (surface)
+					[_surfaces ?: (_surfaces = [NSMutableArray array]) addObject:a];
+			} else if (was) {
+				_bytes -= was.unsignedLongLongValue;
+				[removed ?: (removed = [NSMutableArray array]) addObject:a];
+				[_committed removeObjectForKey:a];
+				if (surface)
+					[_surfaces removeObjectIdenticalTo:a];
+			}
+		}
+		[_changed removeAllObjects];
+		RDNA4ResidencyUse *use = removed ? _use : nil;
+		if (use)
+			[use->_removed ?: (use->_removed = [NSMutableArray array]) addObjectsFromArray:removed];
 	}
 }
-- (void)removeAllocation:(id<MTLAllocation>)allocation { @synchronized(self) { [_allocations removeObject:allocation]; } }
-- (void)removeAllocations:(const id<MTLAllocation> _Nonnull[])allocations count:(NSUInteger)count
+- (id)inUse
 {
 	@synchronized(self) {
-		for (NSUInteger i = 0; i < count; i++)
-			[_allocations removeObject:allocations[i]];
+		RDNA4ResidencyUse *use = _use;
+		if (!use || use->_removed) {   // (what was taken out before is not this one's to keep)
+			RDNA4ResidencyUse *next = [RDNA4ResidencyUse new];
+			if (use)
+				use->_next = next;
+			_use = use = next;
+		}
+		return use;
 	}
 }
-- (void)removeAllAllocations { @synchronized(self) { [_allocations removeAllObjects]; } }
-- (BOOL)containsAllocation:(id<MTLAllocation>)allocation { @synchronized(self) { return [_allocations containsObject:allocation]; } }
-- (NSArray<id<MTLAllocation>> *)allAllocations { @synchronized(self) { return _allocations.allObjects; } }
-- (NSUInteger)allocationCount { @synchronized(self) { return _allocations.count; } }
+- (void)addSurfacesTo:(NSMutableArray<RDNA4MTLTexture *> * __strong *)surfaces
+{
+	@synchronized(self) {
+		for (RDNA4MTLTexture *t in _surfaces)
+			if (![*surfaces containsObject:t])
+				[*surfaces ?: (*surfaces = [NSMutableArray array]) addObject:t];
+	}
+}
+- (void)addAllocations:(const id<MTLAllocation> __unsafe_unretained[])allocations count:(NSUInteger)count
+{
+	@synchronized(self) {
+		for (NSUInteger i = 0; i < count; i++) {
+			id a = allocations[i];
+			if (!a || [_current containsObject:a])
+				continue;
+			[_current addObject:a];
+			[_changed addObject:a];
+			[[a isKindOfClass:[RDNA4MTLBuffer class]] ? a : [a isKindOfClass:[RDNA4MTLTexture class]] ? ((RDNA4MTLTexture *)a).memory : nil reachable];
+		}
+	}
+}
+- (void)removeAllocations:(const id<MTLAllocation> __unsafe_unretained[])allocations count:(NSUInteger)count
+{
+	NSMutableArray *gone = [NSMutableArray array];   // (the last reference may go: after the lock)
+	@synchronized(self) {
+		for (NSUInteger i = 0; i < count; i++)
+			if (allocations[i] && [_current containsObject:allocations[i]])
+				[self take:allocations[i] into:gone];
+	}
+}
+// (locked) Out of what is in it; kept until the next commit if the last one had it
+- (void)take:(id)a into:(NSMutableArray *)gone
+{
+	[gone addObject:a];
+	[_current removeObject:a];
+	if ([_committed objectForKey:a])
+		[_changed addObject:a];
+	else
+		[_changed removeObject:a];
+}
+- (void)addAllocation:(id<MTLAllocation>)allocation
+{
+	const id<MTLAllocation> __unsafe_unretained one[] = { allocation };
+	[self addAllocations:one count:1];
+}
+- (void)removeAllocation:(id<MTLAllocation>)allocation
+{
+	const id<MTLAllocation> __unsafe_unretained one[] = { allocation };
+	[self removeAllocations:one count:1];
+}
+- (void)removeAllAllocations
+{
+	NSMutableArray *gone = [NSMutableArray array];
+	@synchronized(self) {
+		for (id a in _current.allObjects)
+			[self take:a into:gone];
+	}
+}
+- (BOOL)containsAllocation:(id<MTLAllocation>)allocation { @synchronized(self) { return allocation && [_current containsObject:allocation]; } }
+- (NSArray<id<MTLAllocation>> *)allAllocations { @synchronized(self) { return _current.allObjects; } }
+- (NSUInteger)allocationCount { @synchronized(self) { return _current.count; } }
+RDNA4_ANSWER_MISSING
 @end
 
 // GL windows without the kernel's accelerator surfaces (2026-11-21). On Tahoe a GL window's surface lives in the app's own SkyLight
@@ -18017,6 +18200,7 @@ struct HeapChunk { rdna4_buffer_t buf; void *cpu; uint64_t base; bool vram = fal
 	return (NSUInteger)MIN(_taken, (uint64_t)_size);
 }
 - (NSUInteger)currentAllocatedSize { return _size; }
+- (NSUInteger)allocatedSize { return _size; }   // (MTLAllocation: what a residency set counts)
 - (NSUInteger)protectionOptions { return 0; }
 - (NSUInteger)maxAvailableSizeWithAlignment:(NSUInteger)alignment   // (every piece starts on a page)
 {
