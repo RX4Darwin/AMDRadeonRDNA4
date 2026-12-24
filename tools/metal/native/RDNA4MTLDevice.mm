@@ -9624,7 +9624,7 @@ static void tileRun(RDNA4MTLCommandBuffer *cb, NSString *name, RDNA4MTLTexture *
 	[e setBuffer:buffer offset:offset atIndex:0];
 	[e setBytes:&c length:sizeof c atIndex:1];
 	[e dispatchThreadgroups:MTLSizeMake((c.size[0] + 7) / 8, (c.size[1] + 7) / 8, 1) threadsPerThreadgroup:MTLSizeMake(8, 8, 1)];
-	[e endEncoding];
+	// (no endEncoding: a serial encoder has nothing left to do there but the end timestamps, which are those of the app's open encoder)
 }
 
 static void tileFill(RDNA4MTLCommandBuffer *cb, RDNA4MTLTexture *t, BOOL stencil, uint32_t value)
