@@ -5,6 +5,13 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.5.11 (on `next`, no number yet)
 
+- **Indirect command buffers** (#154, by @shaderforge): draws and dispatches encoded by the CPU, with the range read from a buffer the card
+  may write. Commands encoded by a shader are still refused.
+- **3D textures with mip levels** (#155, by @shaderforge), planes of a 3D texture as render targets, and BC textures viewed as RG32Uint or
+  RGBA16Uint, a texel a block.
+- **Occlusion queries count** (#156, by @shaderforge): visibility results are the samples the draws passed. They always said "visible" before.
+- **Raster order groups** (#157, by @shaderforge) for buffers and textures: overlapping fragments take turns. Writes to memory by a fragment
+  shader are no longer made twice along the edge between two triangles.
 - **Mipmaps are made on the card for every format, as Apple's drivers make them.** Only the formats of four bytes a pixel were, and those
   as if each held four 8-bit channels. Now each level is a linear sample of the one before: sRGB colours average in linear light, textures
   of odd sizes no longer drop their last row and column, and arrays and cubes have their levels made on the card too. 2048x2048 on an
