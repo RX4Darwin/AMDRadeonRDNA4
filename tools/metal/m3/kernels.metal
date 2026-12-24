@@ -115,6 +115,12 @@ kernel void rdna4_mip_planes(device const uint *src [[buffer(0)]], device uint *
     dst[p.y * dstPitch + p.x] = (even & mask) | ((odd & mask) << 8);
 }
 
+// fill: the pattern, and how many uint4s
+kernel void rdna4_fill(device uint4 *dst [[buffer(0)]], constant uint2 &fill [[buffer(1)]], uint p [[thread_position_in_grid]]) {
+	if (p < fill.y)
+		dst[p] = fill.x;
+}
+
 kernel void rdna4_copy_plane(device const uint4 *src [[buffer(0)]], device uint4 *dst [[buffer(1)]],
                              constant uint *layout [[buffer(2)]], uint2 p [[thread_position_in_grid]])
 {

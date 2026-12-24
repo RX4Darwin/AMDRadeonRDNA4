@@ -16,6 +16,12 @@ otherwise). The newest version is on top. How versions and branches work is in `
   read that before the kernel had finished, where the buffer was in the Mac's memory. While they may still be written, the card now reads
   the arguments itself, in order and without the CPU waiting (`RDNA4_CARDARGS=0`: the CPU waits and reads them, 2 % slower in vkQuake).
   `test/indirect-args-probe.m`: 0 of 10 cases wrong.
+- **Large clears and uploads are up to twenty times faster.** Depth clears, buffer fills and what an app wrote into a managed buffer went through
+  the command processor's own copy engine; from 64 KiB on a small kernel does them now, as it did copies of 256 KiB and more. RX 9070 XT:
+  4 MiB cleared in 3.8 us (46 before), 64 MiB in 31 (720), 1 MiB uploaded in 7.4 (45). vkQuake2, which clears two 5120x2880 depth
+  buffers and uploads 3 MB a frame, went from 202 to 257 fps, vkQuake from 97 to 114. `RDNA4_KERNELCOPY=0`: the copy engine, as before.
+- **Many large buffer copies in a row no longer mix up.** More than 1024 copies of 256 KiB and up given to the card before it had done the
+  first could run with each other's sizes. `test/fill-copy-probe.m`: 3600 of 6000 copies in one command buffer wrong before (from 64 KiB on), 0 now.
 - **Apps' private textures with mip levels are in the card's memory.** Only those that shaders write, arrays, 3D and BC ones were; the
   others, a game's ordinary textures, were read over PCIe. Making the mip levels of a 2048x2048 one is 15 times faster.
 - **Indirect command buffers** (#154, by @shaderforge): draws and dispatches encoded by the CPU, with the range read from a buffer the card

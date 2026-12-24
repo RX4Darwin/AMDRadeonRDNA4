@@ -14122,7 +14122,7 @@ RDNA4_ANSWER_MISSING
 	uint64_t _slotVerts[kSlots]; // (RDNA4_DRAWTIME) its draw's vertices times instances
 	uint64_t _drawTimePrev;      // the GPU timestamp of the last timed draw seen ended
 	BOOL _drawTimeGap;           // a dispatch or barrier slot since it
-	rdna4_program_t _resolve[2], _mip[2], _mipPlanes, _copyPlane, _copyImage, _copyRows;
+	rdna4_program_t _resolve[2], _mip[2], _mipPlanes, _copyPlane, _copyImage, _copyRows, _fill;
 	rdna4_buffer_t _gfxScratch;     // the draws' scratch ring (gfxScratch), made at the first draw whose shaders use scratch
 	rdna4_buffer_t _csScratch;      // the compute ring dispatches' scratch ring
 	RDNA4MTLBuffer *_rereadCopies[4];   // rereadCopy:
@@ -14849,6 +14849,18 @@ static void padSlot(uint32_t *page, uint32_t n)
 	// a null IB page, 2026-11-21)
 	if (!self.gfx)
 		return rdna4Error(@"a copy or fill on the card without the device's gfx buffers", 0);
+	// The large ones by kernels (they do not depend on each other), the rest by the CP's DMA below
+	std::vector<RDNA4Copy> rest;
+	for (uint32_t c = 0; c < count; c++) {
+		NSError *why = nil;
+		const RDNA4Copy &it = copies[c];
+		if (!(it.src ? [self copyBytesByKernel:it.src to:it.dst bytes:it.bytes error:&why] : [self fillByKernel:it.dst bytes:it.bytes pattern:it.pattern error:&why]))
+			rest.push_back(it);
+		else if (why)
+			return why;
+	}
+	if (rest.size() < count)
+		return rest.empty() && !flushAfter ? nil : [self gpuBarrier:rest.data() count:(uint32_t)rest.size() fresh:fresh flushAfter:flushAfter uploads:uploads];
 	static uint32_t ib[RDNA4_TRIRUN_PAGE / 4];
 	uint32_t n = ((_lastFence || _batchCount) && !_gpuIdleSynced) ? [self idleBarrier:ib] : 0;
 	// An upload's source is the CPU's memory, read past the L2 (SRC_SEL 0): no L2 line of it can be stale, so the L2 is not invalidated
@@ -14965,17 +14977,20 @@ static void padSlot(uint32_t *page, uint32_t n)
 	return [self planeProgram:&_copyPlane named:"rdna4_copy_plane"];
 }
 
-// Twice the ring's slots: a layout comes round again only after its copy's slot was taken again, which waits for that copy to be done (a
-// layout is written before its own copy takes a slot, hence the margin). With 256, copies queued at the wallpaper animation's start read
-// layouts rewritten under them (a display tinted red for half a second, 2026-12-02).
-enum { kCopyLayouts = 2 * kSlots };
+// The ring kernels' argument blocks (copyLayout:). Not used again before the card has read them: with 256 taken round without a wait, copies
+// queued at the wallpaper animation's start read layouts rewritten under them (a display tinted red for half a second, 2026-12-02); with
+// twice the slots, 3600 of 6000 copies in one command buffer did, as a slot holds many dispatches (test/fill-copy-probe.m, 2026-12-24).
+enum { kCopyLayouts = 16384 };
+// Fills and copies from this size on by a kernel. The CP's DMA against it, in us: a fill of 64 KiB 4.3 and 2.2, of 4 MiB 46 and 3.8, of
+// 64 MiB 720 and 31; 1 MiB from the Mac's memory 45 and 7.4 (test/fill-copy-probe.m time, 2026-12-24)
+enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 
 // A large buffer copy as rows of the plane-copy kernel: the CP's DMA moves about 200 GB/s, a third of the card's bandwidth
 // (metal-bench blit_10x256MiB, 2026-12-21). NO (nothing copied): not 16-byte aligned, too small to be worth a dispatch, or no kernel.
 - (BOOL)copyBytesByKernel:(uint64_t)from to:(uint64_t)to bytes:(uint64_t)bytes error:(NSError **)why
 {
-	enum : uint64_t { kRow = 64 << 10, kMin = 256 << 10 };
-	if (bytes < kMin || ((from | to | bytes) & 15))
+	enum : uint64_t { kRow = 64 << 10 };
+	if (bytes < kKernelCopyBytes || ((from | to | bytes) & 15))
 		return NO;
 	const uint64_t rows = bytes / kRow, tail = bytes % kRow;
 	if (![self copyRowsByKernel:from pitch:kRow to:to pitch:kRow rowBytes:kRow rows:rows error:why])
@@ -14985,28 +15000,55 @@ enum { kCopyLayouts = 2 * kSlots };
 	return YES;
 }
 
+// (work queue) The next of the ring kernels' argument blocks, 16 bytes; NULL: no memory. All of them used: the card done with them first.
+- (uint32_t *)copyLayout:(uint64_t *)gpu
+{
+	_copyLayouts = _copyLayouts ?: [[RDNA4MTLBuffer alloc] initWithDevice:self length:kCopyLayouts * 16 options:MTLResourceStorageModeShared];
+	if (!_copyLayouts)
+		return NULL;
+	if (_copyLayoutNext == kCopyLayouts) {
+		if ([self drainGfx])
+			return NULL;
+		_copyLayoutNext = 0;
+	}
+	const uint32_t at = _copyLayoutNext++;
+	*gpu = _copyLayouts.gpuAddress + 16 * at;
+	return (uint32_t *)cpuOf(_copyLayouts) + 4 * at;
+}
+
+// Whether the bundle's kernel `k` can run on the gfx ring with its arguments alone
+- (BOOL)ringKernel:(const rdna4_program_t *)k
+{
+	static const BOOL on = !diagEnv("RDNA4_KERNELCOPY") || atoi(diagEnv("RDNA4_KERNELCOPY"));
+	return on && k && self.gfx && !(k->rsrc2 & 1) && ((k->rsrc2 >> 1) & 0x1f) == ((k->properties >> 3 & 1) ? 2u : 0u) && !(k->properties & 1u << 1);
+}
+
+// A large fill by a kernel, as copyBytesByKernel:: the CP's DMA fills the card's memory at 97 GB/s (a 5120x2880 depth clear 0.65 ms, twice
+// a frame in vkQuake2, 2026-12-24)
+- (BOOL)fillByKernel:(uint64_t)to bytes:(uint64_t)bytes pattern:(uint32_t)pattern error:(NSError **)why
+{
+	if (bytes < kKernelCopyBytes || ((to | bytes) & 15))
+		return NO;
+	const rdna4_program_t *k = [self planeProgram:&_fill named:"rdna4_fill"];
+	uint64_t layoutGpu = 0;
+	uint32_t *layout = [self ringKernel:k] ? [self copyLayout:&layoutGpu] : NULL;
+	if (!layout)
+		return NO;
+	const uint32_t threads = (uint32_t)(bytes / 16), size[3] = { 64, 1, 1 }, groups[3] = { (threads + 63) / 64, 1, 1 };
+	const struct { uint64_t buffers[2]; uint32_t dims[6]; uint64_t textures; } args = { { to, layoutGpu }, { 64, 1, 1, threads, 1, 1 }, 0 };
+	layout[0] = pattern, layout[1] = threads;
+	*why = [self dispatchOnRing:k groups:groups size:size args:(const uint8_t *)&args length:sizeof args indices:RDNA4IndexJob {}];
+	return YES;
+}
+
 - (BOOL)copyRowsByKernel:(uint64_t)from pitch:(uint64_t)fromPitch to:(uint64_t)to pitch:(uint64_t)toPitch rowBytes:(uint64_t)rowBytes
                     rows:(NSUInteger)rows error:(NSError **)why
 {
-	static const BOOL on = !diagEnv("RDNA4_KERNELCOPY") || atoi(diagEnv("RDNA4_KERNELCOPY"));
-	const rdna4_program_t *k = on && !((from | to | fromPitch | toPitch | rowBytes) & 15) && rows ? [self copyPlaneKernel] : NULL;
-	const uint32_t user = k ? (k->rsrc2 >> 1) & 0x1f : 0;
-
-	if (!k || !self.gfx || (k->rsrc2 & 1) || user != ((k->properties >> 3 & 1) ? 2u : 0u) || (k->properties & 1u << 1))
-		return NO;
-
-	uint32_t *layout = NULL;
+	const rdna4_program_t *k = !((from | to | fromPitch | toPitch | rowBytes) & 15) && rows ? [self copyPlaneKernel] : NULL;
 	uint64_t layoutGpu = 0;
-
-	@synchronized(self) {
-		_copyLayouts = _copyLayouts ?: [[RDNA4MTLBuffer alloc] initWithDevice:self length:kCopyLayouts * 16 options:MTLResourceStorageModeShared];
-		if (!_copyLayouts)
-			return NO;
-		const uint32_t at = _copyLayoutNext++ % kCopyLayouts;
-		layout = (uint32_t *)cpuOf(_copyLayouts) + 4 * at;
-		layoutGpu = _copyLayouts.gpuAddress + 16 * at;
-	}
-
+	uint32_t *layout = [self ringKernel:k] ? [self copyLayout:&layoutGpu] : NULL;
+	if (!layout)
+		return NO;
 	layout[0] = (uint32_t)(rowBytes / 16), layout[1] = (uint32_t)rows, layout[2] = (uint32_t)(fromPitch / 16), layout[3] = (uint32_t)(toPitch / 16);
 	const uint32_t size[3] = { 64, 1, 1 }, groups[3] = { (layout[0] + 63) / 64, layout[1], 1 };
 	const struct { uint64_t buffers[3]; uint32_t dims[6]; uint64_t textures; } args =
