@@ -333,6 +333,7 @@ static inline void *cpuOf(__unsafe_unretained id<MTLBuffer> buffer)
 - (rdna4_t *)gpu;   // nil until the kext's runtime client is open
 - (BOOL)gfx;
 - (const rdna4_program_t *)mipPlanesKernel;
+- (const rdna4_program_t *)mipKernel:(BOOL)srgb;
 - (const rdna4_program_t *)copyPlaneKernel;
 - (NSError *)drainGfx;   // waits for the draws submitted so far (the work queue)
 - (void)drainForUnload;
@@ -2191,6 +2192,8 @@ static const TextureFormat *bcFormat(MTLPixelFormat f)
 // Packed 4:2:2 (yuvs, 2vuy: cameras, capture cards): 2 bytes a texel, the pitch in texels, sampled only. The card's formats are named the
 // other way round, measured: BG_RG_UNORM (86) reads the bytes as G0 R G1 B, GB_GR_UNORM (82) as R G0 B G1. So GBGR422 (Y0 Cb Y1 Cr, yuvs) is
 // 86 and BGRG422 (Cb Y0 Cr Y1, 2vuy) 82, both with red and blue swapped: a texel reads (Cr, Y, Cb), as Metal's.
+static BOOL integerFormat(MTLPixelFormat f);
+static BOOL srgb8888(MTLPixelFormat f) { return f == MTLPixelFormatRGBA8Unorm_sRGB || f == MTLPixelFormatBGRA8Unorm_sRGB; }
 static BOOL is422(MTLPixelFormat f) { return f == MTLPixelFormatGBGR422 || f == MTLPixelFormatBGRG422; }
 
 // A format's T# format, DST_SEL and bytes a pixel, BC's aside: pvdraw.hpp's, and those only this driver has. nullptr: none.
@@ -2265,10 +2268,8 @@ static NSUInteger unitsOf(NSUInteger texels, NSUInteger block) { return (texels 
 - (BOOL)writeBackOnCard:(RDNA4MTLDevice *)device generation:(uint32_t *)generation error:(NSError **)why;
 - (void)wroteBackOnCard:(uint32_t)generation;
 - (NSError *)generateMipmaps;
-// (encoding) level `level` made from the one before by the card (rdna4_mip_planes): where both are and the kernel's layout; NO where the
-// kernel cannot make it (an IOSurface's, an array, depth, samples, block compression, other than four bytes a pixel, a
-// video plane's levels in VRAM: 16-bit channels, generateMipmapsInVram)
-- (BOOL)mipLevel:(NSUInteger)level from:(uint64_t *)src to:(uint64_t *)dst layout:(uint32_t *)layout;
+- (BOOL)mipsByKernel;
+- (NSRange)mipImages:(uint32_t[16])t from:(RDNA4MTLTexture *)source;
 - (BOOL)mipInVram:(NSUInteger)level;
 - (BOOL)vramTarget;
 - (BOOL)managedInVram;   // a managed texture that moveToVram: moved to the card's memory: the CPU reaches it through the kext (transferTarget)
@@ -2291,6 +2292,7 @@ enum { kWrittenRanges = 8 };   // ranges kept apart (more: the two nearest merge
 - (NSString *)origin;                       // where its pixels are (the trace)
 - (RDNA4MTLTexture *)level:(NSUInteger)level;   // level `level` as a texture of its own (kept): a render pass's attachment level
 - (RDNA4MTLTexture *)level:(NSUInteger)level slice:(NSUInteger)slice;   // the same of an array's or a cube's slice, or a 3D texture's plane
+- (RDNA4MTLTexture *)level:(NSUInteger)level slice:(NSUInteger)slice type:(MTLTextureType)type;   // the same as a view of this type
 - (RDNA4MTLTexture *)image:(NSUInteger)level slice:(NSUInteger)slice;   // what a blit copies: a 3D texture's level as a volume, else level:slice:
 - (RDNA4MTLTexture *)depthLevel:(NSUInteger)level slice:(NSUInteger)slice;   // a depth cube's or array's image as a depth texture
 @property (readonly, direct) BOOL shadowed;         // the GPU reads a copy of an IOSurface's pixels (refresh)
@@ -4720,24 +4722,25 @@ static void downsampleMipRow(uint8_t *out, const uint8_t *const rows[4], uint32_
 	}
 }
 
-- (BOOL)mipLevel:(NSUInteger)l from:(uint64_t *)src to:(uint64_t *)dst layout:(uint32_t *)layout
+// (encoding) Whether the card makes its levels (mipsOnRing:): a 2D texture, an array or a cube of a format the hardware filters and writes
+- (BOOL)mipsByKernel
 {
-	if (l < 1 || l >= _levels || _parent || _slices || _type != MTLTextureType2D || _surface || _isDepth || _samples > 1 ||
-	    bcFormat(_format) || self.bpp != 4 || _mipTailStart || _nativeMipChain)
-		return NO;
-	if (_format != MTLPixelFormatRGBA8Unorm && _format != MTLPixelFormatRGBA8Unorm_sRGB && _format != MTLPixelFormatBGRA8Unorm &&
-	    _format != MTLPixelFormatBGRA8Unorm_sRGB)   // (the kernel averages a pixel's four bytes)
-		return NO;
+	return _fm && !_parent && _type != MTLTextureType3D && _type != MTLTextureType1D && _type != MTLTextureType1DArray && !_surface && !_isDepth &&
+	       _samples <= 1 && !bcFormat(_format) && !is422(_format) && !integerFormat(_format) && _format != MTLPixelFormatRGB9E5Float &&
+	       _format != MTLPixelFormatR8Unorm_sRGB && _format != MTLPixelFormatRG8Unorm_sRGB && !_mipTailStart && !_nativeMipChain;
+}
 
-	const NSUInteger srcRow = l == 1 ? _rowBytes : _levelRow[l - 1], dstRow = _levelRow[l];
-
-	*src = [self gpuAddressOfLevel:l - 1];
-	*dst = [self gpuAddressOfLevel:l];
-	layout[0] = (uint32_t)MAX(_width >> l, (NSUInteger)1), layout[1] = (uint32_t)MAX(_height >> l, (NSUInteger)1);
-	layout[2] = (uint32_t)MAX(_height >> (l - 1), (NSUInteger)1), layout[3] = (uint32_t)MAX(_width >> (l - 1), (NSUInteger)1);
-	layout[4] = (uint32_t)(srcRow / 4), layout[5] = (uint32_t)(dstRow / 4), layout[6] = 4;
-
-	return *src && *dst && !((srcRow | dstRow) & 3);
+// The T#s of rdna4_mip: this level's, to write to (as plain 8_8_8_8 if sRGB), after the one's it is made from; both in the memory's order of
+// channels. Where the written bytes are.
+- (NSRange)mipImages:(uint32_t[16])t from:(RDNA4MTLTexture *)source
+{
+	[source descriptor:t];
+	[self descriptor:t + 8];
+	for (int i = 3; i < 16; i += 8)
+		t[i] = (t[i] & ~0xfffu) | 4 | 5 << 3 | 6 << 6 | 7 << 9;
+	if (srgb8888(_format))
+		t[9] = (t[9] & ~(0xffu << 17)) | 42u << 17;
+	return NSMakeRange(self.gpuBase, self.rowBytes * _height);
 }
 
 - (NSError *)generateMipmaps
@@ -10314,7 +10317,7 @@ static NSArray<RDNA4MTLTexture *> *depthLayers(MTLRenderPassAttachmentDescriptor
 			continue;
 		}
 		const MTLPixelFormat f = ms.pixelFormat;
-		const BOOL srgb = f == MTLPixelFormatRGBA8Unorm_sRGB || f == MTLPixelFormatBGRA8Unorm_sRGB;
+		const BOOL srgb = srgb8888(f);
 		const uint32_t raw = ms.bpp < 4 ? ms.gfxFormat : f == MTLPixelFormatRGB10A2Unorm || f == MTLPixelFormatBGR10A2Unorm ? 36 : ms.bpp == 8 ? 57 : 42;
 		const uint32_t sel = 4 | 5 << 3 | 6 << 6 | 7 << 9, w = (uint32_t)ms.width, h = (uint32_t)ms.height;
 		[cb record:^NSError * {
@@ -11250,38 +11253,53 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 {
 	static const BOOL on = !getenv("RDNA4_RINGMIPS") || atoi(getenv("RDNA4_RINGMIPS"));
 	RDNA4MTLDevice *device = (RDNA4MTLDevice *)_commandBuffer.device;
-	const rdna4_program_t *kernel = on && [(id)texture isKindOfClass:[RDNA4MTLTexture class]] ? [device mipPlanesKernel] : NULL;
 	RDNA4MTLTexture *t = (RDNA4MTLTexture *)texture;
-	uint64_t src = 0, dst = 0;
-	uint32_t layout[7];
 
-	if (!kernel || texture.mipmapLevelCount < 2)
+	if (!on || ![t isKindOfClass:[RDNA4MTLTexture class]] || texture.mipmapLevelCount < 2 || ![t mipsByKernel])
 		return NO;
 
-	rdna4_program_t prog = *kernel;
+	const rdna4_program_t *kernel = [device mipKernel:srgb8888(t.pixelFormat)];
+
+	if (!kernel)
+		return NO;
+
+	const rdna4_program_t prog = *kernel;
 
 	if (![device canDispatchOnRing:&prog])
 		return NO;
 
-	for (NSUInteger l = 1; l < texture.mipmapLevelCount; l++)
-		if (![t mipLevel:l from:&src to:&dst layout:layout])
-			return NO;
+	const NSUInteger levels = texture.mipmapLevelCount, slices = imageCount(t);
+	NSMutableArray<RDNA4MTLTexture *> *images = [NSMutableArray arrayWithCapacity:levels * slices];
+
+	for (NSUInteger z = 0; z < slices; z++)
+		for (NSUInteger l = 0; l < levels; l++) {
+			RDNA4MTLTexture *image = [t level:l slice:z type:MTLTextureType2D];   // (a cube's first face too)
+
+			if (!image.gpuBase)
+				return NO;
+
+			[images addObject:image];
+		}
 
 	// The steps keep the levels' addresses only: freed by the app before they ran, the texture's memory was gone under the kernel, whose loads
 	// never came back, and the gfx ring hung (Mixxx, 2026-12-22, PR 45).
 	[_commandBuffer hold:texture];
 
-	for (NSUInteger l = 1; l < texture.mipmapLevelCount; l++) {
+	for (NSUInteger i = 0; i < images.count; i++) {
+		if (i % levels == 0)
+			continue;
+
+		RDNA4MTLTexture *image = images[i];
+		uint32_t table[RDNA4_MTLC_TABLE_TEXTURES / 4 + 16] = {};
+		const NSRange written = [image mipImages:table + RDNA4_MTLC_TABLE_TEXTURES / 4 from:images[i - 1]];
+		const uint32_t w = (uint32_t)image.width, h = (uint32_t)image.height;
 		NSUInteger at = 0;
 		__unsafe_unretained id<MTLBuffer> staged = nil;   // (kept by the command buffer)
 
-		[t mipLevel:l from:&src to:&dst layout:layout];
-		[_commandBuffer stage:layout length:sizeof layout into:&staged offset:&at];
-		const std::array<uint32_t, 3> threads = { 16, 8, 1 }, groups = { (layout[0] + 15) / 16, (layout[1] + 7) / 8, 1 };
-		const struct { uint64_t buffers[3]; uint32_t dims[6]; uint64_t textures; } args =
-		    { { src, dst, staged.gpuAddress + at }, { 16, 8, 1, layout[0], layout[1], 1 }, 0 };
+		[_commandBuffer stage:table length:sizeof table into:&staged offset:&at];
+		const std::array<uint32_t, 3> threads = { 8, 8, 1 }, groups = { (w + 7) / 8, (h + 7) / 8, 1 };
+		const struct __attribute__((packed)) { uint32_t dims[6]; uint64_t table; } args = { { 8, 8, 1, w, h, 1 }, staged.gpuAddress + at };
 		NSData *kernargs = [NSData dataWithBytes:&args length:sizeof args];
-		const uint64_t end = dst + (uint64_t)layout[5] * 4 * layout[1];
 
 		[_commandBuffer recordDraw:^NSError * {
 			(void)staged;
@@ -11290,7 +11308,7 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 			                                   indices:RDNA4IndexJob {}];
 
 			if (!why)
-				wrote(dst, end);
+				wrote(written.location, NSMaxRange(written));
 
 			return why;
 		}];
@@ -13889,7 +13907,7 @@ RDNA4_ANSWER_MISSING
 	uint64_t _slotVerts[kSlots]; // (RDNA4_DRAWTIME) its draw's vertices times instances
 	uint64_t _drawTimePrev;      // the GPU timestamp of the last timed draw seen ended
 	BOOL _drawTimeGap;           // a dispatch or barrier slot since it
-	rdna4_program_t _resolve[2], _mipPlanes, _copyPlane;
+	rdna4_program_t _resolve[2], _mip[2], _mipPlanes, _copyPlane;
 	rdna4_buffer_t _gfxScratch;     // the draws' scratch ring (gfxScratch), made at the first draw whose shaders use scratch
 	rdna4_buffer_t _csScratch;      // the compute ring dispatches' scratch ring
 	RDNA4MTLBuffer *_rereadCopies[4];   // rereadCopy:
@@ -14719,6 +14737,11 @@ static void padSlot(uint32_t *page, uint32_t n)
 - (const rdna4_program_t *)mipPlanesKernel
 {
 	return [self planeProgram:&_mipPlanes named:"rdna4_mip_planes"];
+}
+
+- (const rdna4_program_t *)mipKernel:(BOOL)srgb
+{
+	return [self planeProgram:&_mip[srgb ? 1 : 0] named:srgb ? "rdna4_mip_srgb" : "rdna4_mip"];
 }
 
 - (const rdna4_program_t *)copyPlaneKernel
