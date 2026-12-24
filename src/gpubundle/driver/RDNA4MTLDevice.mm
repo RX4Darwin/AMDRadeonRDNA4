@@ -2004,6 +2004,8 @@ static void cardWroteHost(const void *at, uint64_t bytes)
 	os_unfair_lock_unlock(&_importLock);
 	return gpu;
 }
+- (void)addDebugMarker:(NSString *)marker range:(NSRange)range { }
+- (void)removeAllDebugMarkers { }
 - (void)didModifyRange:(NSRange)range
 {
 	if (_vram && _cpu && range.length && range.location < _length) {
@@ -8792,6 +8794,8 @@ struct DispatchStep {
 @class RDNA4MTLIndirectCommandBuffer;
 @interface RDNA4MTLCommandBuffer : NSObject <MTLCommandBuffer>
 - (instancetype)initWithQueue:(RDNA4MTLCommandQueue *)queue;
+@property BOOL retainedReferences;                      // what it was asked for with: its resources are kept until it has run either way
+@property MTLCommandBufferErrorOption errorOptions;     // likewise: an error of the card names no encoder
 - (void)submit;                   // its steps onto the device's work queue
 - (void)record:(RDNA4Op)op;       // runs once the draws before it have finished
 // set*Bytes data: copied into a 256 KiB chunk of the command buffer's (256-byte aligned), so that thousands of them are not a buffer each
@@ -12259,7 +12263,10 @@ RDNA4_ANSWER_MISSING
 - (void)useHeaps:(const id<MTLHeap> __unsafe_unretained[])heaps count:(NSUInteger)count { }
 - (void)updateFence:(id<MTLFence>)fence { }   // (see RDNA4MTLFence)
 - (void)waitForFence:(id<MTLFence>)fence { }
-- (void)endEncoding { }
+- (void)pushDebugGroup:(NSString *)name { }
+- (void)popDebugGroup { }
+- (void)insertDebugSignpost:(NSString *)name { }
+- (void)endEncoding { [_commandBuffer endSamples]; }
 
 RDNA4_ANSWER_MISSING
 @end
@@ -13445,6 +13452,11 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 }
 - (void)optimizeContentsForGPUAccess:(id<MTLTexture>)texture { }
 - (void)optimizeContentsForCPUAccess:(id<MTLTexture>)texture { }
+- (void)optimizeContentsForGPUAccess:(id<MTLTexture>)texture slice:(NSUInteger)slice level:(NSUInteger)level { }
+- (void)optimizeContentsForCPUAccess:(id<MTLTexture>)texture slice:(NSUInteger)slice level:(NSUInteger)level { }
+- (void)pushDebugGroup:(NSString *)name { }
+- (void)popDebugGroup { }
+- (void)insertDebugSignpost:(NSString *)name { }
 // (when encoded, but one of records when the command buffer gets there: see IndirectBinding)
 - (void)resetCommandsInBuffer:(id<MTLIndirectCommandBuffer>)commands withRange:(NSRange)range
 {
@@ -13622,6 +13634,14 @@ static void letGoLater(NSMutableArray<RDNA4Op> *__strong &ops)
 	else if (last)
 		CFRelease(last);
 }
+
+// A command buffer's logs, which are shader validation's messages: none (never nil, says Metal)
+@interface RDNA4MTLNoLogs : NSObject <MTLLogContainer>
+@end
+@implementation RDNA4MTLNoLogs
+- (NSUInteger)countByEnumeratingWithState:(NSFastEnumerationState *)state objects:(id __unsafe_unretained _Nullable[])buffer count:(NSUInteger)len { return 0; }
+- (NSString *)description { return @""; }
+@end
 
 @implementation RDNA4MTLCommandBuffer {
 	RDNA4MTLCommandQueue *_queue;
@@ -13816,6 +13836,7 @@ static void letGoLater(NSMutableArray<RDNA4Op> *__strong &ops)
 {
 	if ((self = [super init])) {
 		_queue = queue;
+		_retainedReferences = YES;
 		_ops = [NSMutableArray array];
 		_draws = [NSMutableIndexSet indexSet];
 		_completed = [NSMutableArray array];
@@ -13892,7 +13913,9 @@ static RDNA4MTLTexture *linearLike(RDNA4MTLTexture *t, NSUInteger width, NSUInte
 - (id<MTLCommandQueue>)commandQueue { return _queue; }
 - (MTLCommandBufferStatus)status { return _status; }
 - (NSError *)error { return _error; }
-- (BOOL)retainedReferences { return YES; }
+- (id<MTLLogContainer>)logs { return [RDNA4MTLNoLogs new]; }
+- (void)pushDebugGroup:(NSString *)name { }
+- (void)popDebugGroup { }
 // Metal's per-command-buffer dictionary (MPS keeps its state in it; nil, it freed what it put there and crashed WindowServer)
 - (NSMutableDictionary *)userDictionary
 {
@@ -15031,8 +15054,20 @@ RDNA4_ANSWER_MISSING
 		[commandBuffer keepSlot];
 	return commandBuffer;
 }
-- (id<MTLCommandBuffer>)commandBufferWithUnretainedReferences { return [self commandBuffer]; }
-- (id<MTLCommandBuffer>)commandBufferWithDescriptor:(MTLCommandBufferDescriptor *)d { return [self commandBuffer]; }   // (its options: none apply)
+- (id<MTLCommandBuffer>)commandBufferWithUnretainedReferences
+{
+	RDNA4MTLCommandBuffer *commandBuffer = (RDNA4MTLCommandBuffer *)[self commandBuffer];
+	commandBuffer.retainedReferences = NO;
+	return commandBuffer;
+}
+- (id<MTLCommandBuffer>)commandBufferWithDescriptor:(MTLCommandBufferDescriptor *)d
+{
+	RDNA4MTLCommandBuffer *commandBuffer = (RDNA4MTLCommandBuffer *)[self commandBuffer];
+	commandBuffer.retainedReferences = !d || d.retainedReferences;
+	commandBuffer.errorOptions = d.errorOptions;
+	return commandBuffer;
+}
+- (void)insertDebugCaptureBoundary { }
 
 RDNA4_ANSWER_MISSING
 @end
