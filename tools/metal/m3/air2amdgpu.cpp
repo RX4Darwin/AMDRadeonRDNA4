@@ -4298,8 +4298,10 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		Value *base = b.CreateAlignedLoad(b.getInt64Ty(), b.CreateIntToPtr(b.CreateAdd(table(), b.CreateZExt(slotAt, b.getInt64Ty())),
 		                                                                  PointerType::get(ctx, 4)), Align(8));
 		// the element: per vertex, per instance (step rate 0: always the first), or constant
-		Value *perInstance = b.CreateSelect(b.CreateICmpEQ(rate, b.getInt32(0)), b.getInt32(0),
-		                                    b.CreateUDiv(instance, b.CreateSelect(b.CreateICmpEQ(rate, b.getInt32(0)), b.getInt32(1), rate)));
+		// The rate counts from the base instance: base + (instance - base) / rate.
+		Value *first = f->getArg(kBaseInstance);
+		Value *steps = b.CreateUDiv(b.CreateSub(instance, first), b.CreateSelect(b.CreateICmpEQ(rate, b.getInt32(0)), b.getInt32(1), rate));
+		Value *perInstance = b.CreateSelect(b.CreateICmpEQ(rate, b.getInt32(0)), b.getInt32(0), b.CreateAdd(first, steps));
 		Value *element = b.CreateSelect(b.CreateICmpEQ(step, b.getInt32(1)), vid, b.CreateSelect(b.CreateICmpEQ(step, b.getInt32(2)), perInstance,
 		                                                                                         b.getInt32(0)));
 		if (patchIs)
