@@ -167,6 +167,10 @@ public:
 	void powerDidWake();
 	// A user client's call during a sleep or the wake's bring-up waits for the runtime (at most 30 s awake) instead of failing.
 	void waitAwake();
+	// Whether NVRAM can be read and written, and a flag ("1" or "0") kept in it across boots.
+	static bool nvramReady();
+	static bool nvramFlag(const char *name);
+	static bool setNvramFlag(const char *name, bool set);   // true when the read-back agrees
 	// Breadcrumb in NVRAM (Lilu vendor GUID, key rdna4-trail), written and
 	// flushed before each step that could hang the GPU (also the display
 	// side's, RDNA4Device::breadcrumb), so the step a hard

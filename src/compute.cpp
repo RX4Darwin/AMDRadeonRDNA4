@@ -635,7 +635,7 @@ bool RDNA4Compute::logPreviousTrail(char *text, size_t size) {
 // ---------------------------------------------------------------------------
 
 // Whether the NVRAM driver is up: the platform expert publishes this resource when it registers. Before that a forced sync (trail) never returned.
-static bool nvramReady() {
+bool RDNA4Compute::nvramReady() {
 	IOService *resources = IOService::getResourceService();
 	OSObject *there = resources ? resources->copyProperty("IONVRAM") : nullptr;
 	const bool ready = there != nullptr;
@@ -1354,12 +1354,12 @@ void RDNA4Compute::gfxCapApply(uint32_t mhz) {
 // then, and the log says so.
 static const char *kGfxOffKey = "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:rdna4-gfxoff";
 
-bool RDNA4Compute::gfxOffFlagGet() {
+bool RDNA4Compute::nvramFlag(const char *name) {
 	bool set = false;
 	IORegistryEntry *nvram = IORegistryEntry::fromPath("/options", gIODTPlane);
 	if (!nvram)
 		return false;
-	if (OSObject *v = nvram->copyProperty(kGfxOffKey)) {
+	if (OSObject *v = nvram->copyProperty(name)) {
 		if (auto *s = OSDynamicCast(OSString, v))
 			set = s->getLength() && s->getCStringNoCopy()[0] == '1';
 		else if (auto *d = OSDynamicCast(OSData, v))
@@ -1370,11 +1370,11 @@ bool RDNA4Compute::gfxOffFlagGet() {
 	return set;
 }
 
-bool RDNA4Compute::gfxOffFlagSet(bool set) {
+bool RDNA4Compute::setNvramFlag(const char *name, bool set) {
 	IORegistryEntry *nvram = IORegistryEntry::fromPath("/options", gIODTPlane);
 	if (!nvram)
 		return false;
-	const OSSymbol *key = OSSymbol::withCString(kGfxOffKey);
+	const OSSymbol *key = OSSymbol::withCString(name);
 	OSString *value = OSString::withCString(set ? "1" : "0");
 	OSDictionary *sync = OSDictionary::withCapacity(1);
 	OSString *yes = OSString::withCString("1");
@@ -1387,8 +1387,11 @@ bool RDNA4Compute::gfxOffFlagSet(bool set) {
 	OSSafeReleaseNULL(value);
 	OSSafeReleaseNULL(key);
 	nvram->release();
-	return gfxOffFlagGet() == set;              // read it back: a flag that did not stick protects nothing
+	return nvramFlag(name) == set;              // read it back: a flag that did not stick protects nothing
 }
+
+bool RDNA4Compute::gfxOffFlagGet() { return nvramFlag(kGfxOffKey); }
+bool RDNA4Compute::gfxOffFlagSet(bool set) { return setNvramFlag(kGfxOffKey, set); }
 
 // Called before the first GC read of a start (attach == true) and again once NVRAM is
 // published (attach == false, from runStages).

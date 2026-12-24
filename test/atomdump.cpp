@@ -3542,6 +3542,20 @@ static int testScaledModes() {
 			listed++;
 			rr.csPreviousDisplayModeID = rr.csDisplayModeID;
 		}
+		// fixedFirst (issue 52): the same modes, the fixed one ahead of its copy, HDR twins after, in the same order
+		lr.hdr = lr.fixedFirst = true;
+		const int32_t plain = lr.idFor(lt[0]), low = lr.idFor(lt[1]), hdrBit = Ndrv::Translator::kHdrIdBit;
+		const int32_t order[] = { plain, low, vid, plain | hdrBit, low | hdrBit, vid | hdrBit };
+		size_t inOrder = 0;
+		rr.csPreviousDisplayModeID = Ndrv::kDisplayModeIDFindFirst;
+		while (inOrder < 6 && lr.status(Ndrv::cscGetNextResolution, &rr, ret) && ret == Ndrv::kSuccess && rr.csDisplayModeID == order[inOrder]) {
+			inOrder++;
+			rr.csPreviousDisplayModeID = rr.csDisplayModeID;
+			lr.fixedFirst = false;   // (a choice made meanwhile does not change a listing begun)
+		}
+		const bool ends = lr.status(Ndrv::cscGetNextResolution, &rr, ret) && rr.csDisplayModeID == Ndrv::kDisplayModeIDNoMore;
+		lr.hdr = false;
+		const bool unchosen = lr.refreshChoice() == -1;
 		Ndrv::VDDetailedTimingRec dt {};
 		dt.csDisplayModeID = vid;
 		const uint32_t vTot = 1080 + 62, want = vTot * 3 - vTot;   // 144 -> 48 Hz: three times the lines
@@ -3551,8 +3565,12 @@ static int testScaledModes() {
 		ls.csMode = Ndrv::kDepthMode1;
 		ls.csData = vid;
 		const bool on = lr.control(Ndrv::cscSwitchMode, &ls, ret) && ret == Ndrv::kSuccess && lb.refreshExt == dt.csReserved2;
+		const bool choseVariable = lr.refreshChoice() == 1;
 		ls.csData = lr.idFor(lt[0]);
 		const bool off = lr.control(Ndrv::cscSwitchMode, &ls, ret) && ret == Ndrv::kSuccess && lb.refreshExt == 0;
+		failures += check(inOrder == 6 && ends && unchosen && choseVariable && lr.refreshChoice() == 0,
+		                  "vrrmodes: fixed first: %zu of 6 in order, ends %d; choice: none %d, variable %d, fixed %d", inOrder, ends, unchosen,
+		                  choseVariable, lr.refreshChoice() == 0);
 		lr.hdr = true;
 		ls.csData = vid | Ndrv::Translator::kHdrIdBit;
 		const bool hdrVrr = lr.control(Ndrv::cscSwitchMode, &ls, ret) && ret == Ndrv::kSuccess && lb.refreshExt == dt.csReserved2 &&

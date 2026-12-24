@@ -325,6 +325,11 @@ public:
 	static constexpr int32_t kVrrIdBit = 0x10000000;
 	static bool isVrrId(int32_t id) { return id > 0 && (id & kVrrIdBit) && !isSlotId(id); }
 	bool vrrModes { false };
+	// The fixed modes listed ahead of their variable copies: macOS restores a saved mode as the first that looks like it, whatever
+	// ID it saved. Kept by the caller (NVRAM) from refreshChoice().
+	bool fixedFirst { false };
+	int refreshChoice() const;   // the current mode, if it has a variable copy: 1 the copy, 0 the fixed one; -1 without one,
+	// or in the boot mode before macOS has been in another (its start, not the user's pick)
 	// An HDR twin of a mode smaller than a 3840x2160-class monitor (Modes::scaleBase) is listed with the mode's timing (CoreDisplay
 	// pairs the twins by timing) but runs as a scaled frame: the head on the base mode, macOS's frame of the mode's size scaled up
 	// to it when presented, as AMD's Windows driver does. A monitor then only ever gets its native HDR signal (docs/hdr-plan.md).
@@ -380,10 +385,11 @@ private:
 	int32_t setDetailedTiming(const VDDetailedTimingRec &r);
 
 	size_t total() const { return count + __atomic_load_n(&scaledCount, __ATOMIC_ACQUIRE); }
-	// what macOS lists (the order in entryId)
+	// what macOS lists (the order in listed)
 	size_t entries() const { return total() + (hdr ? total() : 0) + vrrCount() * (hdr ? 2 : 1); }   // HDR: the scaled frames' twins too
-	int32_t entryId(size_t i) const;
-	const Modes::Mode &entry(size_t i) const;
+	const Modes::Mode &listed(size_t i, int32_t &id) const;   // entry `i` and its ID
+	bool fixedListed { false };                     // fixedFirst when the listing began
+	bool leftBootMode { false };
 	bool hasVrrCopy(const Modes::Mode &m) const;   // a mode within 1 Hz of the EDID's top refresh (vrrModes)
 	size_t vrrCount() const;
 	const Modes::Mode *vrrCopy(size_t k) const;     // the k-th mode with a variable copy
@@ -399,7 +405,7 @@ private:
 	bool surface(const Modes::Mode &m, Surface &out) const;
 
 	int32_t getCurMode(VDSwitchInfoRec &r) const;
-	int32_t getNextResolution(VDResolutionInfoRec &r) const;
+	int32_t getNextResolution(VDResolutionInfoRec &r);
 	int32_t getVideoParameters(VDVideoParametersInfoRec &r) const;
 	int32_t getModeTiming(VDTimingInfoRec &r) const;
 	int32_t getDetailedTiming(VDDetailedTimingRec &r) const;

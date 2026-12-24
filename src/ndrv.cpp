@@ -135,6 +135,7 @@ void Translator::init(const Modes::Mode *table, size_t n, uint32_t bootId,
 	for (Slot &sl : slots)
 		sl = Slot {};
 	variable = false;
+	leftBootMode = false;
 	// Without the boot entry the IDs could not be tied to what IOBootNDRV
 	// already reported, so the mode requests stay with it.
 	bool haveBoot = false;
@@ -179,30 +180,20 @@ const Modes::Mode *Translator::vrrCopy(size_t k) const {
 // of a smaller mode is scaled up and soft, 2026-11-28). CoreDisplay
 // restores a saved mode by what it looks like, and a copy looks like its fixed mode: it took the fixed one (and with HDR on its
 // fixed twin) while that came first, so the copies lead, as Variable is macOS's default where it installs variable timings.
-int32_t Translator::entryId(size_t i) const {
-	const size_t vrr = vrrCount();
-	if (i < vrr)
-		return idFor(*vrrCopy(i)) | kVrrIdBit;
-	i -= vrr;
-	if (i < total())
-		return idFor(at(i));
-	i -= total();
-	if (hdr && i < vrr)
-		return idFor(*vrrCopy(i)) | kVrrIdBit | kHdrIdBit;
-	return idFor(at(i - (hdr ? vrr : 0))) | kHdrIdBit;
+// With fixedFirst (issue 52: the user's last pick was a fixed one) the modes lead, and their HDR twins the copies' twins.
+const Modes::Mode &Translator::listed(size_t i, int32_t &id) const {
+	const size_t vrr = vrrCount(), half = vrr + total();
+	const bool twin = i >= half;
+	i -= twin ? half : 0;
+	const bool copy = fixedListed ? i >= total() : i < vrr;
+	const Modes::Mode &m = copy ? *vrrCopy(fixedListed ? i - total() : i) : at(fixedListed ? i : i - vrr);
+	id = idFor(m) | (copy ? kVrrIdBit : 0) | (twin ? kHdrIdBit : 0);
+	return m;
 }
 
-const Modes::Mode &Translator::entry(size_t i) const {
-	const size_t vrr = vrrCount();
-	if (i < vrr)
-		return *vrrCopy(i);
-	i -= vrr;
-	if (i < total())
-		return at(i);
-	i -= total();
-	if (hdr && i < vrr)
-		return *vrrCopy(i);
-	return at(i - (hdr ? vrr : 0));
+int Translator::refreshChoice() const {
+	const Modes::Mode *m = !leftBootMode || slotFor(current) ? nullptr : modeFor(current);
+	return m && hasVrrCopy(*m) ? isVrrId(current) : -1;
 }
 
 uint32_t Translator::extFor(const Edid::DetailedTiming &t, uint32_t minHz) const {
@@ -451,7 +442,7 @@ int32_t Translator::getCurMode(VDSwitchInfoRec &r) const {
 	return kSuccess;
 }
 
-int32_t Translator::getNextResolution(VDResolutionInfoRec &r) const {
+int32_t Translator::getNextResolution(VDResolutionInfoRec &r) {
 	const int32_t prev = r.csPreviousDisplayModeID;
 	if (adaptiveSync && (prev == kDisplayModeIDFindFirstProgrammable || isSlotId(prev))) {
 		const int32_t next = prev == kDisplayModeIDFindFirstProgrammable ? kSlotIdBase : prev + 1;
@@ -461,15 +452,15 @@ int32_t Translator::getNextResolution(VDResolutionInfoRec &r) const {
 	const Modes::Mode *m = nullptr;
 	int32_t id = 0;
 	if (prev == kDisplayModeIDFindFirst) {
-		m = &entry(0);
-		id = entryId(0);
+		fixedListed = fixedFirst;   // (one order from the first mode to the last)
+		m = &listed(0, id);
 	} else if (prev == kDisplayModeIDCurrent) {
 		m = modeFor(current);
 		id = current;
 	} else {
 		const size_t n = entries();
 		size_t i = 0;
-		while (i < n && entryId(i) != prev)
+		while (i < n && (listed(i, id), id != prev))
 			i++;
 		if (i == n) {
 			// Unknown ID, or kDisplayModeIDFindFirstProgrammable: there
@@ -481,8 +472,7 @@ int32_t Translator::getNextResolution(VDResolutionInfoRec &r) const {
 			r.csDisplayModeID = kDisplayModeIDNoMore;
 			return kSuccess;
 		}
-		m = &entry(i + 1);
-		id = entryId(i + 1);
+		m = &listed(i + 1, id);
 	}
 	if (!m) {
 		r.csDisplayModeID = kDisplayModeIDInvalid;
@@ -704,6 +694,7 @@ int32_t Translator::switchMode(VDSwitchInfoRec &r) {
 	}
 	const uint32_t ext = refreshExt(r.csData, *m);
 	current = r.csData;
+	leftBootMode |= current != kBootModeId;
 	// The backend may place the new mode's surface elsewhere.
 	if (!same && !surface(*m, s))
 		return kBadArgument;

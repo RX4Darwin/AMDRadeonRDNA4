@@ -60,6 +60,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
   Metal apps, `[[point_size]]` drew one pixel, and of several viewports only the first was used. Samplers now take border colours and
   LOD clamps, and render targets may be 8-, 16- and 32-bit integer, 16-bit unorm and alpha-only formats. Four probes: 0 of 123 cases wrong on
   an RX 9070 XT. A draw takes about 0.03 us more of the CPU's time.
+- **A fixed refresh rate stays fixed after a restart (#52, reported by @rndllb).** On an HDR display macOS came back with Variable. It
+  saves the mode but restores the first that looks like it, and the driver lists a variable copy of the top rate ahead of the fixed one. The
+  driver now keeps in NVRAM which of the two was picked last, and lists that one first. Checked with a restart after each choice, at 5120x2880
+  144 Hz with HDR on.
 - **Clip distances cut.** What a Metal vertex shader's `[[clip_distance]]` puts on the far side of a plane was drawn all the same (reflections
   in water, cross-sections). `test/clip-distance-probe.m`: 0 of 36 cases wrong on an RX 9070 XT, 16 before.
 - **Draws whose shaders keep a local array in memory are drawn (#149, by @shaderforge).** They were left out without a word. In apps

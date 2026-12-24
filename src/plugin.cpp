@@ -2296,6 +2296,38 @@ const char *commandName(UInt32 code) {
 
 bool sysSleepLog = false;   // rdna4-syssleep: the framebuffers' power calls logged
 
+// Issue 52: whether the user last chose a fixed refresh rate or the variable one is kept in NVRAM, so that the next boot lists that one
+// first (Ndrv::Translator::fixedFirst). Read when macOS first asks for the modes with NVRAM up; written once a choice has stayed 5 s.
+const char *kFixedRefreshKey = "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102:rdna4-fixedrefresh";
+bool gRefreshChoiceRead = false;
+thread_call_t gRefreshChoiceCall = nullptr;   // (never freed: once a boot)
+
+void readRefreshChoice(Ndrv::Translator &t) {
+	if (gRefreshChoiceRead || !t.vrrModes || !RDNA4Compute::nvramReady())
+		return;
+	gRefreshChoiceRead = true;
+	t.fixedFirst = RDNA4Compute::nvramFlag(kFixedRefreshKey);
+	FBLOG("ndrv: the %s modes are listed first", t.fixedFirst ? "fixed" : "variable");
+}
+
+void saveRefreshChoice(thread_call_param_t translator, thread_call_param_t) {
+	auto &t = *static_cast<Ndrv::Translator *>(translator);
+	const int choice = t.refreshChoice();
+	if (choice < 0 || !choice == t.fixedFirst)
+		return;
+	t.fixedFirst = !choice;
+	const bool kept = RDNA4Compute::setNvramFlag(kFixedRefreshKey, t.fixedFirst);
+	FBLOG("ndrv: %s refresh chosen%s", t.fixedFirst ? "a fixed" : "the variable", kept ? "" : ", NVRAM did not keep it");
+}
+
+void refreshMayBeChosen(Ndrv::Translator &t) {
+	if (!gRefreshChoiceRead || !(gRefreshChoiceCall = gRefreshChoiceCall ?: thread_call_allocate(saveRefreshChoice, &t)))
+		return;
+	uint64_t deadline;
+	clock_interval_to_deadline(5, kSecondScale, &deadline);
+	thread_call_enter_delayed(gRefreshChoiceCall, deadline);
+}
+
 IOReturn wrapDoDriverIO(void *fb, UInt32 commandID, void *contents, UInt32 commandCode,
                         UInt32 commandKind) {
 	auto org = FunctionCast(wrapDoDriverIO, orgDoDriverIO);
@@ -2329,6 +2361,8 @@ IOReturn wrapDoDriverIO(void *fb, UInt32 commandID, void *contents, UInt32 comma
 		code = pb->code;
 		if (e->state) {
 			int32_t r = 0;
+			if (isStatus && code == Ndrv::cscGetNextResolution)
+				readRefreshChoice(e->state->ndrv);
 			answered = isStatus ? e->state->ndrv.status(code, pb->params, r)
 			                    : e->state->ndrv.control(code, pb->params, r);
 			if (answered)
@@ -2361,6 +2395,8 @@ IOReturn wrapDoDriverIO(void *fb, UInt32 commandID, void *contents, UInt32 comma
 		auto *sw = static_cast<const Ndrv::VDSwitchInfoRec *>(pb->params);
 		FBLOG("ndrv: switch to mode %d -> 0x%x (%s)", sw ? sw->csData : -1, ret,
 		      answered ? "rdna4" : "boot");
+		if (answered && ret == kIOReturnSuccess)
+			refreshMayBeChosen(e->state->ndrv);
 	}
 
 	// The power calls (cscGetPowerState / cscSetPowerState, 25) and the NDRV's lifecycle, always: what system sleep
