@@ -33,7 +33,7 @@ using GfxReg::Reg;
 constexpr uint16_t kHwVcn = 12;   // VCN_HWID (soc15_hw_ip.h)
 constexpr uint32_t kBad = 0xFFFFFFFF;   // what rd() returns for a register it cannot reach
 
-constexpr Reg DldoStatus   { 1, 0x0001 }, PowerStatus { 1, 0x0002 };
+constexpr Reg DldoStatus   { 1, 0x0001 }, PowerStatus { 1, 0x0002 }, DpgPause    { 1, 0x0014 };
 constexpr Reg AddrConfig   { 1, 0x0042 }, Rb1DbCtrl   { 1, 0x0072 }, RbEnable    { 1, 0x0085 };
 constexpr Reg RbRptr       { 1, 0x00ac }, RbWptr      { 1, 0x00ad }, MastIntEn   { 1, 0x0121 };
 constexpr Reg RbBaseLo     { 1, 0x012a }, RbBaseHi    { 1, 0x012b }, RbSize      { 1, 0x012c };
@@ -49,6 +49,7 @@ constexpr Reg LmiCtrl      { 1, 0x0330 };
 constexpr uint32_t kVcpuClkEn = 0x200, kVcpuBlkRst = 0x10000000, kMastIntVcpu = 0x2, kRb1En = 0x4;
 constexpr uint32_t kPrbTimeout = 0xffu << 20;                                    // UVD_VCPU_CNTL PRB_TIMEOUT_VAL
 constexpr uint32_t kPowerStatus = 0x1, kPgMode = 0x4, kPgEn = 0x100;             // UVD_POWER_STATUS
+constexpr uint32_t kPauseReq = 0x4, kPauseAck = 0x8;                             // UVD_DPG_PAUSE NJ_PAUSE_DPG_*
 // UVD_LMI_CTRL: WRITE_CLEAN_TIMER_EN, REQ_MODE, CRC_RESET, MASK_MC_URGENT, (VCPU_)DATA_COHERENCY_EN, WRITE_CLEAN_TIMER 8, 0x100000
 constexpr uint32_t kLmiCtrlDpg = 0x100 | 0x200 | 0x4000 | 0x1000 | 0x2000 | 0x200000 | 8 | 0x100000;
 constexpr uint32_t kLmiCtrl2Dpg = 0x1fu << 17;                                    // RE_OFLD_MIF_WR_REQ_NUM
@@ -69,7 +70,7 @@ constexpr uint32_t kRingMaskDw = kRingBytes / 4 - 1;
 constexpr uint32_t kShPresent = 0, kShSqEnabled = 16, kShSqMode = 17, kShSmuIface = 120, kShBytes = 0x1000;
 constexpr uint32_t kFlagUnifiedQueue = 1u << 2, kFlagSmuDpmIface = 1u << 11;   // AMDGPU_FW_SHARED_FLAG_0_UNIFIED_QUEUE, AMDGPU_VCN_SMU_DPM_INTERFACE_FLAG
 constexpr uint8_t kQueueRingReset = 1, kQueueDpgHoldOff = 2;
-constexpr uint32_t kSmuPowerUpVcn = 0x2a;                                   // PPSMC_MSG_PowerUpVcn (smu_v14_0_2_ppsmc.h)
+constexpr uint32_t kSmuPowerUpVcn = 0x2a, kSmuPowerDownVcn = 0x2b;           // PPSMC_MSG_PowerUpVcn, _PowerDownVcn (smu_v14_0_2_ppsmc.h)
 
 // The MM hub's VM (mmhub_4_1_0_offset.h, all BASE_IDX 0): VCN reads through it, not the GC hub.
 using GfxReg::MmL2Cntl;     // 0x04e4
@@ -155,9 +156,13 @@ uint32_t RDNA4Compute::mmHubContextSet(uint32_t vmid, uint64_t rootPhys) {
 // A client's command buffers on the unified queue, as amdgpu's job on it: vcn_v2_0_enc_ring_emit_ib for each in the
 // client's VMID (its MM hub context mirrors its GC one), then a fence of `sequence` at `fenceMc` and a trap, padded with
 // NO_OPs to the queue's 64 dwords and rung by doorbell. Room is counted from the queue's read pointer.
-uint32_t RDNA4Compute::vcnSubmit(uint32_t vmid, const N48N::Ib *ibs, uint32_t count, uint64_t fenceMc, uint32_t sequence) {
+uint32_t RDNA4Compute::vcnSubmit(uint32_t vmid, const N48N::Ib *ibs, uint32_t count, uint32_t fence, uint32_t sequence) {
 	if (!vcnReady)
 		return N48N::kNotReady;
+	vcnRetire();
+	if (vcnJobCount == kVcnJobs)
+		return N48N::kBusy;
+	const uint64_t fenceMc = poolMc(fence);
 	const uint32_t need = (5 * count + 5 + kAlignDw - 1) / kAlignDw * kAlignDw;
 	const uint32_t rptr = rd(kHwVcn, RbRptr);
 	if (rptr == kBad)
@@ -175,10 +180,125 @@ uint32_t RDNA4Compute::vcnSubmit(uint32_t vmid, const N48N::Ib *ibs, uint32_t co
 	put(kCmdTrap);
 	while (at != vcnWp + need)
 		put(0);
+	vcnJobs[vcnJobCount++] = { fence, sequence, vmid, vcnWp, need };
 	vcnWp = at & kRingMaskDw;
 	flushHdp();
 	reinterpret_cast<volatile uint32_t *>(doorbells)[kDoorbellRing] = vcnWp;
 	return N48N::kSuccess;
+}
+
+// The finished jobs forgotten. The queue runs them in order, so the first one left is the one it is at.
+void RDNA4Compute::vcnRetire() {
+	uint32_t done = 0;
+	while (done < vcnJobCount && static_cast<int32_t>(*poolDw(vcnJobs[done].fence) - vcnJobs[done].sequence) >= 0)
+		done++;
+	for (uint32_t i = done; i < vcnJobCount; i++)
+		vcnJobs[i - done] = vcnJobs[i];
+	vcnJobCount -= done;
+}
+
+// A client that leaves: its jobs' fences are in a page that goes with it.
+void RDNA4Compute::vcnForget(uint32_t vmid) {
+	uint32_t kept = 0;
+	for (uint32_t i = 0; i < vcnJobCount; i++)
+		if (vcnJobs[i].vmid != vmid)
+			vcnJobs[kept++] = vcnJobs[i];
+	vcnJobCount = kept;
+}
+
+// Work of address space `vmid` made no progress for ten seconds. The job the queue is stuck at is dropped with its client's others, the
+// engine stopped and started (vcn_v5_0_0_ring_reset), and the other clients' jobs behind it go on again, as amdgpu's reset does. Their
+// decoder may not have survived (the firmware saves its sessions only in an orderly stop) and gets stuck too: that shows at once, and
+// the same is done for it. True when the work of `vmid` goes on; false when it was dropped, now or with an earlier reset. rtLock held.
+bool RDNA4Compute::vcnReset(uint32_t vmid) {
+	const auto waiting = [&] {
+		for (uint32_t i = 0; i < vcnJobCount; i++)
+			if (vcnJobs[i].vmid == vmid)
+				return true;
+		return false;
+	};
+	vcnRetire();
+	if (!vcnReady || !waiting())
+		return false;
+	bool dropped = false;
+	do {
+		const VcnJob &stuck = vcnJobs[0];
+		CLOG("reset: stuck at a job of address space %u (fence %u of %u), %u job(s) on the queue; rptr 0x%x wptr 0x%x STATUS 0x%08x POWER_STATUS 0x%08x",
+		     stuck.vmid, *poolDw(stuck.fence), stuck.sequence, vcnJobCount, rd(kHwVcn, RbRptr), vcnWp, rd(kHwVcn, Status), rd(kHwVcn, PowerStatus));
+		logMmhubFault();
+		dropped |= stuck.vmid == vmid;
+		vcnForget(stuck.vmid);
+		vcnReady = vcnRestart();
+		// a picture takes milliseconds: what is left after 200 ms in which none finished is stuck
+		for (uint32_t quiet = 0; vcnReady && vcnJobCount && quiet < 200; quiet++) {
+			const uint32_t before = vcnJobCount;
+			IOSleep(1);
+			vcnRetire();
+			if (vcnJobCount < before)
+				quiet = 0;
+		}
+	} while (vcnReady && vcnJobCount);
+	if (!vcnReady)
+		vcnJobCount = 0;
+	CLOG("reset: %s", vcnReady ? "the queue takes work again, the other clients' jobs are done" : "FAILED, no video engine until the next boot");
+	return vcnReady && !dropped;
+}
+
+// The engine stopped with something stuck on it, started, and the jobs still listed put on its queue again.
+bool RDNA4Compute::vcnRestart() {
+	uint32_t *const kept = static_cast<uint32_t *>(IOMalloc(kRingBytes));
+	uint32_t n = 0;
+	if (!kept)
+		vcnJobCount = 0;   // (their clients' ten seconds end the same way)
+	for (uint32_t i = 0; i < vcnJobCount; i++) {
+		VcnJob &j = vcnJobs[i];
+		for (uint32_t d = 0; d < j.dwords; d++)
+			kept[n + d] = *poolDw(kVcnOffset + kVcnRing + ((j.start + d) & kRingMaskDw) * 4);
+		j.start = n;
+		n += j.dwords;
+	}
+	vcnStop();
+	const bool ok = vcnPower(true) && vcnStart(false);
+	vcnWp = n & kRingMaskDw;
+	if (ok && n) {
+		for (uint32_t i = 0; i < n; i++)
+			*poolDw(kVcnOffset + kVcnRing + i * 4) = kept[i];
+		flushHdp();
+		reinterpret_cast<volatile uint32_t *>(doorbells)[kDoorbellRing] = vcnWp;
+	}
+	if (kept)
+		IOFree(kept, kRingBytes);
+	return ok;
+}
+
+bool RDNA4Compute::vcnPower(bool on) {
+	uint32_t ret = 0;
+	// (3 s: see stageVcn)
+	const uint32_t sr = smuSend(on ? kSmuPowerUpVcn : kSmuPowerDownVcn, 0 << 16, ret, 3000);
+	if (sr != 1)
+		CLOG("SMU PowerVcn%s: 0x%02x", on ? "Up" : "Down", sr);
+	return sr == 1;
+}
+
+// vcn_v5_0_0_stop with dynamic power gating. Its waits (amdgpu's take 100 ms each) are short: with a job stuck they cannot end.
+void RDNA4Compute::vcnStop() {
+	auto r = [&](const Reg &g) { return rd(kHwVcn, g); };
+	auto w = [&](const Reg &g, uint32_t v) { wr(kHwVcn, g, v); };
+	constexpr uint32_t limit = 10000;
+	*reinterpret_cast<volatile uint8_t *>(poolCpu + kVcnOffset + kShSqMode) |= kQueueDpgHoldOff;
+	flushHdp();
+	w(DpgPause, r(DpgPause) & ~(kPauseReq | kPauseAck));
+	uint32_t off = 0, drained = 0;
+	for (; off < limit && (r(PowerStatus) & kPowerStatus) != kPowerStatus; off += 10)
+		IODelay(10);
+	const uint32_t wptr = r(RbWptr);
+	for (; drained < limit && r(RbRptr) != wptr; drained += 10)
+		IODelay(10);
+	w(PowerStatus, r(PowerStatus) & ~kPgMode);
+	(void)r(Status);
+	if (off >= limit || drained >= limit)
+		CLOG("stop: the VCPU's power %s, the queue %s", off < limit ? "off" : "still on", drained < limit ? "read to its end" : "not");
+	(void)vcnPower(false);
 }
 
 // MMVM_INVALIDATE_ENG17 for one VMID; the microseconds it took to be acknowledged (100000 = not).
@@ -245,8 +365,89 @@ void RDNA4Compute::logMmhubFault() {
 	     mm(MmFaultAddrHi), mm(MmFaultAddrLo));
 }
 
+// vcn_v5_0_0_start with dynamic power gating, the engine powered (vcnPower): the VCPU started on the firmware the PSP keeps, its queue empty
+// and on. At boot and after a reset.
+bool RDNA4Compute::vcnStart(bool boot) {
+	auto r = [&](const Reg &g) { return rd(kHwVcn, g); };
+	auto w = [&](const Reg &g, uint32_t v) { wr(kHwVcn, g, v); };
+	auto rmw = [&](const Reg &g, uint32_t clear, uint32_t set) { w(g, (r(g) & ~clear) | set); };
+	auto sh8 = [&](uint32_t off) { return reinterpret_cast<volatile uint8_t *>(poolCpu + kVcnOffset + off); };
+	// WREG32_SOC24_DPG_MODE, indirect (amdgpu's indirect_sram: PSP-loaded firmware with DPG): each write collected as
+	// {VCN-internal register, value} and the list handed to the PSP as VCN0_RAM, which makes the writes.
+	// SOC24_DPG_MODE_OFFSET: the video range from VCN_VID_SOC_ADDRESS, the always-on range from VCN_AON_SOC_ADDRESS.
+	uint32_t sram[kSramDw], sramDw = 0;
+	auto dpg = [&](const Reg &g, uint32_t v) {
+		uint32_t off = 0;
+		if (!env.disc->regByteOffset(kHwVcn, 0, g.seg, g.dword, off))
+			return;
+		const uint32_t a = off & 0xfffff;
+		const uint32_t in = a >= kVidSoc && a < kVidSoc + 0x2600 ? a - kVidSoc + kVidIp
+		                  : a >= kAonSoc && a < kAonSoc + 0x600  ? a - kAonSoc + kAonIp : a;
+		if (sramDw + 2 <= kSramDw)
+			sram[sramDw++] = in >> 2, sram[sramDw++] = v;
+	};
+
+	// vcn_v5_0_0_start_dpg_mode: Navi 48 and 44 take dynamic power gating (soc24.c pg_flags AMD_PG_SUPPORT_VCN_DPG), and
+	// the plain start does not reach the VCPU there (card, 2026-11-28: UVD_VCPU_CNTL kept its reset value 0x1ff00000
+	// through every write and the VCPU never reported).
+	if (boot)
+		trail("vcn: start");
+	rmw(PowerStatus, kPowerStatus, 1);                       // the register anti-hang mechanism off
+	rmw(PowerStatus, 0, kPgMode | kPgEn);                    // dynamic power gating on
+	dpg(VcpuCntl, kPrbTimeout | kVcpuClkEn | kVcpuBlkRst);
+	dpg(MastIntEn, 0);
+	dpg(LmiCtrl, kLmiCtrlDpg);
+
+	// vcn_v5_0_0_mc_resume_dpg_mode, PSP-loaded and indirect: window 0 (firmware) and window 1's address are 0, the
+	// PSP fills them in; window 1 the stack's size, 2 the context, the non-cached one the shared state.
+	const uint64_t context = poolMc(kVcnOffset + kVcnContext), shared = poolMc(kVcnOffset);
+	dpg(Cache0Lo, 0), dpg(Cache0Hi, 0), dpg(CacheOff0, 0), dpg(CacheSize0, 0);
+	dpg(Cache1Lo, 0), dpg(Cache1Hi, 0), dpg(CacheOff1, 0), dpg(CacheSize1, kStackBytes);
+	dpg(Cache2Lo, static_cast<uint32_t>(context)), dpg(Cache2Hi, static_cast<uint32_t>(context >> 32));
+	dpg(CacheOff2, 0), dpg(CacheSize2, kContextBytes);
+	dpg(Nc0Lo, static_cast<uint32_t>(shared)), dpg(Nc0Hi, static_cast<uint32_t>(shared >> 32));
+	dpg(NcOff0, 0), dpg(NcSize0, kShBytes);
+	if (boot)
+		vcnAddrConfig = rd(IpDiscovery::HwGc, GfxReg::GbAddrConfig);   // (kept: later GFXOFF may have the graphics block off)
+	dpg(AddrConfig, vcnAddrConfig);
+
+	dpg(VcpuCntl, kPrbTimeout | kVcpuClkEn);                 // out of reset
+	dpg(LmiCtrl2, kLmiCtrl2Dpg);
+	dpg(MastIntEn, kMastIntVcpu);
+	if (boot)
+		trail("vcn: DPG SRAM");
+	const AmdFw::Blob list { reinterpret_cast<const uint8_t *>(sram), sramDw * 4 };
+	Psp::Response resp;
+	if (pspLock)
+		IOLockLock(pspLock);
+	const Psp::Result sr2 = psp.loadIpFw(list, Psp::FwVcn0Ram, resp);
+	if (pspLock)
+		IOLockUnlock(pspLock);
+	if (boot || !sr2.ok)
+		CLOG("DPG SRAM through the PSP (%u writes): %s, status 0x%x", sramDw / 2, sr2.what, sr2.value);
+	if (!sr2.ok)
+		return false;
+
+	if (boot)
+		trail("vcn: ring");
+	const uint64_t ring = poolMc(kVcnOffset + kVcnRing);
+	w(RbBaseLo, static_cast<uint32_t>(ring)), w(RbBaseHi, static_cast<uint32_t>(ring >> 32));
+	w(RbSize, kRingBytes / 4);
+	rmw(RbEnable, kRb1En, 0);
+	*sh8(kShSqMode) |= kQueueRingReset;
+	w(RbRptr, 0), w(RbWptr, 0);
+	w(RbWptr, r(RbRptr));
+	rmw(RbEnable, 0, kRb1En);
+	*sh8(kShSqMode) &= static_cast<uint8_t>(~(kQueueRingReset | kQueueDpgHoldOff));
+	w(Rb1DbCtrl, kDoorbellRing << 2 | kRb1DbEn);
+	flushHdp();
+	(void)r(Status);
+	return true;
+}
+
 void RDNA4Compute::stageVcn() {
 	vcnReady = false;
+	vcnJobCount = 0;
 #ifdef AMDRadeonRDNA4_NO_FIRMWARE
 	CLOG("this build carries no firmware");
 #else
@@ -262,22 +463,6 @@ void RDNA4Compute::stageVcn() {
 		return;
 	}
 	auto r = [&](const Reg &g) { return rd(kHwVcn, g); };
-	auto w = [&](const Reg &g, uint32_t v) { wr(kHwVcn, g, v); };
-	auto rmw = [&](const Reg &g, uint32_t clear, uint32_t set) { w(g, (r(g) & ~clear) | set); };
-	// WREG32_SOC24_DPG_MODE, indirect (amdgpu's indirect_sram: PSP-loaded firmware with DPG): each write collected as
-	// {VCN-internal register, value} and the list handed to the PSP as VCN0_RAM, which makes the writes.
-	// SOC24_DPG_MODE_OFFSET: the video range from VCN_VID_SOC_ADDRESS, the always-on range from VCN_AON_SOC_ADDRESS.
-	uint32_t sram[kSramDw], sramDw = 0;
-	auto dpg = [&](const Reg &g, uint32_t v) {
-		uint32_t off = 0;
-		if (!env.disc->regByteOffset(kHwVcn, 0, g.seg, g.dword, off))
-			return;
-		const uint32_t a = off & 0xfffff;
-		const uint32_t in = a >= kVidSoc && a < kVidSoc + 0x2600 ? a - kVidSoc + kVidIp
-		                  : a >= kAonSoc && a < kAonSoc + 0x600  ? a - kAonSoc + kAonIp : a;
-		if (sramDw + 2 <= kSramDw)
-			sram[sramDw++] = in >> 2, sram[sramDw++] = v;
-	};
 	auto sh8 = [&](uint32_t off) { return reinterpret_cast<volatile uint8_t *>(poolCpu + kVcnOffset + off); };
 	IpDiscovery::IpEntry ip;
 	if (!env.disc || !env.disc->findIp(kHwVcn, 0, ip)) {
@@ -322,50 +507,8 @@ void RDNA4Compute::stageVcn() {
 	wr(IpDiscovery::HwNbif, kNbifS2aDoorbell4, (e4 & ~0xf1ffffbfu) | 1u | 4u << 1 | (kDoorbellVcn0_1 << 1) << 7 |
 	                                           8u << 17 | 4u << 28);
 
-	// vcn_v5_0_0_start_dpg_mode: Navi 48 and 44 take dynamic power gating (soc24.c pg_flags AMD_PG_SUPPORT_VCN_DPG), and
-	// the plain start does not reach the VCPU there (card, 2026-11-28: UVD_VCPU_CNTL kept its reset value 0x1ff00000
-	// through every write and the VCPU never reported).
-	trail("vcn: start");
-	rmw(PowerStatus, kPowerStatus, 1);                       // the register anti-hang mechanism off
-	rmw(PowerStatus, 0, kPgMode | kPgEn);                    // dynamic power gating on
-	dpg(VcpuCntl, kPrbTimeout | kVcpuClkEn | kVcpuBlkRst);
-	dpg(MastIntEn, 0);
-	dpg(LmiCtrl, kLmiCtrlDpg);
-
-	// vcn_v5_0_0_mc_resume_dpg_mode, PSP-loaded and indirect: window 0 (firmware) and window 1's address are 0, the
-	// PSP fills them in; window 1 the stack's size, 2 the context, the non-cached one the shared state.
-	const uint64_t context = poolMc(kVcnOffset + kVcnContext), shared = poolMc(kVcnOffset);
-	dpg(Cache0Lo, 0), dpg(Cache0Hi, 0), dpg(CacheOff0, 0), dpg(CacheSize0, 0);
-	dpg(Cache1Lo, 0), dpg(Cache1Hi, 0), dpg(CacheOff1, 0), dpg(CacheSize1, kStackBytes);
-	dpg(Cache2Lo, static_cast<uint32_t>(context)), dpg(Cache2Hi, static_cast<uint32_t>(context >> 32));
-	dpg(CacheOff2, 0), dpg(CacheSize2, kContextBytes);
-	dpg(Nc0Lo, static_cast<uint32_t>(shared)), dpg(Nc0Hi, static_cast<uint32_t>(shared >> 32));
-	dpg(NcOff0, 0), dpg(NcSize0, kShBytes);
-	dpg(AddrConfig, rd(IpDiscovery::HwGc, GfxReg::GbAddrConfig));
-
-	dpg(VcpuCntl, kPrbTimeout | kVcpuClkEn);                 // out of reset
-	dpg(LmiCtrl2, kLmiCtrl2Dpg);
-	dpg(MastIntEn, kMastIntVcpu);
-	trail("vcn: DPG SRAM");
-	const AmdFw::Blob list { reinterpret_cast<const uint8_t *>(sram), sramDw * 4 };
-	const Psp::Result sr2 = psp.loadIpFw(list, Psp::FwVcn0Ram, resp);
-	CLOG("DPG SRAM through the PSP (%u writes): %s, status 0x%x", sramDw / 2, sr2.what, sr2.value);
-	if (!sr2.ok)
+	if (!vcnStart(true))
 		return;
-
-	trail("vcn: ring");
-	const uint64_t ring = poolMc(kVcnOffset + kVcnRing);
-	w(RbBaseLo, static_cast<uint32_t>(ring)), w(RbBaseHi, static_cast<uint32_t>(ring >> 32));
-	w(RbSize, kRingBytes / 4);
-	rmw(RbEnable, kRb1En, 0);
-	*sh8(kShSqMode) |= kQueueRingReset;
-	w(RbRptr, 0), w(RbWptr, 0);
-	w(RbWptr, r(RbRptr));
-	rmw(RbEnable, 0, kRb1En);
-	*sh8(kShSqMode) &= static_cast<uint8_t>(~(kQueueRingReset | kQueueDpgHoldOff));
-	w(Rb1DbCtrl, kDoorbellRing << 2 | kRb1DbEn);
-	flushHdp();
-	(void)r(Status);
 
 	// amdgpu_vcn_enc_ring_test_ring: END, padded with NO_OPs (zeros, already there) to the ring's alignment.
 	trail("vcn: ring test");

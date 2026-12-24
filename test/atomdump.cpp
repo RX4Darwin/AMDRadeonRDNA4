@@ -3024,18 +3024,19 @@ static int testN48N() {
 	host.jpegOn = host.jpegHold = true;
 	host.finishAt = ~0ull;
 	const uint64_t two[3] = { N48N_SEQ_LAST, ~0ull, 0 };
+	host.lostInTheWay = 1;   // the first ten seconds were another client's: this one's start again
 	uint32_t waits = 0, r = submit(plainCs);
 	const uint64_t lostFrom = host.clockNs;
-	while (r == N48N::kSuccess && waits++ < 10)
+	while (r == N48N::kSuccess && waits++ < 20)
 		r = call(N48N_SEL_WAITSEQ, two, 3, nullptr, 0, 3, nullptr, 0);
-	failures += check(r == N48N::kTimeout && waits == 5 && host.clockNs - lostFrom == N48N::kLostAfterNs && host.lostCalls == 1 &&
+	failures += check(r == N48N::kTimeout && waits == 10 && host.clockNs - lostFrom == 2 * N48N::kLostAfterNs && host.lostCalls == 2 &&
 	                  host.lostQueue == N48N::kQueueJpeg,
 	                  "n48n: lost work noticed after %llu ms, in wait %u, on queue %u", (unsigned long long)((host.clockNs - lostFrom) / 1000000),
 	                  waits, host.lostQueue);
 	const uint64_t free1b[1] = { 1 };
 	failures += check(submit(plainCs) == N48N::kAborted && call(N48N_SEL_WAITSEQ, two, 3, nullptr, 0, 3, nullptr, 0) == N48N::kAborted &&
 	                  call(N48N_SEL_QUERYINFO, nullptr, 0, nullptr, 0, 0, &info, sizeof(info)) == N48N::kSuccess &&
-	                  (info.flags & N48N_INFO_HUNG) && info.seq_emitted == info.seq_retired + 1 && host.lostCalls == 1 &&
+	                  (info.flags & N48N_INFO_HUNG) && info.seq_emitted == info.seq_retired + 1 && host.lostCalls == 2 &&
 	                  call(N48N_SEL_BOFREE, free1b, 1, nullptr, 0, 0, nullptr, 0) == N48N::kSuccess,
 	                  "n48n: after lost work: submit and wait refused, freeing still works");
 

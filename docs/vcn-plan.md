@@ -220,3 +220,18 @@ Not a route: MediaExtension (above).
    AV1 for screen recordings (replayd asks for H.264/HEVC).
 
 Needs the rig for step 0 on: video files to decode and someone to look at the result for step 2.
+
+## A stuck job, and power when idle (2026-12-24, card)
+
+- **What gets the engine stuck:** of `test/vcn-hang-probe.c`'s broken jobs only a command buffer of noise (no header). A message at an
+  unmapped address, noise for a message, and a picture without its buffers or out of noise are finished by the firmware as if nothing were
+  wrong. Before the reset the queue then served nobody until the next boot.
+- **The reset** (`vcnReset`, `src/vcn.cpp`) is amdgpu's `vcn_v5_0_0_ring_reset`: `stop_dpg_mode`, PowerDownVcn, PowerUpVcn,
+  `start_dpg_mode` with the register list through the PSP again; the firmware image stays where the PSP put it. Neither of the stop's waits
+  ends with a job stuck (the VCPU stays powered, the read pointer stays). The jobs behind the stuck one are put on the ring again; the
+  decoders they belong to carried on in 24 of 24 videos. Clearing the firmware's stack and context changed nothing.
+- **Powering the engine down when nothing uses it saves nothing here.** amdgpu does it after a second. Built and run (stash "vcn-idle"):
+  1.3 ms down, 1.5 ms up, six paused videos went on bit for bit. The socket's power was the same with it on and off: 49.7 and 49.3 W at the
+  desktop, 46.9 and 46.6 W with the displays asleep, 40 readings each, four times. The firmware's own dynamic power gating has the blocks
+  off already. Not in the driver.
+

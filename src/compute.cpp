@@ -524,6 +524,8 @@ uint32_t RDNA4Compute::start(const Env &e, uint32_t stage) {
 		rtLock = IOLockAlloc();
 	if (!smuLock)
 		smuLock = IOLockAlloc();
+	if (!pspLock)
+		pspLock = IOLockAlloc();
 	if (!smuTableLock)
 		smuTableLock = IOLockAlloc();
 	if (!gcLock)
@@ -2685,7 +2687,11 @@ bool RDNA4Compute::hdcpRun(bool dtm, uint32_t cmd, uint32_t &status) {
 		return false;
 	volatile uint8_t *shm = hdcpShm(dtm);
 	*reinterpret_cast<volatile uint32_t *>(shm + (dtm ? HdcpTa::kDtmCmd : HdcpTa::kCmd)) = cmd;
+	if (pspLock)
+		IOLockLock(pspLock);
 	const Psp::Result r = psp.invokeTa(dtm ? hdcpDtmSession : hdcpSession, cmd);
+	if (pspLock)
+		IOLockUnlock(pspLock);
 	if (!r.ok) {
 		CLOG("hdcp: %s command %u: %s (0x%x)", dtm ? "DTM" : "HDCP", cmd, r.what, r.value);
 		return false;
