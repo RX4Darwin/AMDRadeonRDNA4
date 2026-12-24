@@ -9095,6 +9095,7 @@ static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pi
 RDNA4_ANSWER_MISSING
 @end
 
+@class RDNA4MeshStages;
 @interface RDNA4MTLRenderEncoder : NSObject <MTLRenderCommandEncoder>
 - (instancetype)initWithCommandBuffer:(RDNA4MTLCommandBuffer *)commandBuffer pass:(MTLRenderPassDescriptor *)pass;
 @end
@@ -9201,6 +9202,7 @@ static NSArray<RDNA4MTLTexture *> *depthLayers(MTLRenderPassAttachmentDescriptor
 	NSUInteger _layerBase[8];   // the attachment's slice: layer l of the pass is its slice _layerBase + l
 	DrawStep *_lastStep;   // its last recorded draw (for DrawStep::next only)
 	RDNA4MTLRenderPipeline *_pipeline;
+	RDNA4MeshStages *_mesh;   // its mesh and object stages (RDNA4Mesh.hpp), nil until something is bound to them or drawn
 	uint64_t _addresses[2][kTableBuffers];
 	uint32_t _vertexStrides[kTableBuffers];
 	id<MTLBuffer> _visibility;   // the pass's visibilityResultBuffer
@@ -17188,6 +17190,8 @@ RDNA4_ANSWER_MISSING
 }
 
 @end
+
+#include "RDNA4Mesh.hpp"
 
 // ---- the router (the native desktop)
 
