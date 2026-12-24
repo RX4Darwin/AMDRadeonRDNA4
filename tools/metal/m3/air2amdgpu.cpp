@@ -3204,8 +3204,9 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 	// (RDNA4_ALLOW_SCRATCH, from the kext's RDNA4_FLAG_SCRATCH). A kext without the flag sizes scratch as WAVES waves in all, but the
 	// register counts them per shader engine: the kernel wrote past the buffer (a VM failure), the dispatches after it timed out and
 	// the compute queues stayed dead until a restart (2026-12-05, a 64-float array indexed at run time). By its descriptor's
-	// private_segment_fixed_size (<kernel>.kd + 4).
-	if (!pal && !getenv("RDNA4_ALLOW_SCRATCH")) {   // (all kernels: a spill takes scratch too, with no local array in sight)
+	// private_segment_fixed_size (<kernel>.kd + 4). With the flag, more than the kext gives a lane is refused here, where the app is told why:
+	// its kernelFits only answers that the kernel is unsupported.
+	if (!pal) {   // (all kernels: a spill takes scratch too, with no local array in sight)
 		auto obj = object::ObjectFile::createObjectFile(MemoryBufferRef(StringRef(object.data(), object.size()), "kernel"));
 		if (!obj) {
 			consumeError(obj.takeError());
@@ -3228,8 +3229,10 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 				return "the kernel's descriptor cannot be read";
 			}
 			memcpy(&scratch, bytes->data() + *at + 4, 4);
-			if (scratch)
+			if (scratch && !getenv("RDNA4_ALLOW_SCRATCH"))
 				return "the kernel needs " + std::to_string(scratch) + " bytes of scratch memory (a local array not kept in registers)";
+			if (scratch > 16384)   // kMaxPrivatePerLane (src/gfxregs.hpp)
+				return "the kernel needs " + std::to_string(scratch) + " bytes of scratch memory a lane, and a lane gets 16384 at most";
 		}
 	}
 	// The same kernel as waves of 64, kept only when it fits as well: no scratch (its ring is sized in waves of 32: twice as much a wave) and

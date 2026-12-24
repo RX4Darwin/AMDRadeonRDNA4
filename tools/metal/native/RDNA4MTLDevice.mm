@@ -14153,9 +14153,13 @@ enum { kCopyLayouts = 2 * kSlots };
 	memcpy(ib, barrier, sizeof barrier); return 15;
 }
 
+// (work queue) The ring dispatches' scratch ring: 256 waves in each shader engine, sized for 8 engines; 0 for a kernel whose waves need more
+// than 64 KiB (canDispatchOnRing keeps those off the ring). Every kernel gets slots of one size, whatever it needs: a slot's place in the ring
+// follows from COMPUTE_TMPRING_SIZE's WAVESIZE, so of two dispatches under way at once (MTLDispatchTypeConcurrent) with a size each, the
+// waves of one lay over the other's. An odd count of 256s a slot, as the draws' ring.
 - (uint64_t)computeScratch:(uint32_t)privateBytes wave32:(BOOL)wave32 tmpring:(uint32_t *)tmpring
 {
-	constexpr uint32_t kWavesPerEngine = 256u, kEngines = 8u, kMaxWaveBytes = 64u << 10, kMargin = 256u;
+	constexpr uint32_t kWavesPerEngine = 256u, kEngines = 8u, kMaxWaveBytes = 64u << 10, kSlotBytes = kMaxWaveBytes + 256u, kMargin = 256u;
 	if (privateBytes == UINT32_MAX) {
 		*tmpring = 0;
 		return 0;
@@ -14165,9 +14169,9 @@ enum { kCopyLayouts = 2 * kSlots };
 		*tmpring = 0;
 		return 0;
 	}
-	if (!_csScratch.handle && rdna4_alloc(&_gpu, (uint64_t)kMaxWaveBytes * kWavesPerEngine * kEngines, &_csScratch))
+	if (!_csScratch.handle && rdna4_alloc(&_gpu, (uint64_t)kSlotBytes * kWavesPerEngine * kEngines, &_csScratch))
 		_csScratch = rdna4_buffer_t {};
-	*tmpring = _csScratch.handle ? (kWavesPerEngine | (uint32_t)(perWave >> 8) << 12) : 0;
+	*tmpring = _csScratch.handle ? (kWavesPerEngine | (kSlotBytes >> 8) << 12) : 0;
 	return _csScratch.handle ? _csScratch.gpu : 0;
 }
 
@@ -14250,7 +14254,6 @@ enum { kCopyLayouts = 2 * kSlots };
 	}
 	const uint32_t lds = ((uint32_t)k->ldsBytes + 1023) / 1024 * 1024 / 512;   // ldsSizeField: 1 KiB granules in 512-byte units
 	const uint32_t rsrc2 = ((uint32_t)k->rsrc2 & ~(0x1ffu << 15)) | lds << 15;
-	const uint32_t curTmpring = (k->rsrc2 & 1) ? tmpring : 0;
 	const uint64_t alignedKa = (kernargBytes + 63ull) & ~63ull;
 	static const char *const chainEnv = getenv("RDNA4_CL_CHAIN");
 	const BOOL clChainOn = !chainEnv || atoi(chainEnv) != 0;
@@ -14294,6 +14297,8 @@ enum { kCopyLayouts = 2 * kSlots };
 			memcpy(ib + n, args, argsLength);
 			n += dwords;
 		};
+		// A kernel without scratch leaves the register alone: waves with scratch may still run beside it
+		const uint32_t curTmpring = (k->rsrc2 & 1) ? tmpring : _clTmpring;
 		const BOOL ahead = onCard && !again && curTmpring == _clTmpring;   // (scratch: not moved under a dispatch that may use it)
 		if (ahead) {
 			_batchTail -= 2;   // the flush, back in below
@@ -14434,9 +14439,9 @@ enum { kCopyLayouts = 2 * kSlots };
 	if (k->rsrc2 & 1) {
 		sh(0x218, { tmpring });                                                                       // COMPUTE_TMPRING_SIZE
 		sh(0x210, { (uint32_t)(scratchVa >> 8), (uint32_t)(scratchVa >> 40) });                       // COMPUTE_DISPATCH_SCRATCH_BASE
-	} else {
+	} else if (!clCont) {
 		sh(0x218, { 0 });                                                                             // COMPUTE_TMPRING_SIZE
-	}
+	}   // (a run's next slot: left alone, as above)
 	sh(0x216, { 0xffffffffu, 0xffffffffu });                                                         // STATIC_THREAD_MGMT_SE0, SE1
 	sh(0x219, { 0xffffffffu, 0xffffffffu });                                                         // SE2, SE3
 	sh(0x22b, { 0, 0, 0, 0 });                                                                        // SE4..SE7: none on Navi 48
@@ -14471,7 +14476,8 @@ enum { kCopyLayouts = 2 * kSlots };
 		_clRsrc1 = (uint32_t)k->rsrc1;
 		_clRsrc2 = rsrc2;
 		_clLds = lds;
-		_clTmpring = curTmpring;
+		if ((k->rsrc2 & 1) || !clCont)
+			_clTmpring = tmpring;
 		_clSize[0] = size[0], _clSize[1] = size[1], _clSize[2] = size[2];
 	} else if (!inRun) {
 		n += [self idleBarrier:ib + n];
