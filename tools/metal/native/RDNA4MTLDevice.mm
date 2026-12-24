@@ -6625,6 +6625,9 @@ static uint32_t readCopyMargin(void)
 - (BOOL)indexMemoryBusy:(uint64_t)at bytes:(uint64_t)bytes;   // (work queue) work given to the card and not done may write it, or reads indices there
 - (NSError *)learnIndices:(RDNA4MTLComputePipeline *)k job:(const RDNA4IndexJob &)j;
 @end
+@interface RDNA4MTLDevice (Counters)
+- (NSError *)clockInto:(uint64_t)at barrier:(BOOL)barrier;   // (work queue) the card's clock, 8 bytes, to `at`
+@end
 
 static NSError *submitVramUploadCopies(RDNA4MTLDevice *device, const std::vector<RDNA4Copy> &copies)
 {
@@ -8057,6 +8060,14 @@ struct DispatchStep {
 - (void)lacksAddress:(id<MTLBuffer>)buffer;   // (encoding) one bound that the kext refused to map: the command buffer fails
 - (NSError *)flushStagedVramCopies:(RDNA4MTLDevice *)device;
 @end
+// (encoding) Timestamps: one now; those a pass descriptor asks for at the encoder's start, and at its end (endSamples, from endEncoding)
+@interface RDNA4MTLCommandBuffer (Counters)
+- (void)sampleInto:(id<MTLCounterSampleBuffer>)buffer at:(NSUInteger)index barrier:(BOOL)barrier;
+- (void)renderSamples:(MTLRenderPassDescriptor *)pass;
+- (void)encoderSamples:(MTLComputePassSampleBufferAttachmentDescriptorArray *)attachments;
+- (void)endSamples;
+- (void)samplesLost;   // (work queue) a step failed, and those after it did not run
+@end
 
 @interface RDNA4MTLComputeEncoder : NSObject <MTLComputeCommandEncoder>
 - (instancetype)initWithCommandBuffer:(RDNA4MTLCommandBuffer *)commandBuffer;
@@ -9089,7 +9100,7 @@ static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pi
 	[self execute:commands range:NSMakeRange(0, commands.size) indirect:indirectRange(_commandBuffer, commands, indirect, offset)];
 }
 
-- (void)endEncoding { [self flushConcurrentBarrier]; }
+- (void)endEncoding { [self flushConcurrentBarrier]; [_commandBuffer endSamples]; }
 - (void)memoryBarrierWithScope:(MTLBarrierScope)scope { [self flushConcurrentBarrier]; }
 
 RDNA4_ANSWER_MISSING
@@ -10405,6 +10416,7 @@ static NSArray<RDNA4MTLTexture *> *depthLayers(MTLRenderPassAttachmentDescriptor
 			return kr ? rdna4Error(@"a multisample resolve", kr) : nil;
 		}];
 	}
+	[cb endSamples];
 }
 
 RDNA4_ANSWER_MISSING
@@ -11562,7 +11574,7 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 	[dst blitCopy:src range:range to:index];
 }
 - (void)optimizeIndirectCommandBuffer:(id<MTLIndirectCommandBuffer>)commands withRange:(NSRange)range { }   // (nothing to gain: replayed)
-- (void)endEncoding { [self flushPendingSyncs]; }
+- (void)endEncoding { [self flushPendingSyncs]; [_commandBuffer endSamples]; }
 
 RDNA4_ANSWER_MISSING
 @end
@@ -11750,6 +11762,8 @@ static void letGoLater(NSMutableArray<RDNA4Op> *__strong &ops)
 	uint64_t _createdUs, _committedUs;   // (the stats)
 	uint64_t _startedUs, _doneUs;        // when the work queue began and finished it: GPUStartTime / GPUEndTime
 	NSError *_error;
+	std::vector<volatile uint64_t *> _samples;   // the timestamps its steps take, in sample buffers those keep
+	std::vector<std::pair<id<MTLCounterSampleBuffer>, NSUInteger>> _endSamples;   // the open encoder's, for its end
 	std::vector<RDNA4Copy> _stagedVramCopies;
 	NSError *_stagedVramError;
 	struct Replayed { RDNA4MTLIndirectCommandBuffer *commands; NSRange range; uint64_t edits; };
@@ -12357,11 +12371,13 @@ static int64_t earlyBacklog(void)
 
 - (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDescriptor:(MTLComputePassDescriptor *)descriptor
 {
+	[self encoderSamples:descriptor.sampleBufferAttachments];
 	return [self computeCommandEncoder];
 }
 
 - (id<MTLRenderCommandEncoder>)renderCommandEncoderWithDescriptor:(MTLRenderPassDescriptor *)pass
 {
+	[self renderSamples:pass];   // (before the pass's clears)
 	return [[RDNA4MTLRenderEncoder alloc] initWithCommandBuffer:self pass:pass];
 }
 
@@ -12377,6 +12393,7 @@ static int64_t earlyBacklog(void)
 
 - (id<MTLBlitCommandEncoder>)blitCommandEncoderWithDescriptor:(MTLBlitPassDescriptor *)descriptor
 {
+	[self encoderSamples:(MTLComputePassSampleBufferAttachmentDescriptorArray *)descriptor.sampleBufferAttachments];   // (the same properties)
 	return [self blitCommandEncoder];
 }
 
@@ -12475,6 +12492,8 @@ static int64_t earlyBacklog(void)
 			if (!draw)
 				statAdd(kStatSteps, 1), statAdd(kStatStepUs, t2 - t1), statMax(gStepMaxUs, t2 - t1);
 		}
+		if (why)
+			[self samplesLost];
 		// Scheduled once every draw is on the gfx ring, before they are waited for: WindowServer hands its frame to the display then
 		// (commitAndWaitUntilSubmitted), and the kext's present copies it behind them on the same ring, after an idle barrier. Scheduled
 		// when the command buffer only started, the display showed frames half drawn (a moving window torn between two places); scheduled
@@ -14128,6 +14147,7 @@ RDNA4_ANSWER_MISSING
 	RDNA4MTLBuffer *_rereadCopies[4];   // rereadCopy:
 	RDNA4MTLBuffer *_copyLayouts;   // rdna4_copy_plane's layouts, a ring of kCopyLayouts (the kernel reads its layout by address)
 	uint32_t _copyLayoutNext;
+	id<MTLBuffer> _clockWord;   // (work queue) sampleTimestamps:gpuTimestamp:'s
 	rdna4_program_t _fsr[2];   // easu, rcas (upscale:into:)
 	rdna4_buffer_t _fsrMid;    // EASU's output, RCAS's input: the largest drawable upscaled so far
 }
@@ -17190,6 +17210,295 @@ RDNA4_ANSWER_MISSING
 @end
 
 // ---- the router (the native desktop)
+
+// ---- counters: the timestamp set
+//
+// A sample is the card's 64-bit clock (100 MHz, the reference clock: it runs on whatever the shader clock does), written by the command
+// processor into the sample buffer: RELEASE_MEM of a BOTTOM_OF_PIPE_TS event with DATA_SEL 3, Mesa's radv_write_timestamp and the packet
+// RDNA4_DRAWTIME ends each draw with. It is taken once the draws before it are done, and nothing waits for it but the submission's own fence,
+// which comes behind it on the ring: a completed command buffer's samples are in memory. Encoders of every kind and the steps the CPU or the
+// kext's compute queue runs (each after a drain) keep the gfx ring's order, so the samples do too, across command buffers and queues.
+//
+// Apps get nanoseconds, as from Apple's drivers for AMD cards (wgpu takes 1 ns a tick for them; others work the period out from two
+// sampleTimestamps:gpuTimestamp: pairs, whose GPU side is this same clock in the same unit).
+enum : uint64_t { kClockTickNs = 10 };
+
+static uint64_t clockNs(uint64_t ticks) { return ticks && ticks != MTLCounterErrorValue ? ticks * kClockTickNs : MTLCounterErrorValue; }
+
+@interface RDNA4MTLCounter : NSObject <MTLCounter>
+@end
+@implementation RDNA4MTLCounter
+- (NSString *)name { return MTLCommonCounterTimestamp; }
+@end
+
+@interface RDNA4MTLCounterSet : NSObject <MTLCounterSet>
+@end
+@implementation RDNA4MTLCounterSet
+- (NSString *)name { return MTLCommonCounterSetTimestamp; }
+- (NSArray<id<MTLCounter>> *)counters
+{
+	static NSArray *all;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ all = @[ [RDNA4MTLCounter new] ]; });
+	return all;
+}
+@end
+
+@interface RDNA4MTLCounterSampleBuffer : NSObject <MTLCounterSampleBuffer>
+@property (readonly) uint64_t gpu;             // its first sample, 8 bytes each: the clock's ticks, MTLCounterErrorValue where none was taken
+@property (readonly) volatile uint64_t *cpu;
+- (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLCounterSampleBufferDescriptor *)descriptor;
+- (void)resolve:(NSRange)range into:(uint64_t *)out;   // (a range within it) in nanoseconds
+@end
+@implementation RDNA4MTLCounterSampleBuffer {
+	RDNA4MTLDevice *_device;
+	id<MTLBuffer> _store;
+	BOOL _private;
+}
+@synthesize label = _label, sampleCount = _sampleCount;
+- (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLCounterSampleBufferDescriptor *)descriptor
+{
+	if (!(self = [super init]))
+		return nil;
+	_device = device;
+	_label = [descriptor.label copy];
+	_sampleCount = descriptor.sampleCount;
+	_private = descriptor.storageMode == MTLStorageModePrivate;
+	_store = [device newBufferWithLength:_sampleCount * 8 options:MTLResourceStorageModeShared];
+	_gpu = _store.gpuAddress;
+	_cpu = (volatile uint64_t *)cpuOf(_store);
+	if (!_gpu || (_gpu & 7) || !_cpu)
+		return nil;
+	memset((void *)_cpu, 0xff, _sampleCount * 8);
+	return self;
+}
+- (id<MTLDevice>)device { return _device; }
+- (void)resolve:(NSRange)range into:(uint64_t *)out
+{
+	for (NSUInteger i = 0; i < range.length; i++)
+		out[i] = clockNs(_cpu[range.location + i]);
+}
+- (NSData *)resolveCounterRange:(NSRange)range
+{
+	if (_private || range.location > _sampleCount || range.length > _sampleCount - range.location)
+		return nil;
+	NSMutableData *data = [NSMutableData dataWithLength:range.length * sizeof(MTLCounterResultTimestamp)];
+	[self resolve:range into:(uint64_t *)data.mutableBytes];
+	return data;
+}
+@end
+
+// A sample buffer of ours that `range` lies in, else nil, traced: the call is left out, as a write past the buffer would reach other memory
+static RDNA4MTLCounterSampleBuffer *samplesOf(id<MTLCounterSampleBuffer> buffer, NSRange range)
+{
+	RDNA4MTLCounterSampleBuffer *b = [(id)buffer isKindOfClass:[RDNA4MTLCounterSampleBuffer class]] ? (RDNA4MTLCounterSampleBuffer *)buffer : nil;
+	if (b && range.location <= b.sampleCount && range.length <= b.sampleCount - range.location)
+		return b;
+	RTRACE(20, @"counter samples %lu to %lu of a buffer of %lu%@: left out", (unsigned long)range.location, (unsigned long)NSMaxRange(range),
+	       (unsigned long)b.sampleCount, b ? @"" : @" (not this device's)");
+	return nil;
+}
+
+@implementation RDNA4MTLCommandBuffer (Counters)
+- (void)sampleInto:(id<MTLCounterSampleBuffer>)buffer at:(NSUInteger)index barrier:(BOOL)barrier
+{
+	if (!buffer || index == MTLCounterDontSample)
+		return;
+	RDNA4MTLCounterSampleBuffer *b = samplesOf(buffer, NSMakeRange(index, 1));
+	if (!b)
+		return;
+	RDNA4MTLDevice *device = (RDNA4MTLDevice *)self.device;
+	volatile uint64_t *const cpu = b.cpu + index;
+	_samples.push_back(cpu);
+	[self recordDraw:^NSError * {
+		*cpu = MTLCounterErrorValue;   // (what an earlier use left: not taken for this one's, should the card never get to it)
+		return [device clockInto:b.gpu + 8 * index barrier:barrier];
+	}];
+}
+- (void)samplesLost
+{
+	for (volatile uint64_t *sample : _samples)
+		*sample = MTLCounterErrorValue;
+}
+// The stages of a pass overlap on the card, draw after draw. The start of either is the pass's (the work before it done), the end of either
+// the pass's too, bottom of pipe: Mesa gives Vulkan's timestamps after the vertex stage so as well.
+- (void)renderSamples:(MTLRenderPassDescriptor *)pass
+{
+	_endSamples.clear();
+	MTLRenderPassSampleBufferAttachmentDescriptorArray *attachments = pass.sampleBufferAttachments;
+	for (NSUInteger i = 0; i < 4; i++) {   // (Metal's limit)
+		MTLRenderPassSampleBufferAttachmentDescriptor *a = attachments[i];
+		id<MTLCounterSampleBuffer> b = a.sampleBuffer;
+		if (!b)
+			continue;
+		[self sampleInto:b at:a.startOfVertexSampleIndex barrier:NO];
+		[self sampleInto:b at:a.startOfFragmentSampleIndex barrier:NO];
+		_endSamples.push_back({ b, a.endOfVertexSampleIndex });
+		_endSamples.push_back({ b, a.endOfFragmentSampleIndex });
+	}
+}
+- (void)encoderSamples:(MTLComputePassSampleBufferAttachmentDescriptorArray *)attachments
+{
+	_endSamples.clear();
+	for (NSUInteger i = 0; i < 4; i++) {
+		MTLComputePassSampleBufferAttachmentDescriptor *a = attachments[i];
+		id<MTLCounterSampleBuffer> b = a.sampleBuffer;
+		if (!b)
+			continue;
+		[self sampleInto:b at:a.startOfEncoderSampleIndex barrier:NO];
+		_endSamples.push_back({ b, a.endOfEncoderSampleIndex });
+	}
+}
+- (void)endSamples
+{
+	for (const auto &s : _endSamples)
+		[self sampleInto:s.first at:s.second barrier:NO];
+	_endSamples.clear();
+}
+@end
+
+@implementation RDNA4MTLRenderEncoder (Counters)
+- (void)sampleCountersInBuffer:(id<MTLCounterSampleBuffer>)buffer atSampleIndex:(NSUInteger)index withBarrier:(BOOL)barrier
+{
+	[_commandBuffer sampleInto:buffer at:index barrier:barrier];
+}
+@end
+
+@implementation RDNA4MTLComputeEncoder (Counters)
+- (void)sampleCountersInBuffer:(id<MTLCounterSampleBuffer>)buffer atSampleIndex:(NSUInteger)index withBarrier:(BOOL)barrier
+{
+	[_commandBuffer sampleInto:buffer at:index barrier:barrier];
+}
+@end
+
+@implementation RDNA4MTLAccelerationStructureEncoder (Counters)
+- (void)sampleCountersInBuffer:(id<MTLCounterSampleBuffer>)buffer atSampleIndex:(NSUInteger)index withBarrier:(BOOL)barrier
+{
+	[_commandBuffer sampleInto:buffer at:index barrier:barrier];
+}
+@end
+
+@implementation RDNA4MTLBlitEncoder (Counters)
+- (void)sampleCountersInBuffer:(id<MTLCounterSampleBuffer>)buffer atSampleIndex:(NSUInteger)index withBarrier:(BOOL)barrier
+{
+	[self flushPendingSyncs];
+	[_commandBuffer sampleInto:buffer at:index barrier:barrier];
+}
+// Through a buffer of the CPU's, filled once the samples before it are taken (a step: it drains), then copied as any buffer: the destination
+// may be in the card's memory.
+- (void)resolveCounters:(id<MTLCounterSampleBuffer>)buffer inRange:(NSRange)range destinationBuffer:(id<MTLBuffer>)destination
+      destinationOffset:(NSUInteger)offset
+{
+	RDNA4MTLCounterSampleBuffer *b = samplesOf(buffer, range);
+	if (!b || !range.length || !destination)
+		return;
+	const NSUInteger bytes = range.length * sizeof(MTLCounterResultTimestamp);
+	if (offset > destination.length || bytes > destination.length - offset) {
+		RTRACE(20, @"%lu bytes of counters to offset %lu of a buffer of %lu: left out", (unsigned long)bytes, (unsigned long)offset, (unsigned long)destination.length);
+		return;
+	}
+	id<MTLBuffer> resolved = [_commandBuffer.device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+	[self flushPendingSyncs];
+	[_commandBuffer record:^NSError * {
+		if (!cpuOf(resolved))
+			return rdna4Error(@"no memory to resolve counters in", 0);
+		[b resolve:range into:(uint64_t *)cpuOf(resolved)];
+		return nil;
+	}];
+	[self copyFromBuffer:resolved sourceOffset:0 toBuffer:destination destinationOffset:offset size:bytes];
+}
+@end
+
+@implementation RDNA4MTLDevice (Counters)
+// The sample's packet, in a slot of its own. `barrier`: the work before it done and the caches written back first, and the work after it
+// begins only then (gpuBarrier:; a concurrent encoder's dispatches waited for before that, which a RELEASE_MEM alone does not do). Without:
+// behind the draws and serial dispatches before it, beside a concurrent encoder's, and a run of overlapping draws goes on over it.
+- (NSError *)clockInto:(uint64_t)at barrier:(BOOL)barrier
+{
+	if (!self.gfx)
+		return rdna4Error(@"a timestamp without the device's gfx buffers", 0);
+	if (barrier)
+		if (NSError *why = [self flushConcurrentCompute] ?: [self gpuBarrier:NULL count:0])
+			return why;
+	uint32_t slot = 0;
+	if (NSError *why = [self takeSlot:&slot])
+		return why;
+	const uint32_t stamp[8] = { Pm4::header(Pm4::OpReleaseMem, 6), 0x528u, 3u << 29, (uint32_t)at, (uint32_t)(at >> 32), 0, 0, 0 };
+	memcpy(_ibCpu + (uint64_t)slot * RDNA4_TRIRUN_PAGE, stamp, sizeof stamp);
+	_slotKind[slot] = drawTimeOn() ? kSlotBarrier : 0;
+	_slotPipe[slot] = nil;
+	[self queueSlot:slot dwords:8];
+	return nil;
+}
+
+// The start and end of encoders (their stages: renderSamples:), and between draws, dispatches and blits. No tiles here.
+- (BOOL)supportsCounterSampling:(MTLCounterSamplingPoint)point
+{
+	return point == MTLCounterSamplingPointAtStageBoundary || point == MTLCounterSamplingPointAtDrawBoundary ||
+	       point == MTLCounterSamplingPointAtDispatchBoundary || point == MTLCounterSamplingPointAtBlitBoundary;
+}
+
+// No statistic or stage utilization set: their counters are not read here, and a set is not offered with made-up ones
+- (NSArray<id<MTLCounterSet>> *)counterSets
+{
+	static NSArray *all;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{ all = @[ [RDNA4MTLCounterSet new] ]; });
+	return all;
+}
+
+- (id<MTLCounterSampleBuffer>)newCounterSampleBufferWithDescriptor:(MTLCounterSampleBufferDescriptor *)descriptor error:(NSError **)error
+{
+	enum : NSUInteger { kMaxSamples = 1 << 20 };
+	const MTLStorageMode mode = descriptor.storageMode;
+	NSString *why = nil;
+	if (![descriptor.counterSet.name isEqualToString:MTLCommonCounterSetTimestamp])
+		why = [NSString stringWithFormat:@"the counter set %@: only the timestamp set is supported", descriptor.counterSet.name];
+	else if (!descriptor.sampleCount || descriptor.sampleCount > kMaxSamples)
+		why = [NSString stringWithFormat:@"%lu samples: 1 to %lu are supported", (unsigned long)descriptor.sampleCount, (unsigned long)kMaxSamples];
+	else if (mode != MTLStorageModeShared && mode != MTLStorageModePrivate)
+		why = @"a counter sample buffer's storage mode is shared or private";
+	id<MTLCounterSampleBuffer> buffer = why ? nil : [[RDNA4MTLCounterSampleBuffer alloc] initWithDevice:self descriptor:descriptor];
+	if (error)
+		*error = buffer ? nil : [NSError errorWithDomain:MTLCounterErrorDomain
+		                                            code:why ? MTLCounterSampleBufferErrorInvalid : MTLCounterSampleBufferErrorOutOfMemory
+		                                        userInfo:@{ NSLocalizedDescriptionKey : why ?: @"no memory for a counter sample buffer" }];
+	return buffer;
+}
+
+// The host's clock (mach_absolute_time's, in nanoseconds) and the card's at one moment. There is no reading of the card's clock but by a
+// packet: the shortest of a few round trips on an idle ring, and the middle of it on the host's side, so the pair is off by half of that
+// trip at most. It waits for the work committed before it. A card that does not answer: 0 for its side.
+- (void)sampleTimestamps:(MTLTimestamp *)cpuTimestamp gpuTimestamp:(MTLTimestamp *)gpuTimestamp
+{
+	__block uint64_t cpu = clock_gettime_nsec_np(CLOCK_UPTIME_RAW), gpu = 0;
+	dispatch_block_t sample = ^{
+		if (!self->_clockWord)
+			self->_clockWord = [self newBufferWithLength:8 options:MTLResourceStorageModeShared];
+		volatile uint64_t *const word = (volatile uint64_t *)cpuOf(self->_clockWord);
+		if (!word || !self->_clockWord.gpuAddress || [self drainGfx])
+			return;
+		uint64_t shortest = UINT64_MAX;
+		for (int i = 0; i < 4; i++) {
+			*word = MTLCounterErrorValue;
+			const uint64_t before = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+			if ([self clockInto:self->_clockWord.gpuAddress barrier:NO] || [self drainGfx])
+				return;
+			const uint64_t trip = clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - before, ns = clockNs(*word);
+			if (ns != MTLCounterErrorValue && trip < shortest)
+				shortest = trip, cpu = before + trip / 2, gpu = ns;
+		}
+	};
+	if (dispatch_get_specific(&kWorkQueueKey))
+		sample();
+	else
+		dispatch_sync(_work, sample);
+	if (cpuTimestamp)
+		*cpuTimestamp = cpu;
+	if (gpuTimestamp)
+		*gpuTimestamp = gpu;
+}
+@end
 
 // The paravirtual accelerator's Metal plug-in class while the kext routes it here (src/accelcensus.cpp routePv: debug.rdna4_nativemtl=2 or 3,
 // rdna4-nativews): a process the accelerator's RDNA4NativeProcesses names (WindowServer), or one started with RDNA4_NATIVE_MTL=router, gets our
