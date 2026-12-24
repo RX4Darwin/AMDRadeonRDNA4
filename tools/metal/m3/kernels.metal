@@ -127,3 +127,37 @@ kernel void rdna4_copy_plane(device const uint4 *src [[buffer(0)]], device uint4
     if (p.x < layout[0] && p.y < layout[1])
         dst[p.y * layout[3] + p.x] = src[p.y * layout[2] + p.x];
 }
+
+// Before an indirect dispatch whose group counts the card wrote: they, checked, to where the command processor reads them, and the kernel's
+// arguments with the grid's size made from them to where it reads those. at[0]: the threads in a group, which word of the arguments
+// the grid's size begins at; at[1 to 24]: the arguments. out[0 to 23]: the arguments, out[24]: the counts, folded as foldGroups does
+// (RDNA4MTLDevice.mm). One group of 32 threads, each writes one of them. A grid past 32 bits on a side, or 2^32 groups and more: no
+// groups, and refused says so with the counts.
+kernel void rdna4_dispatch_counts(device const packed_uint3 &counts [[buffer(0)]], constant uint4 *at [[buffer(1)]], device uint4 *out [[buffer(2)]],
+                                  device uint4 *refused [[buffer(3)]], uint i [[thread_position_in_grid]])
+{
+    uint3 n = uint3(counts);
+    if (n.x == 0 || n.y == 0 || n.z == 0)
+        n = 0;
+    const uint3 size = at[0].xyz;
+    const ulong plane = ulong(n.x) * n.y;
+    const uint3 past = mulhi(n, size);
+    const bool tooMany = (past.x | past.y | past.z) != 0 || (plane >> 32) != 0 || ((plane & 0xffffffff) * n.z >> 32) != 0;
+    if (tooMany && i == 0)
+        refused[0] = uint4(n, 1);
+    if (tooMany)
+        n = 0;
+    if (i < 24) {
+        const uint3 grid = n * size;
+        uint4 v = at[1 + i];
+        for (uint k = 0; k < 4; k++) {
+            const uint word = 4 * i + k - at[0].w;
+            if (word < 3)
+                v[k] = grid[word];
+        }
+        out[i] = v;
+    } else if (i == 24) {
+        const uint2 chunks = (max(n.yz, 1) - 1) / 65535 + 1;
+        out[24] = uint4(n.x * chunks.x * chunks.y, min(n.yz, 65535), 0);
+    }
+}
