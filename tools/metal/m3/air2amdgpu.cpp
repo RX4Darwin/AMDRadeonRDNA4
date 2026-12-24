@@ -4876,14 +4876,131 @@ static std::vector<LinkEntry> linkEntries(StringRef in) {
 	return out;
 }
 
+// Two types laid out alike, though perhaps two named structs (each linked module brings its own)
+static bool sameShape(Type *a, Type *b) {
+	return a == b || (a->getTypeID() == b->getTypeID() && (a->isStructTy() || a->isArrayTy() || a->isFunctionTy()) &&
+	                  a->getNumContainedTypes() == b->getNumContainedTypes() &&
+	                  (!a->isArrayTy() || a->getArrayNumElements() == b->getArrayNumElements()) &&
+	                  std::equal(a->subtype_begin(), a->subtype_end(), b->subtype_begin(), sameShape));
+}
+
+// Calls through a visible function table (air.get_function_pointer_visible_function_table(table, index), then a call of the pointer) as plain
+// calls: a pipeline can only call the functions it was linked with, `targets` by their numbers, so the pointer is a function's number out of
+// the table's memory (include/rdna4mtlc.h) and the call a switch over the numbers of those of its signature. No code address is ever read
+// from memory, and there is no calling convention and no stack: the functions are inlined as other linked ones are. Metal leaves open what
+// becomes of a call through an empty entry, an index past the table's end or a table of a pipeline with other linked functions. Here it does
+// nothing and returns zeros: only an index below the table's size is read. `kept`: the translated function.
+static std::string lowerFunctionTables(Module &m, ArrayRef<std::pair<uint64_t, Function *>> targets, uint32_t tag, StringRef kept) {
+	Function *get = m.getFunction("air.get_function_pointer_visible_function_table");
+	if (!get)
+		return "";
+	SmallVector<LoadInst *, 4> heads;
+	for (User *u : make_early_inc_range(get->users())) {
+		auto *c = dyn_cast<CallInst>(u);
+		if (!c || c->getCalledFunction() != get)
+			return "a visible function table read in an unknown way";
+		IRBuilder<> b(c);
+		Value *table = c->getArgOperand(0), *none = b.getInt64(0);
+		// (frozen: an undefined index may otherwise be one value in the comparison and another in the address)
+		Value *index = b.CreateZExtOrTrunc(b.CreateFreeze(c->getArgOperand(1)), b.getInt64Ty());
+		heads.push_back(b.CreateAlignedLoad(b.getInt64Ty(), table, Align(8)));
+		Value *known = b.CreateAnd(b.CreateICmpEQ(b.CreateLShr(heads.back(), 32), b.getInt64(tag)),
+		                           b.CreateICmpULT(index, b.CreateAnd(heads.back(), b.getInt64(UINT32_MAX))));
+		Value *slot = b.CreateGEP(b.getInt64Ty(), table, b.CreateSelect(known, b.CreateAdd(index, b.getInt64(1)), none));
+		Value *number = b.CreateSelect(known, b.CreateAlignedLoad(b.getInt64Ty(), slot, Align(8)), none);
+		c->replaceAllUsesWith(b.CreateIntToPtr(number, c->getType()));
+		c->eraseFromParent();
+	}
+	SmallVector<CallInst *, 8> calls;
+	for (Function &f : m)
+		for (Instruction &i : instructions(f))
+			if (auto *c = dyn_cast<CallInst>(&i); c && !c->isInlineAsm() && !isa<Function>(c->getCalledOperand()->stripPointerCasts()))
+				calls.push_back(c);
+	for (CallInst *c : calls) {
+		FunctionType *type = c->getFunctionType();
+		Value *number = IRBuilder<>(c).CreatePtrToInt(c->getCalledOperand(), Type::getInt64Ty(m.getContext()));
+		BasicBlock *head = c->getParent(), *after = head->splitBasicBlock(c, "table.after");
+		BasicBlock *none = BasicBlock::Create(m.getContext(), "table.none", head->getParent(), after);
+		IRBuilder<>(none).CreateBr(after);
+		head->getTerminator()->eraseFromParent();
+		SwitchInst *which = IRBuilder<>(head).CreateSwitch(number, none);
+		PHINode *result = type->getReturnType()->isVoidTy() ? nullptr : PHINode::Create(type->getReturnType(), 1, "", after->begin());
+		if (result)
+			result->addIncoming(Constant::getNullValue(type->getReturnType()), none);
+		const SmallVector<Value *, 8> args(c->args());
+		for (const auto &[n, f] : targets) {
+			if (!sameShape(f->getFunctionType(), type))
+				continue;
+			if (f->getFunctionType() != type)
+				return "the linked function " + f->getName().str() + " and its call have different structs";
+			BasicBlock *call = BasicBlock::Create(m.getContext(), "table.call", head->getParent(), after);
+			IRBuilder<> b(call);
+			Value *v = b.CreateCall(f, args);
+			b.CreateBr(after);
+			which->addCase(b.getInt64(n), call);
+			if (result)
+				result->addIncoming(v, call);
+		}
+		if (result)
+			c->replaceAllUsesWith(result);
+		c->eraseFromParent();
+	}
+	// A function that comes back to itself, through a table or not, cannot be inlined.
+	std::map<Function *, bool> done;   // (false: being looked at)
+	std::function<bool(Function *)> returns = [&](Function *f) {
+		if (const auto [at, first] = done.insert({f, false}); !first)
+			return !at->second;
+		for (Instruction &i : instructions(*f))
+			if (auto *c = dyn_cast<CallInst>(&i); c && c->getCalledFunction() && returns(c->getCalledFunction()))
+				return true;
+		done[f] = true;
+		return false;
+	};
+	for (Function &f : m)
+		if (returns(&f))
+			return "the function " + f.getName().str() + " calls itself through a visible function table";
+	// The tables are the kernel's own arguments, whose slots the host fills (an unbound one with zeros); one out of an argument buffer, which
+	// the argument encoder does not write, would be read wherever its bytes point.
+	done.clear();
+	if (Function *f = m.getFunction(kept))
+		returns(f);   // (what it reaches)
+	for (LoadInst *head : heads) {
+		if (!done.count(head->getFunction()))
+			continue;
+		SmallVector<Value *, 8> from{head->getPointerOperand()};
+		SmallPtrSet<Value *, 8> seen;
+		while (!from.empty()) {
+			Value *v = from.pop_back_val()->stripPointerCasts();
+			if (!seen.insert(v).second)
+				continue;
+			auto *a = dyn_cast<Argument>(v);
+			if (auto *p = dyn_cast<PHINode>(v)) {
+				append_range(from, p->incoming_values());
+			} else if (auto *s = dyn_cast<SelectInst>(v)) {
+				from.append({s->getTrueValue(), s->getFalseValue()});
+			} else if (!a) {
+				return "a visible function table that is not an argument of the kernel (in an argument buffer) is not supported yet";
+			} else if (a->getParent()->getName() != kept) {
+				for (User *u : a->getParent()->users())
+					if (auto *c = dyn_cast<CallInst>(u); c && c->getCalledFunction() == a->getParent())
+						from.push_back(c->getArgOperand(a->getArgNo()));
+			}
+		}
+	}
+	return "";
+}
+
 // The linked functions of `linked` (after the first, the translated one) linked into `m`, and each call through `X.MTL_VISIBLE_FN_REF` made
 // a call of X and inlined: the module as plain AIR again, which is what the rest of the translation knows. `kept`: the translated one.
 static std::string linkFunctions(Module &m, const std::vector<LinkEntry> &linked, StringRef kept) {
 	if (linked.size() < 2)
-		return "";
+		return lowerFunctionTables(m, {}, RDNA4_MTLC_TABLE_TAG, kept);
+	SmallVector<std::pair<uint64_t, Function *>, 16> targets;
+	uint32_t tag = RDNA4_MTLC_TABLE_TAG;
 	SmallVector<Function *, 16> defs;
 	for (size_t i = 1; i < linked.size(); i++) {
 		std::string fn = linked[i].name.str();
+		tag = rdna4_mtlc_table_tag(tag, fn.c_str());
 		const StringRef bitcode = linked[i].data.starts_with("MTLB") ? functionBitcode(linked[i].data, linked[i].name, fn) : linked[i].data;
 		if (bitcode.empty())
 			return "no linked function " + fn;
@@ -4899,6 +5016,7 @@ static std::string linkFunctions(Module &m, const std::vector<LinkEntry> &linked
 		if (!def || def->isDeclaration())
 			continue;
 		defs.push_back(def);
+		targets.push_back({i, def});
 		if (!ref)
 			continue;
 		for (User *u : make_early_inc_range(ref->users()))
@@ -4923,6 +5041,8 @@ static std::string linkFunctions(Module &m, const std::vector<LinkEntry> &linked
 		if (ref->use_empty())
 			ref->eraseFromParent();
 	}
+	if (const std::string why = lowerFunctionTables(m, targets, tag, kept); !why.empty())
+		return why;
 	// Inlined once all are in: one linked function may call another (a few rounds; Metal's visible functions here do not recurse).
 	bool more = true;
 	for (int round = 0; more && round < 16; round++) {
@@ -5232,7 +5352,8 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 			roles[index] = {GroupBuffer, location};
 			groupBuffers++;
 		} else if (kind == "air.buffer" || kind == "air.indirect_buffer" || kind == "air.primitive_acceleration_structure" ||
-		           kind == "air.instance_acceleration_structure") {   // the structures: their address, as a buffer's
+		           kind == "air.instance_acceleration_structure" ||
+		           kind == "air.visible_function_table") {   // the structures and tables: their address, as a buffer's
 			int location = -1;
 			bool writes = false;
 			for (unsigned k = 2; k < a->getNumOperands(); k++) {

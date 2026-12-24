@@ -17,6 +17,8 @@
  */
 #pragma once
 
+#include <stdint.h>
+
 #define RDNA4_MTLC_TYPE 0x4d544c43u   /* 'MTLC' */
 #define RDNA4_MTLC_MAX_LIB (1u << 20)
 #define RDNA4_MTLC_MAX_ELF (1u << 20)
@@ -32,6 +34,18 @@ enum { kMtlcNext = 0, kMtlcDeliver = 1 };
  * payload, the mesh threadgroups an object may ask for, the threads of a threadgroup (at most; 0: the function does not say)} */
 #define RDNA4_MTLC_MESH 0x4853454du   /* 'MESH' */
 #define RDNA4_MTLC_MESH_WORDS 9u
+
+/* A visible function table's memory: 64-bit words, the first {u32 entries, u32 tag}, then for each entry the number of its function (1 .. in
+ * the order the pipeline's linked functions were given to the translator; 0: none). The kernel calls only through a table that has its own
+ * tag, which is made of the linked functions' names: from RDNA4_MTLC_TABLE_TAG, one after the other, each with its terminating zero. */
+#define RDNA4_MTLC_TABLE_TAG 0x811c9dc5u
+static inline uint32_t rdna4_mtlc_table_tag(uint32_t tag, const char *name)
+{
+	do
+		tag = (tag ^ (uint8_t)*name) * 16777619u;   /* (FNV-1a) */
+	while (*name++);
+	return tag;
+}
 
 /* A vertex or fragment shader's table (the host fills it; the shader finds its address in two user SGPRs): the buffers' 64-bit addresses at
  * +0 (indices 0-7), texture n's T# (8 dwords) at RDNA4_MTLC_TABLE_TEXTURES + 32 n, sampler n's S# (4 dwords) at RDNA4_MTLC_TABLE_SAMPLERS

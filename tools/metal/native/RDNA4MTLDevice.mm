@@ -6090,6 +6090,89 @@ static id stateOf(uint64_t handle)
 	return at == gStates.end() ? nil : at->second;
 }
 
+// ---- function pointers (compute kernels only)
+
+// Whether two function objects are the same function: a library makes a new object each time it is asked for one
+static BOOL sameFunction(id<MTLFunction> a, id<MTLFunction> b)
+{
+	return a == b || ([a.name isEqualToString:b.name] && [functionAir(a, nil) isEqualToData:functionAir(b, nil)]);
+}
+
+// The functions a compute descriptor links into its kernel, each once: `functions`, which it calls through visible function tables, and
+// `privateFunctions`, which it calls by name. (binaryFunctions are not linked: they get no handle.)
+static NSArray<id<MTLFunction>> *linkedFunctions(MTLLinkedFunctions *linked)
+{
+	NSMutableArray<id<MTLFunction>> *all = [NSMutableArray array];
+	for (NSArray<id<MTLFunction>> *some in @[ linked.functions ?: @[], linked.privateFunctions ?: @[] ])
+		for (id<MTLFunction> f in some)
+			if ([all indexOfObjectPassingTest:^BOOL(id<MTLFunction> g, NSUInteger, BOOL *) { return sameFunction(f, g); }] == NSNotFound)
+				[all addObject:f];
+	return all;
+}
+
+// A function as its pipeline's kernel calls it: its number there, for tables with the same tag (rdna4mtlc.h)
+@interface RDNA4MTLFunctionHandle : NSObject <MTLFunctionHandle>
+@property (readonly) uint32_t number, tag;
+@end
+@implementation RDNA4MTLFunctionHandle {
+	id<MTLFunction> _function;
+}
+- (instancetype)initWithFunction:(id<MTLFunction>)function number:(uint32_t)number tag:(uint32_t)tag
+{
+	if ((self = [super init]))
+		_function = function, _number = number, _tag = tag;
+	return self;
+}
+- (MTLFunctionType)functionType { return _function.functionType; }
+- (NSString *)name { return _function.name; }
+- (id<MTLDevice>)device { return _function.device; }
+
+RDNA4_ANSWER_MISSING
+@end
+
+@interface RDNA4MTLVisibleFunctionTable : NSObject <MTLVisibleFunctionTable>
+@property (readonly) id<MTLBuffer> memory;   // as rdna4mtlc.h has it
+@end
+@implementation RDNA4MTLVisibleFunctionTable {
+	uint32_t _count, _tag;
+}
+@synthesize label;
+- (instancetype)initWithDevice:(id<MTLDevice>)device count:(NSUInteger)count tag:(uint32_t)tag
+{
+	if (!(self = [super init]) || count >= UINT32_MAX)
+		return nil;
+	_memory = [device newBufferWithLength:8 * (count + 1) options:MTLResourceStorageModeShared];   // (zeros: no functions)
+	if (!_memory)
+		return nil;
+	_count = (uint32_t)count, _tag = tag;
+	const uint32_t head[2] = { _count, tag };
+	memcpy(cpuOf(_memory), head, sizeof head);
+	return self;
+}
+- (void)setFunction:(id<MTLFunctionHandle>)function atIndex:(NSUInteger)index
+{
+	if (index >= _count) {
+		RLOG(@"RDNA4MTL: a function at index %lu of a visible function table of %u, left out", (unsigned long)index, _count);
+		return;
+	}
+	RDNA4MTLFunctionHandle *handle = [(id)function isKindOfClass:[RDNA4MTLFunctionHandle class]] ? (RDNA4MTLFunctionHandle *)function : nil;
+	if (function && handle.tag != _tag)
+		RLOG(@"RDNA4MTL: %@ is a function of another pipeline than its visible function table's, left out", function.name);
+	((uint64_t *)cpuOf(_memory))[index + 1] = handle.tag == _tag ? handle.number : 0;
+}
+- (void)setFunctions:(const id<MTLFunctionHandle> __unsafe_unretained[])functions withRange:(NSRange)range
+{
+	for (NSUInteger i = 0; i < range.length; i++)
+		[self setFunction:functions[i] atIndex:range.location + i];
+}
+- (id<MTLDevice>)device { return _memory.device; }
+- (NSUInteger)allocatedSize { return _memory.allocatedSize; }
+- (MTLStorageMode)storageMode { return MTLStorageModeShared; }
+- (MTLResourceID)gpuResourceID { return (MTLResourceID){ ._impl = 0 }; }   // (a table in an argument buffer: the translator refuses the kernel)
+
+RDNA4_ANSWER_MISSING
+@end
+
 // ---- compute pipelines
 
 enum RDNA4IndexKind { kIndexTriSeq = 1, kIndexQuadSeq = 2, kIndexTri16 = 4, kIndexStripSeq = 8, kIndexFanSeq = 16, kIndexKindLast = kIndexFanSeq };
@@ -6291,11 +6374,13 @@ static std::vector<__unsafe_unretained RDNA4MTLComputePipeline *> &gLoadedComput
 	uint64_t _staticLdsBytes;
 	rdna4_buffer_t _codeBuf;
 	BOOL _codeCached;
+	NSArray<id<MTLFunction>> *_linked;   // (their numbers in a visible function table: 1 .., in this order)
+	uint32_t _tableTag;
 }
 - (MTLResourceID)gpuResourceID { return stateHandle(self); }   // (for a shader's compute_command)
 
-// Translate `function`, with the functions linked into it (`linked`: a descriptor's private linked functions, which MPS's depthwise
-// convolution calls its steps through), and load its code object; nil and *error on failure.
+// Translate `function`, with the functions linked into it (`linked`: linkedFunctions; MPS's depthwise convolution calls its steps through
+// private ones), and load its code object; nil and *error on failure.
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device function:(id<MTLFunction>)function linked:(NSArray<id<MTLFunction>> *)linked
                          error:(NSError **)error
 {
@@ -6304,6 +6389,10 @@ static std::vector<__unsafe_unretained RDNA4MTLComputePipeline *> &gLoadedComput
 	_device = device;
 	_indicesOnly = [function.name isEqualToString:@"fixIndexBuffer"];
 	_functionName = function.name;
+	_linked = linked;
+	_tableTag = RDNA4_MTLC_TABLE_TAG;
+	for (id<MTLFunction> f in linked)
+		_tableTag = rdna4_mtlc_table_tag(_tableTag, f.name.UTF8String);
 	_indexKinds = kIndexTriSeq | kIndexQuadSeq | kIndexTri16 | kIndexStripSeq | kIndexFanSeq;
 	NSError *why = [self loadFunction:function linked:linked];
 	if (why && error)
@@ -6443,6 +6532,16 @@ static std::vector<__unsafe_unretained RDNA4MTLComputePipeline *> &gLoadedComput
 		rdna4_unload(_device.gpu, &_program);
 		_program.handle = 0;
 	}
+}
+
+- (id<MTLFunctionHandle>)functionHandleWithFunction:(id<MTLFunction>)function
+{
+	const NSUInteger i = !function ? NSNotFound : [_linked indexOfObjectPassingTest:^BOOL(id<MTLFunction> f, NSUInteger, BOOL *) { return sameFunction(f, function); }];
+	return _linked && i != NSNotFound ? [[RDNA4MTLFunctionHandle alloc] initWithFunction:_linked[i] number:(uint32_t)i + 1 tag:_tableTag] : nil;
+}
+- (id<MTLVisibleFunctionTable>)newVisibleFunctionTableWithDescriptor:(MTLVisibleFunctionTableDescriptor *)descriptor
+{
+	return [[RDNA4MTLVisibleFunctionTable alloc] initWithDevice:_device count:descriptor.functionCount tag:_tableTag];
 }
 
 - (id<MTLDevice>)device { return _device; }
@@ -8886,6 +8985,16 @@ static std::shared_ptr<NSRange> indirectRange(RDNA4MTLCommandBuffer *cb, id<MTLI
 - (void)setAccelerationStructure:(id<MTLAccelerationStructure>)as atBufferIndex:(NSUInteger)index
 {
 	[self setBuffer:structureMemory(as) offset:0 atIndex:index];
+}
+
+- (void)setVisibleFunctionTable:(id<MTLVisibleFunctionTable>)table atBufferIndex:(NSUInteger)index
+{
+	[self setBuffer:[(id)table isKindOfClass:[RDNA4MTLVisibleFunctionTable class]] ? ((RDNA4MTLVisibleFunctionTable *)table).memory : nil offset:0 atIndex:index];
+}
+- (void)setVisibleFunctionTables:(const id<MTLVisibleFunctionTable> __unsafe_unretained[])tables withBufferRange:(NSRange)range
+{
+	for (NSUInteger i = 0; i < range.length; i++)
+		[self setVisibleFunctionTable:tables[i] atBufferIndex:range.location + i];
 }
 
 // A kernel that reads its Shared inputs many times over does so across PCIe: a tiled GEMM's f32 tiles 128 times each, 33 ms where the same
@@ -14381,7 +14490,7 @@ RDNA4_ANSWER_MISSING
 // A binary archive: the translations of the functions added to it, by translationKey. In a file: kArchiveMagic, the SHA-256 of what
 // follows, a property list {key: [blob, buffers]}. While an archive lives, pipelines take their functions' translations from it
 // (translateFunction). The key has the translator's identity in it, so after an update of the driver an archive's functions are misses,
-// as Metal documents. What the driver does not translate function by function (private linked functions, visible functions, tile and mesh
+// as Metal documents. What the driver does not translate function by function (linked functions, visible functions, tile and mesh
 // pipelines, stitched libraries) is refused, not taken and forgotten. A file with another vendor's binaries is refused too.
 static const char kArchiveMagic[] = "RDNA4 binary archive 1\n";   // (written with its terminating zero)
 enum { kArchiveHead = sizeof kArchiveMagic + CC_SHA256_DIGEST_LENGTH };
@@ -14478,9 +14587,9 @@ static NSString *functionKey(id<MTLFunction> function, NSData *stage)
 {
 	if (function.device != _device)
 		return refused(error, MTLBinaryArchiveErrorUnexpectedElement, [NSString stringWithFormat:@"%@: a function of another device", function.name]);
-	if (linked.privateFunctions.count)
+	if (linked.functions.count || linked.privateFunctions.count)
 		return refused(error, MTLBinaryArchiveErrorUnexpectedElement,
-		               [NSString stringWithFormat:@"%@: a function with private linked functions is not archived", function.name]);
+		               [NSString stringWithFormat:@"%@: a function with linked functions is not archived", function.name]);
 	NSData *blob = nil;
 	uint32_t buffers = 0;
 	NSError *why = translateFunction(function, nil, stage, &blob, &buffers);
@@ -14571,7 +14680,7 @@ static BOOL inArchives(NSArray<id<MTLBinaryArchive>> *archives, id<MTLFunction> 
 {
 	if (!function)
 		return YES;
-	NSString *key = archives.count && !linked.privateFunctions.count ? functionKey(function, stage) : nil;
+	NSString *key = archives.count && !linked.functions.count && !linked.privateFunctions.count ? functionKey(function, stage) : nil;
 	for (id<MTLBinaryArchive> a in key ? archives : nil)
 		if ([(id)a isKindOfClass:[RDNA4MTLBinaryArchive class]] && [(RDNA4MTLBinaryArchive *)a holds:key])
 			return YES;
@@ -17278,6 +17387,8 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 }
 
 - (BOOL)supportsRaytracing { return YES; }
+- (BOOL)supportsFunctionPointers { return YES; }   // (compute kernels: RDNA4MTLVisibleFunctionTable)
+- (BOOL)supportsFunctionPointersFromRender { return NO; }
 - (BOOL)supportsBCTextureCompression { return YES; }   // BC1 to BC7, sampled by the card (bcFormat)
 - (BOOL)supportsTextureSwizzle { return YES; }   // (views with a swizzle: newTextureViewWithPixelFormat:...swizzle:)
 - (BOOL)supportsVertexAmplificationCount:(NSUInteger)count { return count == 1; }
@@ -17549,14 +17660,14 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 }
 
 // Core Animation's compute pipelines (calculate_average_luma, which picks the menu bar's text colour) come with a descriptor; _MTLDevice's own
-// answer failed and Core Animation aborted, logging the user out (2026-11-20). The descriptor's private linked functions go with the function
+// answer failed and Core Animation aborted, logging the user out (2026-11-20). The descriptor's linked functions go with the function
 // (MPS's depthwise convolution calls its steps through them).
 - (id<MTLComputePipelineState>)newComputePipelineStateWithDescriptor:(MTLComputePipelineDescriptor *)descriptor error:(NSError **)error
 {
 	if (error)
 		*error = nil;
 	RDNA4MTLComputePipeline *state = (RDNA4MTLComputePipeline *)[self computePipelineWithFunction:descriptor.computeFunction
-	                                                                                       linked:descriptor.linkedFunctions.privateFunctions
+	                                                                                       linked:linkedFunctions(descriptor.linkedFunctions)
 	                                                                                        error:error];
 	state.supportIndirectCommandBuffers = descriptor.supportIndirectCommandBuffers;
 	return state;
@@ -17717,7 +17828,7 @@ static dispatch_queue_t pipelineQueue(void) { return dispatch_get_global_queue(Q
                             completionHandler:(MTLNewComputePipelineStateWithReflectionCompletionHandler)handler
 {
 	id<MTLFunction> function = descriptor.computeFunction;   // read now: the caller may reuse its descriptor
-	NSArray<id<MTLFunction>> *linked = descriptor.linkedFunctions.privateFunctions;
+	NSArray<id<MTLFunction>> *linked = linkedFunctions(descriptor.linkedFunctions);
 	const BOOL indirect = descriptor.supportIndirectCommandBuffers;
 	NSError *miss = archiveMiss(descriptor, options);
 	dispatch_async(pipelineQueue(), ^{
