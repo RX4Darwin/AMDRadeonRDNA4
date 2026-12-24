@@ -63,6 +63,7 @@
 #include "llvm/Transforms/Scalar/InferAddressSpaces.h"
 #include "llvm/Transforms/Scalar/LoopUnrollPass.h"
 #include "llvm/Transforms/Scalar/SROA.h"
+#include "llvm/Transforms/Utils/BasicBlockUtils.h"
 #include "llvm/Transforms/Utils/Cloning.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
@@ -2562,8 +2563,7 @@ static std::string legalize(Function &k) {
 			// a multisampled texture's (get_width_texture_2d_ms) has no LOD: level 0
 			Value *lod = c->arg_size() > 1 ? c->getArgOperand(1) : b.getInt32(0);
 			// A T# of a mip chain carries the root's size and its first visible level (0 in every other).
-			if (name != "get_depth_texture_3d")
-				lod = b.CreateAdd(lod, b.CreateAnd(b.CreateLShr(b.CreateExtractElement(t, 1), 25), 31));
+			lod = b.CreateAdd(lod, b.CreateAnd(b.CreateLShr(b.CreateExtractElement(t, 1), 25), 31));
 			r = b.CreateIntrinsic(Intrinsic::umax, {b.getInt32Ty()}, {b.CreateLShr(b.CreateAdd(size, b.getInt32(1)), lod), b.getInt32(1)});
 		} else if (name.starts_with("get_num_mip_levels_")) {
 			// (texture): in a draw's shader, 1 plus the levels of the host's level table whose address differs from the level before
@@ -3303,6 +3303,41 @@ static bool waveOf32(const Function &k) {
 	return false;
 }
 
+// A fragment shader's writes to device memory made by the pixels it covers only, not by the helper lanes that fill up their quads: LLVM leaves
+// whole-quad mode for texture and buffer-resource writes but not for these (Mesa's nir_lower_helper_writes), so a pixel on an edge shared by
+// two triangles counted twice as soon as the shader used an interpolated value. An atomic gives a helper lane zero. (Not a flat pointer: it is
+// a local array's, which helper lanes need for their quad's derivatives.)
+static void noHelperWrites(Function &f) {
+	SmallVector<Instruction *, 8> writes;
+	for (Instruction &i : instructions(f)) {
+		unsigned space = 0;
+		if (auto *s = dyn_cast<StoreInst>(&i))
+			space = s->getPointerAddressSpace();
+		else if (auto *a = dyn_cast<AtomicRMWInst>(&i))
+			space = a->getPointerAddressSpace();
+		else if (auto *x = dyn_cast<AtomicCmpXchgInst>(&i))
+			space = x->getPointerAddressSpace();
+		else if (auto *c = dyn_cast<AnyMemIntrinsic>(&i))
+			space = c->getDestAddressSpace();
+		if (space == 1)
+			writes.push_back(&i);
+	}
+	for (Instruction *w : writes) {
+		IRBuilder<> b(w);
+		Value *covered = b.CreateIntrinsic(Intrinsic::amdgcn_live_mask, ArrayRef<Type *>(), ArrayRef<Value *>());
+		BasicBlock *before = w->getParent();
+		Instruction *end = SplitBlockAndInsertIfThen(covered, w->getIterator(), false);
+		BasicBlock *after = w->getParent();
+		w->moveBefore(end->getIterator());
+		if (w->use_empty())
+			continue;
+		PHINode *r = PHINode::Create(w->getType(), 2, "", after->begin());
+		w->replaceAllUsesWith(r);
+		r->addIncoming(w, end->getParent());
+		r->addIncoming(Constant::getNullValue(w->getType()), before);
+	}
+}
+
 static std::string compile(Module &m, Function *entry, Function *air, bool pal, SmallVectorImpl<char> &object, bool *localArrays = nullptr,
                            unsigned guardTable = ~0u, unsigned guardMaxInstrs = ~0u, bool *guarded = nullptr, bool allowWave64 = false) {
 	// The AIR function and whatever it calls inlined into the entry; the module's other entry points go (they need not translate).
@@ -3536,6 +3571,8 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 		if (!rowsEnv || atoi(rowsEnv))
 			ldsRowShare(*entry, fam);
 	}
+	if (entry->getCallingConv() == CallingConv::AMDGPU_PS)
+		noHelperWrites(*entry);
 	if (getenv("RDNA4_AIR2AMDGPU_IR"))   // the module as it goes to the code generator (llc takes it)
 		entry->getParent()->print(errs(), nullptr);
 
@@ -3647,6 +3684,29 @@ static void returnAfterDiscards(Module &m) {
 		}
 }
 
+// Whether a fragment argument the shader may write is in a [[raster_order_group(n)]], itself or as a member of an argument buffer. (Not
+// [[color(0)]]: what an earlier fragment of the same draw put there is still in the colour block when the image load reads the target.)
+static bool rasterOrdered(const MDNode *argument) {
+	SmallPtrSet<const MDNode *, 8> seen;
+	SmallVector<const MDNode *, 8> work{argument};
+	while (!work.empty()) {
+		const MDNode *a = work.pop_back_val();
+		if (!seen.insert(a).second)
+			continue;
+		bool group = false, writes = false;
+		for (const MDOperand &op : a->operands()) {
+			if (const auto *inner = dyn_cast_or_null<MDNode>(op.get()))
+				work.push_back(inner);
+			const auto *s = dyn_cast_or_null<MDString>(op.get());
+			group |= s && s->getString() == "air.raster_order_group";
+			writes |= s && (s->getString() == "air.read_write" || s->getString() == "air.write");
+		}
+		if (group && writes)
+			return true;
+	}
+	return false;
+}
+
 // The bytes of scratch a lane of a shader object's hardware stages reserves (PAL metadata); 0 for none, or an object that cannot be read.
 static uint64_t shaderScratch(ArrayRef<char> object) {
 	uint64_t scratch = 0;
@@ -3696,7 +3756,8 @@ static uint64_t shaderScratch(ArrayRef<char> object) {
 // inputs in hardware-input order; the host matches them by name (SPI_PS_INPUT_CNTL_n). Then {"TXRD", u32 bit n: texture n is used}, and for a
 // vertex shader whose position is a buffer's float4x4 times an attribute, {"POSM", u32 the attribute, u32 the buffer}; for a fragment shader
 // that exports each attachment it writes to its own target (only when asked: RDNA4_AIR2AMDGPU_MRT), {"MRTS", u32 those attachments' bits};
-// last, for a shader that uses scratch, {"SCRT", u32 its bytes a lane}.
+// for a shader that uses scratch, {"SCRT", u32 its bytes a lane}; last, for a fragment shader with raster order
+// groups, {"ROGS", u32 the dword of the code that is its s_wait_event}, which the host sets to wait (RDNA4_MTLC_WAIT_EVENT).
 // Both stages get two user SGPRs, the address of the stage's table (the host's): 64-bit buffer addresses by Metal buffer index at +0, and in
 // both stages the textures' T#s (8 dwords) at +64 + 32 n and the samplers' S#s (4 dwords) at +576 + 16 n (n 0-15).
 //   vertex   amdgpu_gs, an NGG shader as src/shaders/nggcol.s: s3 = merged_wave_info ([7:0] vertices, [15:8] primitives, [27:24] wave in
@@ -3735,6 +3796,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	bool writesTexture = false, readsFramebuffer = false;
 	uint32_t fragmentWrites[RDNA4_MTLC_MAX_TEXTURES / 32] = {};
 	uint32_t texturesRead = 0;   // bit n: texture n is an argument the shader uses (the blob's "TXRD" record)
+	bool ordered = false;   // it has raster order groups: overlapping fragments take turns (the wait before callAir below)
 	auto fnv = [](const std::string &name) {
 		uint32_t h = 2166136261u;
 		for (unsigned char c : name)
@@ -3748,6 +3810,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		bool unused = false;
 		for (unsigned k = 2; k < a->getNumOperands(); k++)
 			unused |= mdString(a, k) == "air.arg_unused";
+		ordered |= !vertex && !unused && rasterOrdered(a);
 		if (vertex && kind == "air.vertex_id")
 			from[index] = 0;
 		else if (vertex && kind == "air.vertex_input" && !unused) {   // [[stage_in]]: fetched as the pipeline's vertex descriptor says
@@ -4395,7 +4458,30 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			}
 			inValues.push_back(v);
 		}
+		// Raster order groups, as RADV's fragment shader interlock on gfx12 (ACO's pops_await_overlapped_waves). With DB_SHADER_CONTROL's
+		// PRIMITIVE_ORDERED_PIXEL_SHADER a wave may export once the earlier waves that cover one of its pixels have made their `done`
+		// export: s_wait_event waits for that, and this wave's own `done` export lets the next one in. No wave waits for a later one, and
+		// every way out of the shader makes that export, a discard's too. As translated it waits for nothing: a host that does not set the
+		// draw up for it (the PV host: no export format for a shader without a colour) could wait forever. Around the section fences of the
+		// device's scope: the earlier waves' writes read from L2 (each CU has its own L0), this wave's there before it exports. A wave whose
+		// lanes are all discarded exports from the discard, so a fence before each. The groups' numbers would only let a later group start
+		// sooner. ponytail: the whole function is the section; from the first access of a group on when overdraw's cost shows.
+		const SyncScope::ID agent = ctx.getOrInsertSyncScopeID("agent");
+		if (ordered) {
+			SmallVector<CallInst *, 4> discards;
+			for (Function &fn : m)
+				for (Instruction &i : instructions(fn))
+					if (auto *c = dyn_cast<CallInst>(&i); c && c->getCalledFunction() && c->getCalledFunction()->getName().starts_with("air.") &&
+					                                      c->getCalledFunction()->getName().ends_with("discard_fragment"))
+						discards.push_back(c);
+			for (CallInst *c : discards)
+				new FenceInst(ctx, AtomicOrdering::Release, agent, c->getIterator());
+			b.CreateIntrinsic(Intrinsic::amdgcn_s_wait_event, {}, {b.getInt16(0)});
+			b.CreateFence(AtomicOrdering::Acquire, agent);
+		}
 		Value *colour = callAir(nullptr);
+		if (ordered)
+			b.CreateFence(AtomicOrdering::Release, agent);
 		if (maskMember >= 0)
 			b.CreateIntrinsic(Intrinsic::amdgcn_kill, {}, {b.CreateICmpNE(b.CreateExtractValue(colour, static_cast<unsigned>(maskMember)), b.getInt32(0))});
 		if (noColour) {   // no colour (it writes textures, say): an mrt0 export with no channels ends the shader (gfx11+ has no null
@@ -4553,7 +4639,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	                          static_cast<uint32_t>(vars.size()) | writes << 20 | (attachment > 0 ? static_cast<uint32_t>(attachment) << 28 : 0) |
 	                          (noColour ? 1u << 31 : 0) | (f->hasFnAttribute("rdna4-levels") ? 1u << 16 : 0) | (dualMember >= 0 || layerMember >= 0 ? 1u << 18 : 0) |
 	                          (viewportMember >= 0 ? 1u << 29 : 0) | (pointSizeMember >= 0 ? 1u << 30 : 0) | clipDistances << 20 | (depthMember >= 0 ? 1u << 19 : 0) |
-	                          (written || writesTexture || readsFramebuffer ? 1u << 17 : 0)};
+	                          (written || writesTexture || readsFramebuffer || ordered ? 1u << 17 : 0)};
 	out.hsaco.assign(reinterpret_cast<const char *>(head), sizeof(head));
 	out.hsaco += code.str();
 	for (const Var &v : vars) {
@@ -4581,11 +4667,20 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	const uint32_t argr[2] = {0x52475241 /* "ARGR" */, static_cast<uint32_t>(args.size())};
 	out.hsaco.append(reinterpret_cast<const char *>(argr), sizeof(argr));
 	out.hsaco += args;
-	// last, for a shader that spills into scratch: {"SCRT", u32 the bytes of scratch a lane of its stages reserves}; the native device
+	// for a shader that spills into scratch: {"SCRT", u32 the bytes of scratch a lane of its stages reserves}; the native device
 	// refuses a draw whose lanes need more than its scratch ring holds
 	if (scratch) {
 		const uint32_t scrt[2] = {0x54524353 /* "SCRT" */, static_cast<uint32_t>(scratch)};
 		out.hsaco.append(reinterpret_cast<const char *>(scrt), sizeof(scrt));
+	}
+	if (ordered) {   // last: where its s_wait_event is, the one dword of that value (a literal like it: refused)
+		uint32_t rogs[2] = {0x53474f52 /* "ROGS" */, 0}, found = 0;
+		for (uint32_t at = 0; at < code.size() / 4; at++)
+			if (support::endian::read32le(code.data() + 4 * at) == RDNA4_MTLC_WAIT_EVENT)
+				rogs[1] = at, found++;
+		if (found != 1)
+			return "raster order groups: " + std::to_string(found) + " places in the code look like the wait";
+		out.hsaco.append(reinterpret_cast<const char *>(rogs), sizeof(rogs));
 	}
 	out.buffers = 0;
 	out.written = written;

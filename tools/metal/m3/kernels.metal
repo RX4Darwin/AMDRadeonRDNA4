@@ -43,6 +43,24 @@ kernel void rdna4_resolve_srgb(texture2d_ms<float, access::read> src [[texture(0
 	dst.write(float4(linearToSrgb(sum.rgb), sum.a), p);
 }
 
+// One mip level of the native driver's generateMipmaps from the level before, any format the hardware filters: a linear sample at each
+// texel's place in it (the average of 2x2 where the sides halve evenly), as Apple's drivers make them. An sRGB texture's is read decoded and
+// written as plain unorm.
+constexpr sampler halved(coord::pixel, filter::linear, address::clamp_to_edge);
+static float4 halfway(texture2d<float> src, texture2d<float, access::write> dst, uint2 p) {
+	return src.sample(halved, (float2(p) + 0.5f) * float2(src.get_width(), src.get_height()) / float2(dst.get_width(), dst.get_height()), level(0));
+}
+kernel void rdna4_mip(texture2d<float> src [[texture(0)]], texture2d<float, access::write> dst [[texture(1)]], uint2 p [[thread_position_in_grid]]) {
+	if (p.x < dst.get_width() && p.y < dst.get_height())
+		dst.write(halfway(src, dst, p), p);
+}
+kernel void rdna4_mip_srgb(texture2d<float> src [[texture(0)]], texture2d<float, access::write> dst [[texture(1)]], uint2 p [[thread_position_in_grid]]) {
+	if (p.x >= dst.get_width() || p.y >= dst.get_height())
+		return;
+	const float4 c = halfway(src, dst, p);
+	dst.write(float4(linearToSrgb(c.rgb), c.a), p);
+}
+
 // Generate one linear mip level. Match the native Metal driver's existing CPU filter:
 // nearest for R16, and rounded 2x2 averages of the four stored bytes for RG16.
 kernel void rdna4_mip_planes(device const uint *src [[buffer(0)]], device uint *dst [[buffer(1)]],
