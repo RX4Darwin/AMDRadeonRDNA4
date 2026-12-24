@@ -12,23 +12,23 @@
 
 static NSString *const kSource = @"#include <metal_stdlib>\n"
 "using namespace metal;\n"
-"struct V { float4 position [[position]]; uint id [[flat]]; };\n"
+"struct V { float4 position [[position]]; uint id [[flat]]; float shade; };\n"
 "struct Size { uint width, height, first; };\n"
 // rectangle `id` as two triangles: of instance `id`, or of the vertices from 6 id on
 "vertex V vs(uint vid [[vertex_id]], uint iid [[instance_id]], constant uint4 *rects [[buffer(0)]], constant Size &s [[buffer(1)]]) {\n"
 "	const uint id = s.first + iid + vid / 6, corner = \"\\0\\1\\2\\2\\1\\3\"[vid % 6];\n"
 "	const uint4 r = rects[id];\n"
 "	const float2 p = float2(corner & 1 ? r.z : r.x, corner & 2 ? r.w : r.y) / float2(s.width, s.height);\n"
-"	return { float4(p.x * 2 - 1, 1 - p.y * 2, 0, 1), id };\n"
+"	return { float4(p.x * 2 - 1, 1 - p.y * 2, 0, 1), id, p.x };\n"
 "}\n"
 // the whole target as one triangle
 "vertex V vs_whole(uint vid [[vertex_id]], uint iid [[instance_id]], constant Size &s [[buffer(1)]]) {\n"
-"	return { float4(float2((vid << 1) & 2, vid & 2) * 2 - 1, 0, 1), s.first + iid };\n"
+"	return { float4(float2((vid << 1) & 2, vid & 2) * 2 - 1, 0, 1), s.first + iid, float(vid) };\n"
 "}\n"
 // its lower left half: no two triangles that share an edge, on which a multisampled pixel belongs to both, and nothing past the target's
 // border, where the card may cut a triangle into two such
 "vertex V vs_half(uint vid [[vertex_id]], uint iid [[instance_id]], constant Size &s [[buffer(1)]]) {\n"
-"	return { float4(float2(vid & 1, vid >> 1) * 2 - 1, 0, 1), s.first + iid };\n"
+"	return { float4(float2(vid & 1, vid >> 1) * 2 - 1, 0, 1), s.first + iid, float(vid) };\n"
 "}\n"
 "#define AT (uint(in.position.y) * s.width + uint(in.position.x))\n"
 "fragment void fs_buffer(V in [[stage_in]], constant Size &s [[buffer(1)]], device uint *b [[buffer(0), raster_order_group(0)]]) {\n"
@@ -66,6 +66,14 @@ static NSString *const kSource = @"#include <metal_stdlib>\n"
 "fragment void fs_none(V in [[stage_in]], constant Size &s [[buffer(1)]], device atomic_uint *b [[buffer(0)]]) {\n"
 "	atomic_fetch_add_explicit(&b[AT], 1, memory_order_relaxed);\n"
 "}\n"
+// with an interpolated colour the shader runs in whole quads: the pixels that only fill up a quad on a triangle's edge must not write
+"fragment float4 fs_shaded(V in [[stage_in]], constant Size &s [[buffer(1)]], device uint *b [[buffer(0), raster_order_group(0)]]) {\n"
+"	b[AT] = b[AT] * 31 + in.id + 1;\n"
+"	return float4(in.shade);\n"
+"}\n"
+"fragment float4 fs_shaded_none(V in [[stage_in]], constant Size &s [[buffer(1)]], device atomic_uint *b [[buffer(0)]]) {\n"
+"	return float4(in.shade + atomic_fetch_add_explicit(&b[AT], 1, memory_order_relaxed));\n"
+"}\n"
 "struct Two { float4 a [[color(0)]], b [[color(1)]]; };\n"
 "fragment Two fs_two(V in [[stage_in]], constant Size &s [[buffer(1)]], device uint *b [[buffer(0), raster_order_group(0)]]) {\n"
 "	b[AT] = b[AT] * 31 + in.id + 1;\n"
@@ -94,6 +102,9 @@ static const struct { const char *name, *fragment; uint32_t width, height, rects
 	{ "alpha blended on its own", "fs_colour", 64, 64, 8, kInstances, kMayRefuse | kSplitBlend },
 	{ "buffer, large", "fs_buffer", 1920, 1080, 24, kOneDraw, 0 },
 	{ "buffer, large, whole target", "fs_buffer", 1920, 1080, 16, kInstances, kWhole },
+	{ "no groups, an atomic count beside an interpolated colour", "fs_shaded_none", 256, 256, 32, kInstances, 0 },
+	{ "beside an interpolated colour, instances", "fs_shaded", 256, 256, 32, kInstances, 0 },
+	{ "beside an interpolated colour, one draw's triangles", "fs_shaded", 256, 256, 32, kOneDraw, 0 },
 };
 
 static BOOL discarded(const char *fragment, uint32_t id, uint32_t when) { return !strcmp(fragment, "fs_discard") && id % 3 == when; }
@@ -138,7 +149,7 @@ int main(int argc, char **argv) { @autoreleasepool {
 					if ((flags & kHalf && x > y) || discarded(fragment, i, 1))
 						continue;
 					wantTexture[at] = wantTexture[at] * 31 + i + 1;
-					want[at] = !strcmp(fragment, "fs_none") ? want[at] + 1 : want[at] * 31 + (usesTexture ? wantTexture[at] : i + 1);
+					want[at] = (!strcmp(fragment, "fs_none") || !strcmp(fragment, "fs_shaded_none")) ? want[at] + 1 : want[at] * 31 + (usesTexture ? wantTexture[at] : i + 1);
 					if (!discarded(fragment, i, 2))
 						wantColour[at] = want[at];
 				}

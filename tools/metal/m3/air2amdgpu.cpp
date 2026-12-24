@@ -63,6 +63,7 @@
 #include "llvm/Transforms/Scalar/InferAddressSpaces.h"
 #include "llvm/Transforms/Scalar/LoopUnrollPass.h"
 #include "llvm/Transforms/Scalar/SROA.h"
+#include "llvm/Transforms/Utils/BasicBlockUtils.h"
 #include "llvm/Transforms/Utils/Cloning.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
@@ -2948,6 +2949,41 @@ static bool waveOf32(const Function &k) {
 	return false;
 }
 
+// A fragment shader's writes to device memory made by the pixels it covers only, not by the helper lanes that fill up their quads: LLVM leaves
+// whole-quad mode for texture and buffer-resource writes but not for these (Mesa's nir_lower_helper_writes), so a pixel on an edge shared by
+// two triangles counted twice as soon as the shader used an interpolated value. An atomic gives a helper lane zero. (Not a flat pointer: it is
+// a local array's, which helper lanes need for their quad's derivatives.)
+static void noHelperWrites(Function &f) {
+	SmallVector<Instruction *, 8> writes;
+	for (Instruction &i : instructions(f)) {
+		unsigned space = 0;
+		if (auto *s = dyn_cast<StoreInst>(&i))
+			space = s->getPointerAddressSpace();
+		else if (auto *a = dyn_cast<AtomicRMWInst>(&i))
+			space = a->getPointerAddressSpace();
+		else if (auto *x = dyn_cast<AtomicCmpXchgInst>(&i))
+			space = x->getPointerAddressSpace();
+		else if (auto *c = dyn_cast<AnyMemIntrinsic>(&i))
+			space = c->getDestAddressSpace();
+		if (space == 1)
+			writes.push_back(&i);
+	}
+	for (Instruction *w : writes) {
+		IRBuilder<> b(w);
+		Value *covered = b.CreateIntrinsic(Intrinsic::amdgcn_live_mask, ArrayRef<Type *>(), ArrayRef<Value *>());
+		BasicBlock *before = w->getParent();
+		Instruction *end = SplitBlockAndInsertIfThen(covered, w->getIterator(), false);
+		BasicBlock *after = w->getParent();
+		w->moveBefore(end->getIterator());
+		if (w->use_empty())
+			continue;
+		PHINode *r = PHINode::Create(w->getType(), 2, "", after->begin());
+		w->replaceAllUsesWith(r);
+		r->addIncoming(w, end->getParent());
+		r->addIncoming(Constant::getNullValue(w->getType()), before);
+	}
+}
+
 static std::string compile(Module &m, Function *entry, Function *air, bool pal, SmallVectorImpl<char> &object, bool *localArrays = nullptr,
                            unsigned guardTable = ~0u, unsigned guardMaxInstrs = ~0u, bool *guarded = nullptr, bool allowWave64 = false) {
 	// The AIR function and whatever it calls inlined into the entry; the module's other entry points go (they need not translate).
@@ -3181,6 +3217,8 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 		if (!rowsEnv || atoi(rowsEnv))
 			ldsRowShare(*entry, fam);
 	}
+	if (entry->getCallingConv() == CallingConv::AMDGPU_PS)
+		noHelperWrites(*entry);
 	if (getenv("RDNA4_AIR2AMDGPU_IR"))   // the module as it goes to the code generator (llc takes it)
 		entry->getParent()->print(errs(), nullptr);
 
