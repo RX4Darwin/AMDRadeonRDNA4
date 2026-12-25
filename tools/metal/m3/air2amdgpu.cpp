@@ -37,6 +37,11 @@
 #include "llvm/IR/PatternMatch.h"
 #include "llvm/IR/ReplaceConstant.h"
 #include "llvm/IR/InstIterator.h"
+#include "llvm/ADT/MapVector.h"
+#include "llvm/IR/DiagnosticHandler.h"
+#include "llvm/IR/DiagnosticInfo.h"
+#include "llvm/IR/DiagnosticPrinter.h"
+#include "llvm/IR/Dominators.h"
 #include "llvm/IR/IntrinsicsAMDGPU.h"
 #include "llvm/IR/LegacyPassManager.h"
 #include "llvm/IR/MemoryModelRelaxationAnnotations.h"
@@ -231,7 +236,7 @@ static Value *asType(IRBuilder<> &b, Type *t, Value *const xyz[3]) {
 // half is widened). A series near zero, where the closed form cancels; a few ulp, as fast math. (MPS's AMD convolution with a tanh after
 // it: Geekbench 7.) nullptr, nothing made, for any other function.
 static Value *derivedMath(IRBuilder<> &b, StringRef op, CallInst *c) {
-	static const StringRef known[] = {"exp10", "log10", "tan", "sinpi", "cospi", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh"};
+	static const StringRef known[] = {"exp10", "log10", "tan", "sinpi", "cospi", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "tanpi"};
 	if (!is_contained(known, op) || c->arg_size() != 1 || !c->getType()->isFPOrFPVectorTy() || c->getArgOperand(0)->getType() != c->getType())
 		return nullptr;
 	Type *t = c->getType(), *ft = b.getFloatTy();
@@ -277,6 +282,23 @@ static Value *derivedMath(IRBuilder<> &b, StringRef op, CallInst *c) {
 		r = b.CreateSelect(b.CreateFCmpOLT(ax, k(0.35)), series, signOfX(logSum(ax, b.CreateFAdd(xx, k(1.0)))));
 	} else if (op == "acosh") {
 		r = logSum(x, b.CreateFMul(b.CreateFSub(x, k(1.0)), b.CreateFAdd(x, k(1.0))));
+	} else if (op == "tanpi") {
+		// Precise too (Metal: 6 ulp, a half's 1): |x| less the whole number nearest it is exact, as is 1/2 less that above 1/4, where the
+		// tangent is one over that of the rest. The tangent up to pi/4 is u (pi + u^2 q(u^2)), pi in two parts: 1.8 ulp over every float.
+		FastMathFlags f = b.getFastMathFlags();
+		f.setNoNaNs(false), f.setNoInfs(false);   // (one half: infinity)
+		b.setFastMathFlags(f);
+		auto fma = [&](Value *x, Value *y, Value *z) { return b.CreateIntrinsic(Intrinsic::fma, {ft}, {x, y, z}); };
+		Value *part = b.CreateFSub(ax, of(Intrinsic::rint, ax)), *u = of(Intrinsic::fabs, part);
+		Value *steep = b.CreateFCmpOGT(u, k(0.25));
+		u = b.CreateSelect(steep, b.CreateFSub(k(0.5), u), u);
+		Value *z = b.CreateFMul(u, u), *q = k(23968.9727);
+		for (double a : {1498.06555, 690.523438, 162.41272, 40.8058281, 10.3354225, -8.74227766e-08})
+			q = fma(q, z, k(a));
+		r = fma(u, k(3.14159274), b.CreateFMul(u, q));
+		r = b.CreateSelect(steep, b.CreateFDiv(k(1.0), r), r);
+		r = b.CreateIntrinsic(Intrinsic::copysign, {ft}, {r, part});
+		r = b.CreateFMul(r, signOfX(k(1.0)));
 	} else {   // atanh
 		Value *series = b.CreateFMul(x, poly(xx, {1.0 / 13, 1.0 / 11, 1.0 / 9, 1.0 / 7, 1.0 / 5, 1.0 / 3, 1.0}));
 		Value *whole = b.CreateFMul(of(Intrinsic::log, b.CreateFDiv(b.CreateFAdd(k(1.0), x), b.CreateFSub(k(1.0), x))), k(0.5));
@@ -285,41 +307,116 @@ static Value *derivedMath(IRBuilder<> &b, StringRef op, CallInst *c) {
 	return t == ft ? r : b.CreateFPTrunc(r, t);
 }
 
-// Metal's unpack_<unorm|snorm><4x8|2x16>_to_float (a u32 into float4 or float2, or half) and pack_float_to_<...> (back, rounded to
-// nearest); null for the others.
+// Metal's unpack_<unorm|snorm><4x8|2x16|10a2>_to_float, unpack_unorm565_to_float and unpack_unorm4x8_srgb_to_float (an integer into float2
+// to float4, or half) and pack_float_to_<...> (back, rounded to nearest, a NaN as 0); null for the others. The first component is in the
+// lowest bits, the 565's too (as Apple's compiler for its AMD cards has it).
 static Value *packOp(IRBuilder<> &b, StringRef op, CallInst *c) {
-	const bool unpack = op.consume_front("unpack."), snorm = op.starts_with("snorm");
+	const bool unpack = op.consume_front("unpack.");
 
 	if (!unpack && !op.consume_front("pack."))
 		return nullptr;
 
-	const unsigned lanes = op.ends_with("4x8") ? 4 : op.ends_with("2x16") ? 2 : 0;
-	const unsigned bits = 32 / (lanes ? lanes : 1);
+	const bool srgb = op.consume_back(".srgb"), snorm = op.consume_front("snorm");
 
-	if (!lanes || !(snorm || op.starts_with("unorm")))
+	if (!snorm && !op.consume_front("unorm"))
 		return nullptr;
 
-	const double scale = snorm ? (1u << (bits - 1)) - 1 : (1u << bits) - 1;
-	auto *ints = FixedVectorType::get(b.getIntNTy(bits), lanes), *floats = FixedVectorType::get(b.getFloatTy(), lanes);
+	SmallVector<unsigned, 4> widths;   // the components' bits
+	if (op == "4x8")
+		widths = {8, 8, 8, 8};
+	else if (op == "2x16")
+		widths = {16, 16};
+	else if (op == ".rgb10a2")
+		widths = {10, 10, 10, 2};
+	else if (op == ".rgb565" && !snorm)
+		widths = {5, 6, 5};
+
+	const unsigned lanes = widths.size();
+	Value *from = c->getArgOperand(0);
+	auto *result = dyn_cast<FixedVectorType>(unpack ? c->getType() : from->getType());
+	Type *whole = unpack ? from->getType() : c->getType();
+
+	if (!lanes || (srgb && lanes != 4) || !result || result->getNumElements() != lanes || !whole->isIntegerTy(lanes == 3 ? 16 : 32))
+		return nullptr;
+
+	const bool even = lanes == 2 || widths[3 % lanes] == 8;   // lanes of a byte or a word: a vector's bits
+	auto *floats = FixedVectorType::get(b.getFloatTy(), lanes), *words = FixedVectorType::get(b.getInt32Ty(), lanes);
+	auto *ints = FixedVectorType::get(b.getIntNTy(widths[0]), lanes);
+	SmallVector<Constant *, 4> scales, parts, shifts, tops, rests, masks;
+	for (unsigned l = 0, at = 0; l < lanes; at += widths[l++]) {
+		const double scale = snorm ? (1u << (widths[l] - 1)) - 1 : (1u << widths[l]) - 1;
+		scales.push_back(ConstantFP::get(b.getFloatTy(), scale));
+		parts.push_back(ConstantFP::get(b.getFloatTy(), 1.0 / scale));
+		shifts.push_back(b.getInt32(at));
+		tops.push_back(b.getInt32(32 - at - widths[l]));
+		rests.push_back(b.getInt32(32 - widths[l]));
+		masks.push_back(b.getInt32((1u << widths[l]) - 1));
+	}
+	// the colours of `v` replaced by `curve` of them, the fourth component kept
+	auto colours = [&](Value *v, Value *low, Value *limit, bool orEqual, Value *curve) {
+		Value *straight = orEqual ? b.CreateFCmpOLE(v, limit) : b.CreateFCmpOLT(v, limit);
+		return b.CreateShuffleVector(b.CreateSelect(straight, low, curve), v, ArrayRef<int>{0, 1, 2, 7});
+	};
+	auto k = [&](double v) -> Constant * { return ConstantFP::get(floats, v); };
+	auto power = [&](Value *v, double e) {
+		return b.CreateIntrinsic(Intrinsic::exp2, {floats}, {b.CreateFMul(b.CreateIntrinsic(Intrinsic::log2, {floats}, {v}), k(e))});
+	};
 
 	if (unpack) {
-		Value *v = b.CreateBitCast(c->getArgOperand(0), ints);
+		Value *v;
+		if (even) {
+			v = b.CreateBitCast(from, ints);
+		} else {
+			v = b.CreateVectorSplat(lanes, b.CreateZExt(from, b.getInt32Ty()));
+			v = snorm ? b.CreateAShr(b.CreateShl(v, ConstantVector::get(tops)), ConstantVector::get(rests))
+			          : b.CreateAnd(b.CreateLShr(v, ConstantVector::get(shifts)), ConstantVector::get(masks));
+		}
 		v = snorm ? b.CreateSIToFP(v, floats) : b.CreateUIToFP(v, floats);
-		v = b.CreateFMul(v, ConstantFP::get(floats, 1.0 / scale));
+		v = b.CreateFMul(v, ConstantVector::get(parts));
 
 		if (snorm)
-			v = b.CreateIntrinsic(Intrinsic::maxnum, {floats}, {v, ConstantFP::get(floats, -1.0)});
+			v = b.CreateIntrinsic(Intrinsic::maxnum, {floats}, {v, k(-1.0)});
+		if (srgb)
+			v = colours(v, b.CreateFMul(v, k(1.0 / 12.92)), k(0.04045), true,
+			            power(b.CreateFMul(b.CreateFAdd(v, k(0.055)), k(1.0 / 1.055)), 2.4));
 
 		return b.CreateFPCast(v, c->getType());
 	}
 
-	Value *v = b.CreateFPCast(c->getArgOperand(0), floats);
-	v = b.CreateIntrinsic(Intrinsic::maxnum, {floats}, {v, ConstantFP::get(floats, snorm ? -1.0 : 0.0)});
-	v = b.CreateIntrinsic(Intrinsic::minnum, {floats}, {v, ConstantFP::get(floats, 1.0)});
-	v = b.CreateIntrinsic(Intrinsic::rint, {floats}, {b.CreateFMul(v, ConstantFP::get(floats, scale))});
-	v = snorm ? b.CreateFPToSI(v, ints) : b.CreateFPToUI(v, ints);
+	Value *v = b.CreateFPCast(from, floats);
+	if (snorm)
+		v = b.CreateSelect(b.CreateFCmpUNO(v, v), k(0.0), v);   // (the maximum below is -1 for it)
+	v = b.CreateIntrinsic(Intrinsic::maxnum, {floats}, {v, k(snorm ? -1.0 : 0.0)});
+	v = b.CreateIntrinsic(Intrinsic::minnum, {floats}, {v, k(1.0)});
+	if (srgb)
+		v = colours(v, b.CreateFMul(v, k(12.92)), k(0.0031308), false, b.CreateFSub(b.CreateFMul(power(v, 1.0 / 2.4), k(1.055)), k(0.055)));
+	v = b.CreateIntrinsic(Intrinsic::rint, {floats}, {b.CreateFMul(v, ConstantVector::get(scales))});
+	if (even)
+		return b.CreateBitCast(snorm ? b.CreateFPToSI(v, ints) : b.CreateFPToUI(v, ints), c->getType());
 
-	return b.CreateBitCast(v, c->getType());
+	v = snorm ? b.CreateFPToSI(v, words) : b.CreateFPToUI(v, words);
+	v = b.CreateShl(b.CreateAnd(v, ConstantVector::get(masks)), ConstantVector::get(shifts));
+
+	return b.CreateTrunc(b.CreateOrReduce(v), c->getType());
+}
+
+// nextafter(x, y) on the bits, so that denormals count whatever the mode: y when the two are equal (0 and -0 are), a NaN when either is.
+static Value *nextAfter(IRBuilder<> &b, Value *x, Value *y) {
+	Type *t = x->getType(), *it = t->getWithNewType(b.getIntNTy(t->getScalarSizeInBits()));
+	const unsigned bits = t->getScalarSizeInBits();
+	Constant *sign = ConstantInt::get(it, APInt::getSignMask(bits)), *magnitude = ConstantInt::get(it, APInt::getSignedMaxValue(bits));
+	Constant *zero = Constant::getNullValue(it), *one = ConstantInt::get(it, 1), *back = Constant::getAllOnesValue(it);
+	Constant *infinity = ConstantInt::get(it, APFloat::getInf(t->getScalarType()->getFltSemantics()).bitcastToAPInt());
+	Value *ix = b.CreateBitCast(x, it), *iy = b.CreateBitCast(y, it);
+	auto order = [&](Value *i) { return b.CreateSelect(b.CreateICmpSLT(i, zero), b.CreateSub(sign, i), i); };   // as integers compare
+	auto nan = [&](Value *i) { return b.CreateICmpUGT(b.CreateAnd(i, magnitude), infinity); };
+	Value *ox = order(ix), *oy = order(iy), *away = b.CreateICmpEQ(b.CreateICmpSLT(ox, oy), b.CreateICmpSGE(ix, zero));
+	Value *r = b.CreateAdd(ix, b.CreateSelect(away, one, back));
+	r = b.CreateSelect(b.CreateICmpEQ(ox, zero), b.CreateOr(b.CreateAnd(iy, sign), one), r);
+	r = b.CreateSelect(b.CreateICmpEQ(ox, oy), iy, r);
+	r = b.CreateSelect(nan(iy), iy, r);
+	r = b.CreateSelect(nan(ix), ix, r);
+	return b.CreateBitCast(r, t);
 }
 
 // Whether every use of `v` ends in an llvm.assume, directly or through phis (the compiler merges two promises into one).
@@ -2602,6 +2699,7 @@ static std::string legalize(Function &k) {
 				r = b.CreateSelect(b.CreateICmpNE(last, b.getInt32(0)), b.CreateAdd(b.CreateSub(last, first), b.getInt32(1)), r);
 			}
 		} else if (name.starts_with("get_array_size_texture_1d_array") || name.starts_with("get_array_size_texture_2d_array") ||
+		           name.starts_with("get_array_size_texture_2d_ms_array") || name.starts_with("get_array_size_depth_2d_ms_array") ||
 		           name.starts_with("get_array_size_depth_2d_array") || name.starts_with("get_array_size_texture_cube_array") ||
 		           name.starts_with("get_array_size_depth_cube_array")) {
 			// (texture): the T#'s layers - 1 in word4 [13:0] (pvdraw.hpp linearArray1d / linearArray2d), plus one (Quake II's water); six a cube
@@ -2733,7 +2831,7 @@ static std::string legalize(Function &k) {
 			r = b.CreateExtractElement(p, uint64_t(0));
 			for (unsigned k = 1; k < cast<FixedVectorType>(p->getType())->getNumElements(); k++)
 				r = b.CreateFAdd(r, b.CreateExtractElement(p, k));
-		} else if (op == "fmod") {   // C's fmod, as Metal's: x - y * trunc(x / y)
+		} else if (op == "fmod") {   // C's fmod, as Metal's: x - y * trunc(x / y) (16-bit ones: remaindersOf16)
 			r = b.CreateFRem(c->getArgOperand(0), c->getArgOperand(1));
 		} else if (op == "rsqrt") {
 			Type *t = c->getType(), *st = t->getScalarType();
@@ -2813,6 +2911,28 @@ static std::string legalize(Function &k) {
 			r = b.CreateSelect(b.CreateFCmpOGT(ay, ax), b.CreateFSub(ConstantFP::get(t, 1.5707963267948966), r), r);
 			r = b.CreateSelect(b.CreateFCmpOLT(x, zero), b.CreateFSub(ConstantFP::get(t, 3.141592653589793), r), r);
 			r = b.CreateSelect(b.CreateFCmpOLT(y, zero), b.CreateFNeg(r), r);
+		} else if (op == "max3.u" || op == "max3.s" || op == "min3.u" || op == "min3.s" || op == "median3.u" || op == "median3.s") {
+			// (a, b, c) of integers; the median: max(min(a, b), min(max(a, b), c))
+			const bool u = op.ends_with(".u");
+			const Intrinsic::ID lower = u ? Intrinsic::umin : Intrinsic::smin, upper = u ? Intrinsic::umax : Intrinsic::smax;
+			Value *x = c->getArgOperand(0), *y = c->getArgOperand(1), *z = c->getArgOperand(2);
+			auto of = [&](Intrinsic::ID id, Value *v, Value *w) { return b.CreateBinaryIntrinsic(id, v, w); };
+			r = op.starts_with("max3") ? of(upper, of(upper, x, y), z) : op.starts_with("min3") ? of(lower, of(lower, x, y), z)
+			                                                           : of(upper, of(lower, x, y), of(lower, of(upper, x, y), z));
+		} else if (op == "mul24.u" || op == "mul24.s" || op == "mad24.u" || op == "mad24.s") {   // the low 24 bits' product[, + z]
+			auto low = [&](Value *v) {
+				Constant *eight = ConstantInt::get(v->getType(), 8);
+				return op.ends_with(".s") ? b.CreateAShr(b.CreateShl(v, eight), eight) : b.CreateAnd(v, ConstantInt::get(v->getType(), 0xffffff));
+			};
+			r = b.CreateMul(low(c->getArgOperand(0)), low(c->getArgOperand(1)));
+			if (op.starts_with("mad24"))
+				r = b.CreateAdd(r, c->getArgOperand(2));
+		} else if (op == "rotate") {   // (v, i): to the left, by i modulo the width
+			r = b.CreateIntrinsic(Intrinsic::fshl, {c->getType()}, {c->getArgOperand(0), c->getArgOperand(0), c->getArgOperand(1)});
+		} else if (op == "nextafter") {
+			r = nextAfter(b, c->getArgOperand(0), c->getArgOperand(1));
+		} else if (op == "abs.u") {
+			r = c->getArgOperand(0);
 		} else if (op == "abs.s") {
 			r = b.CreateIntrinsic(Intrinsic::abs, {c->getType()}, {c->getArgOperand(0), b.getFalse()});
 		} else if (Value *derived = derivedMath(b, op, c)) {
@@ -3364,8 +3484,124 @@ static void noHelperWrites(Function &f) {
 	}
 }
 
+// The remainders of 16-bit floats, which the optimiser also makes of a float's between conversions (MLX's and PyTorch's fmod of bfloats).
+// Of bfloats the backend has none (it asked for a library's and left the result undefined): as a float's, which holds it exactly.
+// Of halves its short form divides in half: the quotient rounded up to a whole number (2y less one ulp by y) or past 65504 gave a wrong
+// remainder, and Metal wants 0 ulp. In float: first by 2^20 y, then by y, each quotient (2^20 at most) one off at the worst, and then one
+// y more or less: right for every pair of halves. After the optimiser, which would narrow them again.
+static void remaindersOf16(Function &f) {
+	SmallVector<BinaryOperator *, 8> found;
+	for (Instruction &i : instructions(f))
+		if (auto *o = dyn_cast<BinaryOperator>(&i); o && o->getOpcode() == Instruction::FRem && o->getType()->getScalarType()->is16bitFPTy())
+			found.push_back(o);
+	for (BinaryOperator *o : found) {
+		IRBuilder<> b(o);
+		Type *wide = o->getType()->getWithNewType(b.getFloatTy());
+		Value *x = b.CreateFPExt(o->getOperand(0), wide), *y = b.CreateFPExt(o->getOperand(1), wide), *r;
+		if (o->getType()->getScalarType()->isBFloatTy()) {
+			r = b.CreateFRemFMF(x, y, o);
+		} else {
+			auto k = [&](double v) { return ConstantFP::get(wide, v); };
+			auto less = [&](Value *v, Value *q, Value *by) {   // v - trunc(q) * by
+				q = b.CreateFNeg(b.CreateUnaryIntrinsic(Intrinsic::trunc, q));
+				return b.CreateIntrinsic(Intrinsic::fma, {wide}, {q, by, v});
+			};
+			Value *ax = b.CreateUnaryIntrinsic(Intrinsic::fabs, x), *ay = b.CreateUnaryIntrinsic(Intrinsic::fabs, y);
+			FastMathFlags approx;
+			approx.setApproxFunc(), approx.setAllowReciprocal();   // (one ulp off: the instruction alone)
+			b.setFastMathFlags(approx);
+			Value *inverse = b.CreateFDiv(k(1.0), ay);
+			b.clearFastMathFlags();
+			r = less(ax, b.CreateFMul(ax, b.CreateFMul(inverse, k(0x1p-20))), b.CreateFMul(ay, k(0x1p20)));
+			r = less(r, b.CreateFMul(r, inverse), ay);
+			r = b.CreateSelect(b.CreateFCmpOLT(r, k(0.0)), b.CreateFAdd(r, ay), r);
+			r = b.CreateSelect(b.CreateFCmpOGE(r, ay), b.CreateFSub(r, ay), r);
+			r = b.CreateSelect(b.CreateFCmpOLT(ax, ay), ax, r);   // (y infinite too)
+			r = b.CreateIntrinsic(Intrinsic::copysign, {wide}, {r, x});
+		}
+		o->replaceAllUsesWith(b.CreateFPTrunc(r, o->getType()));
+		o->eraseFromParent();
+	}
+}
+
+// Whether `f` can come to call itself.
+static bool recursive(Function *f) {
+	SmallPtrSet<Function *, 16> seen;
+	SmallVector<Function *, 16> next{f};
+	while (!next.empty())
+		for (Instruction &i : instructions(*next.pop_back_val()))
+			if (auto *c = dyn_cast<CallInst>(&i); c && c->getCalledFunction() && !c->getCalledFunction()->isDeclaration()) {
+				if (c->getCalledFunction() == f)
+					return true;
+				if (seen.insert(c->getCalledFunction()).second)
+					next.push_back(c->getCalledFunction());
+			}
+	return false;
+}
+
+// Whether the comparisons of one float with constants on the way to `c` exclude each other. PyTorch's gamma(x) from 12 up is
+// exp(log_gamma(x)), and its log_gamma(x) below 12 is log(gamma(x)): inlined into each other they never end, but the third is behind
+// x < 12 and x >= 12.
+static bool neverReached(CallInst *c) {
+	Function &f = *c->getFunction();
+	DominatorTree dt(f);
+	MapVector<Value *, SmallVector<std::pair<FCmpInst *, bool>, 4>> known;   // the comparisons of a value, and their outcomes
+	for (BasicBlock &bb : f) {
+		Instruction *end = bb.getTerminator();
+		Value *condition;
+		BasicBlock *yes, *no;
+		if (!match(end, m_Br(m_Value(condition), yes, no)) || yes == no)
+			continue;
+		auto *cmp = dyn_cast<FCmpInst>(condition);
+		if (!cmp || !isa<ConstantFP>(cmp->getOperand(1)))
+			continue;
+		for (BasicBlock *to : {yes, no})
+			if (dt.dominates(BasicBlockEdge(&bb, to), c->getParent()))
+				known[cmp->getOperand(0)].push_back({cmp, to == yes});
+	}
+	for (auto &comparisons : known) {
+		const auto &all = comparisons.second;
+		// The outcomes change only at the constants: them, their neighbours, the infinities and NaN tried stand for every value.
+		const fltSemantics &type = comparisons.first->getType()->getFltSemantics();
+		SmallVector<APFloat, 16> tries{APFloat::getInf(type), APFloat::getInf(type, true)};
+		if (none_of(all, [](const auto &k) { return k.first->hasNoNaNs(); }))
+			tries.push_back(APFloat::getNaN(type));
+		for (const auto &k : all) {
+			const APFloat at = cast<ConstantFP>(k.first->getOperand(1))->getValueAPF();
+			APFloat below = at, above = at;
+			below.next(true), above.next(false);
+			tries.append({at, below, above});
+		}
+		if (none_of(tries, [&](const APFloat &v) {
+			    return all_of(all, [&](const auto &k) {
+				    return FCmpInst::compare(v, cast<ConstantFP>(k.first->getOperand(1))->getValueAPF(), k.first->getPredicate()) == k.second;
+			    });
+		    }))
+			return true;
+	}
+	return false;
+}
+
+// The first error LLVM reports in a translation: it goes on after one ("no libcall available for frem", an operation it cannot make, no
+// registers left) and gives code that computes something else, which must not be run. Warnings are printed, as without this.
+struct LlvmErrors : DiagnosticHandler {
+	std::string first;
+	bool handleDiagnostics(const DiagnosticInfo &info) override {
+		if (info.getSeverity() != DS_Error)
+			return false;
+		if (first.empty()) {
+			raw_string_ostream out(first);
+			DiagnosticPrinterRawOStream printer(out);
+			info.print(printer);
+		}
+		return true;
+	}
+};
+
 static std::string compile(Module &m, Function *entry, Function *air, bool pal, SmallVectorImpl<char> &object, bool *localArrays = nullptr,
                            unsigned guardTable = ~0u, unsigned guardMaxInstrs = ~0u, bool *guarded = nullptr, bool allowWave64 = false) {
+	auto *errors = new LlvmErrors;   // (the context's; a copy of the module compiled later brings its own)
+	m.getContext().setDiagnosticHandler(std::unique_ptr<DiagnosticHandler>(errors));
 	// The AIR function and whatever it calls inlined into the entry; the module's other entry points go (they need not translate).
 	for (const char *list : {"air.kernel", "air.vertex", "air.fragment"})
 		for (unsigned i = 0; m.getNamedMetadata(list) && i < m.getNamedMetadata(list)->getNumOperands(); i++)
@@ -3383,10 +3619,26 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 	for (GlobalVariable &g : m.globals())
 		if (g.getAddressSpace() == 3 && g.getAlign().valueOrOne() < Align(16) && m.getDataLayout().getTypeAllocSize(g.getValueType()) >= 16)
 			g.setAlignment(Align(16));
+	std::map<Function *, bool> recurses;
+	unsigned deep = 0;   // the calls of recursive functions inlined
 	for (bool again = true; again;) {
 		again = false;
 		for (Instruction &i : instructions(*entry))
 			if (auto *c = dyn_cast<CallInst>(&i); c && c->getCalledFunction() && !c->getCalledFunction()->isDeclaration()) {
+				Function *callee = c->getCalledFunction();
+				if (!recurses.count(callee))
+					recurses[callee] = recursive(callee);
+				if (recurses[callee]) {
+					if (neverReached(c)) {
+						if (!c->getType()->isVoidTy())
+							c->replaceAllUsesWith(PoisonValue::get(c->getType()));
+						c->eraseFromParent();
+						again = true;
+						break;
+					}
+					if (++deep > 256)
+						return callee->getName().str() + " calls itself without a known end, which is not supported yet";
+				}
 				InlineFunctionInfo ifi;
 				if (!InlineFunction(*c, ifi).isSuccess())
 					return "cannot inline " + c->getCalledFunction()->getName().str();
@@ -3394,7 +3646,11 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 				break;
 			}
 	}
-	// Inlined functions go (the AIR function too): their original bodies would only have to be legalised as well.
+	// Inlined functions go (the AIR function too): their original bodies would only have to be legalised as well. Those that call each
+	// other have no other user left, but keep each other: without their bodies first (PyTorch's gamma has a local array: no pipeline).
+	for (auto &[f, calls] : recurses)
+		if (calls)
+			f->deleteBody();
 	for (bool again = true; again;) {
 		again = false;
 		for (Function &f : make_early_inc_range(m))
@@ -3599,6 +3855,9 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 	}
 	if (entry->getCallingConv() == CallingConv::AMDGPU_PS)
 		noHelperWrites(*entry);
+	remaindersOf16(*entry);
+	if (!errors->first.empty())
+		return "LLVM cannot compile it: " + errors->first;
 	if (getenv("RDNA4_AIR2AMDGPU_IR"))   // the module as it goes to the code generator (llc takes it)
 		entry->getParent()->print(errs(), nullptr);
 
@@ -3627,10 +3886,11 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 		raw_svector_ostream out(object);
 		if (tm64 && !tm64->addPassesToEmitFile(cg, out, nullptr, CodeGenFileType::ObjectFile)) {
 			cg.run(*wide);
-			if (!shaderScratch(object))
+			if (errors->first.empty() && !shaderScratch(object))
 				return "";
 		}
 		object.clear();
+		errors->first.clear();
 	}
 	{
 		raw_svector_ostream objectOut(object);
@@ -3639,6 +3899,8 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 			return "this LLVM cannot emit an AMDGPU object";
 		cg.run(m);
 	}
+	if (!errors->first.empty())
+		return "LLVM cannot compile it: " + errors->first;
 	// A kernel that needs scratch (a local array not kept in registers, or spills): refused unless the driver says the kext runs them
 	// (RDNA4_ALLOW_SCRATCH, from the kext's RDNA4_FLAG_SCRATCH). A kext without the flag sizes scratch as WAVES waves in all, but the
 	// register counts them per shader engine: the kernel wrote past the buffer (a VM failure), the dispatches after it timed out and
@@ -3689,7 +3951,7 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 				legacy::PassManager cg64;
 				if (!tm64->addPassesToEmitFile(cg64, out64, nullptr, CodeGenFileType::ObjectFile)) {
 					cg64.run(*m64);
-					emitted = true;
+					emitted = errors->first.empty();
 				}
 			}
 			uint32_t scratch64 = 0, rsrc1_64 = 0, props64 = 0;
