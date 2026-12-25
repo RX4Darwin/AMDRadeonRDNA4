@@ -4529,11 +4529,12 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	};
 	// A texture or sampler handle: the address of its T# (table + 64 + 32 n) or S# (table + 576 + 16 n), which legalize() loads.
 	auto handle = [&](uint64_t offset, Type *t) -> Value * { return b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(offset)), t); };
-	auto fragPosition = [&]() {        // fragment: the pixel's window position x, y, depth z and w (POS_X..W_FLOAT)
+	// fragment: the pixel's window position x, y, depth z and 1 / w (POS_X..W_FLOAT, whose last is w)
+	auto fragPosition = [&]() {
 		Value *r = PoisonValue::get(v4f32);
-		for (unsigned c = 0; c < 4; c++)
+		for (unsigned c = 0; c < 3; c++)
 			r = b.CreateInsertElement(r, f->getArg(kPosX + c), c);
-		return r;
+		return b.CreateInsertElement(r, b.CreateUnaryIntrinsic(Intrinsic::amdgcn_rcp, f->getArg(kPosX + 3)), 3);
 	};
 	auto framebuffer = [&]() -> Value * {   // fragment: colour attachment 0 at this pixel (image.load from the T# at its place in the table)
 		Value *at = b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(RDNA4_MTLC_TABLE_FRAMEBUFFER)), PointerType::get(ctx, 4));
@@ -4562,8 +4563,10 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		Value *base = b.CreateAlignedLoad(b.getInt64Ty(), b.CreateIntToPtr(b.CreateAdd(table(), b.CreateZExt(slotAt, b.getInt64Ty())),
 		                                                                  PointerType::get(ctx, 4)), Align(8));
 		// the element: per vertex, per instance (step rate 0: always the first), or constant
-		Value *perInstance = b.CreateSelect(b.CreateICmpEQ(rate, b.getInt32(0)), b.getInt32(0),
-		                                    b.CreateUDiv(instance, b.CreateSelect(b.CreateICmpEQ(rate, b.getInt32(0)), b.getInt32(1), rate)));
+		// The rate counts from the base instance: base + (instance - base) / rate.
+		Value *first = f->getArg(kBaseInstance);
+		Value *steps = b.CreateUDiv(b.CreateSub(instance, first), b.CreateSelect(b.CreateICmpEQ(rate, b.getInt32(0)), b.getInt32(1), rate));
+		Value *perInstance = b.CreateSelect(b.CreateICmpEQ(rate, b.getInt32(0)), b.getInt32(0), b.CreateAdd(first, steps));
 		Value *element = b.CreateSelect(b.CreateICmpEQ(step, b.getInt32(1)), vid, b.CreateSelect(b.CreateICmpEQ(step, b.getInt32(2)), perInstance,
 		                                                                                         b.getInt32(0)));
 		if (patchIs)
