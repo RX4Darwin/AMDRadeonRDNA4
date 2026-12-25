@@ -9871,7 +9871,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	MTLVisibilityResultMode _visibleMode;
 	NSUInteger _visibleOffset, _recordsUsed;
 	id<MTLBuffer> _records;      // the counting draws' records, the last chunk of them
-	std::vector<VisibleDraws> _counted;
+	std::shared_ptr<std::vector<VisibleDraws>> _counted;   // (executeLate:'s copy of the encoder adds to the same)
 	id<MTLBuffer> _factors;      // setTessellationFactorBuffer:offset:instanceStride:
 	NSUInteger _factorsAt, _factorStride;
 	__unsafe_unretained id<MTLBuffer> _bound[2][kTableBuffers];   // (these and the textures kept by the command buffer: hold:)
@@ -10377,8 +10377,11 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 {
 	_visibleMode = _visibility && offset + 8 <= _visibility.length ? mode : MTLVisibilityResultModeDisabled;
 	_visibleOffset = offset;
-	if (_visibleMode != MTLVisibilityResultModeDisabled)   // (written without a draw too: 0)
-		_counted.push_back({ nil, 0, 0, offset, mode == MTLVisibilityResultModeCounting });
+	if (_visibleMode == MTLVisibilityResultModeDisabled)
+		return;
+	if (!_counted)
+		_counted = std::make_shared<std::vector<VisibleDraws>>();
+	_counted->push_back({ nil, 0, 0, offset, mode == MTLVisibilityResultModeCounting });   // (written without a draw too: 0)
 }
 
 // `n` zeroed records for a draw that counts, one a run of it, and noted for countVisible; 0: it does not count, or there is no memory
@@ -10399,7 +10402,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 		memset(cpuOf(_records), 0, _records.length);
 		[_commandBuffer hold:_records];
 	}
-	_counted.push_back({ _records, _recordsUsed, n, _visibleOffset, _visibleMode == MTLVisibilityResultModeCounting });
+	_counted->push_back({ _records, _recordsUsed, n, _visibleOffset, _visibleMode == MTLVisibilityResultModeCounting });
 	_recordsUsed += bytes;
 	return _records.gpuAddress + _recordsUsed - bytes;
 }
@@ -10408,11 +10411,10 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 // encoders of a parallel one that share an offset each write their own sum; MTLVisibilityResultTypeAccumulate starts from 0 too
 - (void)countVisible
 {
-	if (_counted.empty())
+	if (!_counted)
 		return;
 	id<MTLBuffer> results = _visibility;
-	const auto counted = std::make_shared<std::vector<VisibleDraws>>(std::move(_counted));
-	_counted.clear();
+	const auto counted = std::move(_counted);
 	_records = nil;
 	[_commandBuffer hold:results];
 	[_commandBuffer record:^NSError * {
@@ -11165,8 +11167,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 {
 	RDNA4MTLRenderEncoder *later = [RDNA4MTLRenderEncoder alloc];
 	later->_late = YES;
-	if (_visibleMode != MTLVisibilityResultModeDisabled)   // ponytail: they are summed at the pass's end, which has been recorded by then
-		RLOG(@"RDNA4MTL: a visibility result does not count the draws a shader encodes");
+	later->_visibility = _visibility, later->_visibleMode = _visibleMode, later->_visibleOffset = _visibleOffset, later->_counted = _counted;
 	for (int i = 0; i < 8; i++)
 		later->_targets[i] = _targets[i], later->_layered[i] = _layered[i], later->_layeredLevel[i] = _layeredLevel[i], later->_layerBase[i] = _layerBase[i];
 	later->_layerCount = _layerCount, later->_pipeline = _pipeline;

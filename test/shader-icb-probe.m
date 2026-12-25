@@ -1,6 +1,7 @@
 // Indirect command buffers that shaders encode into (metal_command_buffer): dispatches and draws encoded by a kernel, wholly or over what the
 // CPU encoded, reset and copied by a blit encoder and by the shader, and executed in the same command buffer. Everything that ran is compared
-// with what the encoding says. Also right on Apple's GPUs. Any argument: times many draws instead.
+// with what the encoding says, and so are the visibility results of the draws. Right on Apple's GPUs too, but for 3 cases on an M5: the
+// colour of an ordinary draw (tile 63) after commands that were all reset. Any argument: times many draws instead.
 //
 //   clang -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -framework Metal -framework Foundation test/shader-icb-probe.m -o shader-icb-probe
 #import <Foundation/Foundation.h>
@@ -175,7 +176,8 @@ static void dispatches(uint32_t keep, BOOL encoder, int how)   // how 0: all by 
 }
 
 struct D { uint64_t a, r, p, c, m, i16, i32; uint32_t keep, mode; };
-// how 0: all by the kernel, 1: pipeline and buffers from the encoder, 2: from the CPU's encoding, 3: all, and the range from the card
+// how 0: all by the kernel, 1: pipeline and buffers from the encoder, 2: from the CPU's encoding, 3: all, and the range from the card.
+// Their samples are counted too, 64 a command: at 0 with a tile of an ordinary draw before them, at 8 whether any passed, at 16 a draw after them.
 static void draws(uint32_t keep, int how)
 {
 	enum { N = 64 };
@@ -186,7 +188,8 @@ static void draws(uint32_t keep, int how)
 		return check(NO, what);
 	id<MTLIndirectCommandBuffer> icb = commands(MTLIndirectCommandTypeDraw | MTLIndirectCommandTypeDrawIndexed, N, how == 1, how == 1);
 	id<MTLBuffer> points = shared(N * 48), colours = shared(N * 16), scale = shared(256), i16 = shared(64), i32 = shared(64), pipes = shared(64);
-	id<MTLBuffer> back = shared(64 * 256), ranged = shared(16);
+	id<MTLBuffer> back = shared(64 * 256), ranged = shared(16), visible = shared(32);
+	memset(visible.contents, 0xff, 32);
 	for (int i = 0; i < N; i++) {
 		static const float quad[6][2] = { { 0, 0 }, { 1, 0 }, { 0, 1 }, { 1, 0 }, { 1, 1 }, { 0, 1 } };
 		for (int v = 0; v < 6; v++) {
@@ -228,8 +231,18 @@ static void draws(uint32_t keep, int how)
 	pass.colorAttachments[0].texture = target;
 	pass.colorAttachments[0].loadAction = MTLLoadActionClear, pass.colorAttachments[0].storeAction = MTLStoreActionStore;
 	pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0);
+	pass.visibilityResultBuffer = visible;
 	id<MTLRenderCommandEncoder> r = [cb renderCommandEncoderWithDescriptor:pass];
 	[r setCullMode:MTLCullModeNone];
+	[r setVisibilityResultMode:MTLVisibilityResultModeCounting offset:0];
+	id<MTLRenderPipelineState> const blue = p[1];
+	void (^tile)(void) = ^{
+		[r setRenderPipelineState:blue];
+		[r setVertexBuffer:points offset:0 atIndex:0];
+		[r setVertexBuffer:colours offset:0 atIndex:1];
+		[r setFragmentBuffer:scale offset:0 atIndex:2];
+		[r drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:6 * 63 vertexCount:6];
+	};
 	for (id<MTLResource> b in @[ points, colours, scale, i16, i32 ])
 		[r useResource:b usage:MTLResourceUsageRead stages:MTLRenderStageVertex | MTLRenderStageFragment];
 	if (how == 1) {
@@ -238,10 +251,18 @@ static void draws(uint32_t keep, int how)
 		[r setVertexBuffer:colours offset:0 atIndex:1];
 		[r setFragmentBuffer:scale offset:0 atIndex:2];
 	}
-	if (how == 3)
-		[r executeCommandsInBuffer:icb indirectBuffer:ranged indirectBufferOffset:0];
-	else
-		[r executeCommandsInBuffer:icb withRange:NSMakeRange(0, N)];
+	tile();
+	for (int again = 0; again < 2; again++) {
+		if (again)
+			[r setVisibilityResultMode:MTLVisibilityResultModeBoolean offset:8];
+		if (how == 3)
+			[r executeCommandsInBuffer:icb indirectBuffer:ranged indirectBufferOffset:0];
+		else
+			[r executeCommandsInBuffer:icb withRange:NSMakeRange(0, N)];
+	}
+	[r setVisibilityResultMode:MTLVisibilityResultModeCounting offset:16];
+	tile();
+	[r setVisibilityResultMode:MTLVisibilityResultModeDisabled offset:0];
 	if (how == 1) {   // what is set after it is not the commands' (they run later here), and a draw after it is over theirs
 		const float black[4] = { 0, 0, 0, 1 };
 		[r setVertexBytes:black length:16 atIndex:1];
@@ -253,19 +274,27 @@ static void draws(uint32_t keep, int how)
 	 destinationBytesPerRow:256 destinationBytesPerImage:64 * 256];
 	[b endEncoding];
 	finish(cb, what);
+	uint64_t passed = 0;
 	for (int i = 0; i < N; i++) {
 		BOOL ok = YES;
 		const uint8_t *px = (const uint8_t *)back.contents + 256 * (8 * (i / 8) + 4) + 4 * (8 * (i % 8) + 4);
 		const BOOL blue = how == 1 || (i >> 3 & 1), ran = (keep >> (i & 31) & 1) && (how != 3 || (i >= 8 && i < 24));
 		uint8_t want[4] = { i + 1, 100 + i, blue ? 255 : 0, 255 };
+		passed += ran ? 64 : 0;
 		if (!ran)
 			memset(want, 0, 4);
+		if (i == N - 1)   // (tile's)
+			want[0] = 1, want[1] = 100, want[2] = want[3] = 255;
 		if (how == 1 && i == 0)
 			want[0] = want[1] = 0, want[2] = want[3] = 255;
 		for (int k = 0; k < 4; k++)
 			ok &= abs(px[k] - want[k]) <= 1;
 		check(ok, [what stringByAppendingFormat:@": tile %d is %u %u %u %u, not %u %u %u %u", i, px[0], px[1], px[2], px[3], want[0], want[1], want[2], want[3]]);
 	}
+	const uint64_t *seen = visible.contents;
+	check(seen[0] == 64 + passed, [what stringByAppendingFormat:@": %llu samples passed, not %llu", seen[0], 64 + passed]);
+	check((seen[1] != 0) == (passed != 0), [what stringByAppendingFormat:@": any passed: %llu", seen[1]]);
+	check(seen[2] == 64 && seen[3] == ~0ull, [what stringByAppendingFormat:@": after them: %llu, unasked: %llx", seen[2], seen[3]]);
 }
 
 // macOS 26: state of a command's own. Tile i: 0 none, 1 front faces culled (gone), 2 back faces (there), 3 those, wound the other way (gone),
