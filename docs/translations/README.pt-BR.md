@@ -579,9 +579,8 @@ GPU paravirtual estão em `docs/m0-pvgpu.md` e `docs/m1-stream.md`, as do driver
 
 ### Gráficos, computação e vídeo
 
-- Vertex amplification em mesh shaders é recusada. Com um object shader ou um grid indireto, cada desenho de mesh faz a
-  CPU esperar pela placa. Executar comandos codificados por um shader também, uma vez por execução. Um desenho com
-  tesselação também espera enquanto a placa ainda grava seus fatores.
+- Vertex amplification em mesh shaders é recusada. Executar comandos codificados por um shader faz a CPU esperar pela placa,
+  uma vez por execução. Um desenho com tesselação também, enquanto a placa ainda grava seus fatores.
 - No modo paravirtual (`rdna4-accel=0 rdna4-pvgpu=1`) não há ray tracing, Metal heaps, argument buffers nem indirect command
   buffers, e há no máximo 16 texturas por estágio, por isso o WebGL do Chrome não roda. O driver nativo (o padrão) tem tudo isso.
 - O OpenGL na placa precisa do renderizador do Tahoe 26.6.2; em outras versões do Tahoe, o OpenGL roda em software.

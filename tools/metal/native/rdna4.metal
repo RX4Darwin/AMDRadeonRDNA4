@@ -99,3 +99,85 @@ kernel void rdna4_tiles_to_buffer(device uchar *to [[buffer(0)]], constant rdna4
 	else
 		*p = uchar(v);
 }
+
+// A mesh draw whose threadgroups are known only when it runs (RDNA4Mesh.hpp): its table filled on the card, for the dispatches and draws
+// recorded behind these. RDNA4MeshInfo and RDNA4MeshCount, and where things lie in the table.
+struct rdna4_mesh_info { ulong records, payloads, table; uint first, objects; packed_uint3 groups; uint search; packed_uint3 threads; uint payloadStride; };
+struct rdna4_mesh_count {
+	rdna4_mesh_info info;
+	device uint *refused;                              // {what, what, what, why}: the command buffer fails (RDNA4MTLCommandBuffer refusal)
+	uint objects, indirect, pieces, piece, most, vertices;   // most: mesh threadgroups an object may ask for; vertices: drawn of each
+	packed_uint3 objectSize;                           // 0: no object function
+	uint infosAt, dispatchAt, drawAt, objectAt, gridsAt;
+};
+
+static void rdna4_mesh_refuse(device uint *r, uint3 what, uint why) { r[0] = what.x, r[1] = what.y, r[2] = what.z, r[3] = why; }
+static ulong rdna4_mesh_product(uint3 g)   // (meshProduct)
+{
+	const ulong xy = ulong(g.x) * g.y;
+	return !xy || !g.z ? 0 : xy >> 31 ? ~0ul : xy * g.z;
+}
+
+// An indirect draw's grid, one thread: the object kernel's info and group counts, or without one the grid as an object would have left it
+kernel void rdna4_mesh_grid(device const packed_uint3 &asked [[buffer(0)]], constant rdna4_mesh_count &m [[buffer(1)]], device uchar *table [[buffer(2)]])
+{
+	const uint3 g = asked;
+	device uint *groups = (device uint *)(table + m.objectAt);
+	if (!m.objectSize[0]) {
+		*(device uint4 *)(table + m.gridsAt) = uint4(g, 0);
+		groups[0] = 1;
+		return;
+	}
+	const ulong n = rdna4_mesh_product(g);
+	if (n > m.objects)
+		rdna4_mesh_refuse(m.refused, g, 4);
+	rdna4_mesh_info info = m.info;
+	info.groups = g, info.threads = g * uint3(m.objectSize);
+	*(device rdna4_mesh_info *)table = info;
+	groups[0] = n > m.objects ? 0 : uint(n), groups[1] = groups[2] = 1;
+}
+
+// The grids the objects asked for, numbered on (each one's first threadgroup into its fourth word) and shared out over the pieces: one
+// threadgroup of 1024 threads, sixteen objects each. ponytail: 16384 objects a table (kMeshObjects); more go in another one.
+kernel void rdna4_mesh_number(constant rdna4_mesh_count &m [[buffer(1)]], device uchar *table [[buffer(2)]], threadgroup uint *sums [[threadgroup(0)]],
+                              uint lane [[thread_index_in_simdgroup]], uint group [[simdgroup_index_in_threadgroup]], uint width [[threads_per_simdgroup]],
+                              uint simdgroups [[simdgroups_per_threadgroup]])
+{
+	device uint4 *grids = (device uint4 *)(table + m.gridsAt);
+	const uint i = group * width + lane, objects = m.indirect ? *(device const uint *)(table + m.objectAt) : m.objects;
+	const uint room = m.pieces * m.piece;   // (2^25 at most)
+	uint own = 0;
+	bool bad = false;
+	for (uint j = 16 * i; j < min(16 * i + 16, objects); j++) {
+		const ulong n = rdna4_mesh_product(grids[j].xyz);
+		bad |= m.objectSize[0] && n > m.most;
+		grids[j].w = own;
+		own += uint(min(n, ulong(m.objectSize[0] ? m.most : room + 1)));   // (of 2^20, but where there is one grid only)
+	}
+	const uint before = simd_prefix_exclusive_sum(own), sum = simd_sum(own);   // 2^29 at most
+	bad = simd_any(bad);
+	if (simd_is_first())
+		sums[group] = min(sum, room + 1) | (bad ? 1u << 31 : 0);
+	threadgroup_barrier(mem_flags::mem_threadgroup);
+	uint base = before, all = 0;
+	bad = false;
+	for (uint s = 0; s < simdgroups; s++) {
+		const uint n = sums[s] & ~(1u << 31);
+		bad |= sums[s] >> 31;
+		base += s < group ? n : 0, all = min(all + n, room + 1);
+	}
+	for (uint j = 16 * i; j < min(16 * i + 16, objects); j++)
+		grids[j].w += base;
+	if (i == 0 && (bad || all > room))
+		rdna4_mesh_refuse(m.refused, uint3(bad ? m.most : room, 0, 0), bad ? 2 : 3);
+	if (bad || all > room)
+		all = 0;
+	if (i < m.pieces) {   // (search: the highest power of two below `objects`, where the mesh kernel's search for a threadgroup's object starts)
+		const uint first = min(i * m.piece, all), n = min(all - first, m.piece);
+		rdna4_mesh_info info = m.info;
+		info.first = first, info.objects = objects, info.search = objects > 1 ? 1u << (31 - clz(objects - 1)) : 0;
+		((device rdna4_mesh_info *)(table + m.infosAt))[i] = info;
+		((device uint4 *)(table + m.dispatchAt))[i] = uint4(n, 1, 1, 0);
+		((device uint4 *)(table + m.drawAt))[i] = uint4(n * m.vertices, 1, 0, 0);
+	}
+}

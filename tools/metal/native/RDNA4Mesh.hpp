@@ -7,10 +7,8 @@
 // write over them. The primitives come in the order of their threadgroups, as Metal has them.
 //
 // A grid whose records do not fit the arena is run in pieces: dispatch, draw, dispatch, draw. An object function is a kernel too, before
-// them; how many mesh threadgroups it asked for is then read by the CPU (as every indirect dispatch's counts here), which waits for the
-// card once a draw, and the pieces are indirect ones, kMeshPieces of them at most.
-
-#include "RDNA4MeshGrid.h"
+// them; how many mesh threadgroups it asked for is then counted by the card (rdna4.metal, rdna4_mesh_*), and the pieces are indirect ones,
+// as many as the most it may ask for could need, kMeshPieces of them at most. The CPU waits for none of it.
 
 enum {
 	kMeshPieces = 32,              // indirect pieces recorded for a grid known only when it runs
@@ -25,6 +23,15 @@ enum {
 // What the translator says of a mesh or object function (RDNA4_MTLC_MESH)
 struct RDNA4MeshNote { uint32_t magic, info, vertices, primitives, corners, stride, payload, maxGroups, maxThreads; };
 static_assert(sizeof(RDNA4MeshNote) == 4 * RDNA4_MTLC_MESH_WORDS, "RDNA4_MTLC_MESH's layout");
+
+// What the kernels that count on the card are given (rdna4.metal, rdna4_mesh_count)
+struct RDNA4MeshCount {
+	RDNA4MeshInfo info;
+	uint64_t refused;
+	uint32_t objects, indirect, pieces, piece, most, vertices, objectSize[3];
+	uint32_t infosAt, dispatchAt, drawAt, objectAt, gridsAt;
+};
+static_assert(sizeof(RDNA4MeshCount) == 128, "rdna4_mesh_count's layout");
 
 @implementation RDNA4MTLComputePipeline (Mesh)
 - (BOOL)meshNote:(RDNA4MeshNote *)note
@@ -215,7 +222,7 @@ static NSMutableArray<RDNA4MTLBuffer *> *gMeshArenas;   // (gMeshArenaLock) unus
 		return;
 	os_unfair_lock_lock(&gMeshArenaLock);
 	gMeshArenas = gMeshArenas ?: [NSMutableArray array];
-	if (gMeshArenas.count < 4)
+	if (gMeshArenas.count < 8)
 		[gMeshArenas addObject:_buffer];
 	os_unfair_lock_unlock(&gMeshArenaLock);
 }
@@ -235,9 +242,11 @@ static NSMutableArray<RDNA4MTLBuffer *> *gMeshArenas;   // (gMeshArenaLock) unus
 	else
 		[self setBytes:bytes length:sizeof *bytes atIndex:note.info];
 	const BOOL there = _bound[note.info] && _addresses[note.info] > at;   // (an address of 0 would send the kernel's writes there)
-	if (there && indirect)
+	if (there && indirect) {
+		_ownGrid = YES;
 		[self dispatchThreadgroupsWithIndirectBuffer:indirect indirectBufferOffset:offset threadsPerThreadgroup:size];
-	else if (there)
+		_ownGrid = NO;
+	} else if (there)
 		[self dispatchThreadgroups:MTLSizeMake(count, 1, 1) threadsPerThreadgroup:size];
 	_addresses[note.info] = address, _bound[note.info] = bound;
 	return there;
@@ -247,27 +256,12 @@ static NSMutableArray<RDNA4MTLBuffer *> *gMeshArenas;   // (gMeshArenaLock) unus
 // A render encoder's mesh and object stages: their bindings, as compute encoders of its command buffer, and the arena its draws share.
 @interface RDNA4MeshStages : NSObject {
 @public
-	RDNA4MTLComputeEncoder *mesh, *object;
-	RDNA4MeshArena *records;
+	RDNA4MTLComputeEncoder *mesh, *object, *count;   // count: the driver's own kernels
+	RDNA4MeshArena *records, *payloads, *table;
 }
 @end
 @implementation RDNA4MeshStages
 @end
-
-// (work queue, the card done) an indirect draw's grid
-static NSError *meshIndirectGrid(RDNA4MTLBuffer *b, NSUInteger offset, uint32_t g[3])
-{
-	if (offset + 12 > b.length)
-		return rdna4Error(@"an indirect mesh draw's arguments outside its buffer", 0);
-	if (b.vram) {
-		const kern_return_t kr = [b readVramAt:offset into:g length:12];
-		return kr ? rdna4Error(@"reading an indirect mesh draw's arguments from VRAM", kr) : nil;
-	}
-	if (!cpuOf(b))
-		return rdna4Error(@"an indirect mesh draw's arguments in memory the CPU does not see", 0);
-	memcpy(g, (const uint8_t *)cpuOf(b) + offset, 12);
-	return nil;
-}
 
 @implementation RDNA4MTLRenderEncoder (Mesh)
 - (RDNA4MeshStages *)meshStages
@@ -276,6 +270,7 @@ static NSError *meshIndirectGrid(RDNA4MTLBuffer *b, NSUInteger offset, uint32_t 
 		_mesh = [RDNA4MeshStages new];
 		_mesh->mesh = [[RDNA4MTLComputeEncoder alloc] initWithCommandBuffer:_commandBuffer];
 		_mesh->object = [[RDNA4MTLComputeEncoder alloc] initWithCommandBuffer:_commandBuffer];
+		_mesh->count = [[RDNA4MTLComputeEncoder alloc] initWithCommandBuffer:_commandBuffer];
 	}
 	return _mesh;
 }
@@ -328,13 +323,13 @@ static NSError *meshIndirectGrid(RDNA4MTLBuffer *b, NSUInteger offset, uint32_t 
 			return;
 		// The mesh threadgroups of a piece: their records in the arena, their vertices in one draw.
 		const uint64_t piece = meshPiece(note.stride, note.primitives * note.corners);
-		auto room = [&](uint64_t groups) -> BOOL {   // the arena the encoder's draws share, large enough for these
-			const uint64_t bytes = MIN(groups, piece) * note.stride;
-			if (stages->records.buffer.length < bytes)
-				stages->records = [RDNA4MeshArena arenaFor:device bytes:bytes];
-			[cb hold:stages->records];
-			return stages->records != nil;
+		auto grown = [&](RDNA4MeshArena *__strong &arena, uint64_t bytes) -> BOOL {   // one the encoder's draws share, large enough for this
+			if (arena.buffer.length < bytes)
+				arena = [RDNA4MeshArena arenaFor:device bytes:bytes];
+			[cb hold:arena];
+			return arena != nil;
 		};
+		auto room = [&](uint64_t groups) { return grown(stages->records, MIN(groups, piece) * note.stride); };
 		RDNA4MeshInfo info = {};
 		info.payloadStride = p.payloadStride;
 
@@ -356,88 +351,60 @@ static NSError *meshIndirectGrid(RDNA4MTLBuffer *b, NSUInteger offset, uint32_t 
 			return;
 		}
 
-		// The counts are known when it runs. The object threadgroups in pieces of their own (one for an indirect grid), each with a table:
-		// the object kernel's info, the mesh pieces', their indirect arguments, then a grid and its first threadgroup's number for each object.
+		// The counts are known when it runs. The object threadgroups in pieces of their own (one for an indirect grid), the table filled anew
+		// for each: the object kernel's info, the mesh pieces', their indirect arguments, then a grid and its first threadgroup's number for
+		// each object.
+		if (indirect && (indirectOffset % 4 || indirectOffset + 12 > indirect.length))
+			return [self meshFails:@"an indirect mesh draw's arguments outside its buffer"];
 		const uint64_t most = p.maxTotalThreadgroupsPerMeshGrid;
 		const uint64_t objectPiece = !objects ? 1 : MIN((uint64_t)kMeshObjects, kMeshArena / info.payloadStride);
 		const uint64_t objectTotal = !objects ? 1 : indirect ? objectPiece : total;
 		if (objectTotal > 64 * objectPiece)
 			return [self meshFails:[NSString stringWithFormat:@"a mesh draw of %llu object threadgroups: %llu at most", objectTotal, 64 * objectPiece]];
-		RDNA4MeshArena *payloads = objects ? [RDNA4MeshArena arenaFor:device bytes:MIN(objectTotal, objectPiece) * info.payloadStride] : nil;
-		const uint64_t pieces = !objects ? (uint64_t)kMeshPieces : MIN((uint64_t)kMeshPieces, (MIN(objectTotal, objectPiece) * most + piece - 1) / piece);
-		if (!room(objects ? MIN(objectTotal, objectPiece) * most : piece) || (objects && !payloads))
+		const uint64_t together = MIN(objectTotal, objectPiece);   // objects a table
+		const uint32_t pieces = !objects ? kMeshPieces : (uint32_t)MIN((uint64_t)kMeshPieces, (together * most + piece - 1) / piece);
+		RDNA4MeshCount count = {};
+		count.infosAt = sizeof info, count.dispatchAt = count.infosAt + pieces * sizeof info, count.drawAt = count.dispatchAt + 16 * pieces;
+		count.objectAt = count.drawAt + 16 * pieces, count.gridsAt = (count.objectAt + 16 + 255) & ~255u;
+		count.refused = [cb refusedCounts];
+		if (!room(objects ? together * most : piece) || (objects && !grown(stages->payloads, together * info.payloadStride)) ||
+		    !grown(stages->table, count.gridsAt + 16 * together) || !count.refused)
 			return [self meshFails:@"no memory for a mesh draw's records"];
-		[cb hold:payloads];
-		if (indirect)
-			[cb hold:indirect], [cb uses:indirect];
-		info.records = stages->records.buffer.gpuAddress, info.payloads = payloads.buffer.gpuAddress;
-		const NSUInteger infosAt = sizeof info, dispatchAt = infosAt + pieces * sizeof info, drawAt = dispatchAt + 16 * pieces, objectAt = drawAt + 16 * pieces;
-		const NSUInteger gridsAt = (objectAt + 16 + 255) & ~(NSUInteger)255;
+		id<MTLComputePipelineState> shape = tilePipeline(device, @"rdna4_mesh_grid"), number = tilePipeline(device, @"rdna4_mesh_number");
+		if (!shape || !number)
+			return [self meshFails:@"a mesh draw without the driver's kernels"];
+		RDNA4MTLBuffer *table = stages->table.buffer;
+		info.records = stages->records.buffer.gpuAddress, info.payloads = stages->payloads.buffer.gpuAddress, info.table = table.gpuAddress + count.gridsAt;
+		memcpy(info.groups, g, sizeof g);
+		info.threads[0] = (uint32_t)threads.width, info.threads[1] = (uint32_t)threads.height, info.threads[2] = (uint32_t)threads.depth;
+		count.indirect = indirect != nil, count.pieces = pieces, count.piece = (uint32_t)piece, count.most = (uint32_t)most;
+		count.vertices = note.primitives * note.corners;
+		if (objects)
+			count.objectSize[0] = (uint32_t)objectSize.width, count.objectSize[1] = (uint32_t)objectSize.height, count.objectSize[2] = (uint32_t)objectSize.depth;
+		RDNA4MTLComputeEncoder *counter = stages->count;
+		[counter setBuffer:table offset:0 atIndex:2];
 		for (uint64_t start = 0; start < objectTotal; start += objectPiece) {
-			const uint32_t count = (uint32_t)MIN(objectTotal - start, objectPiece);
-			RDNA4MTLBuffer *table = [[RDNA4MTLBuffer alloc] initWithDevice:device length:gridsAt + 16 * count options:MTLResourceStorageModeShared];
-			uint8_t *cpu = (uint8_t *)cpuOf(table);
-			if (!cpu || !table.gpuAddress)
-				return [self meshFails:@"no memory for a mesh draw's table"];
-			[table neverCopied];   // (the kernels write it, and the CPU between them)
-			[cb hold:table];
-			info.table = table.gpuAddress + gridsAt;
-			info.first = (uint32_t)start, info.objects = 0, info.search = 0;
-			memcpy(info.groups, g, sizeof g);
-			const uint32_t whole[3] = { (uint32_t)threads.width, (uint32_t)threads.height, (uint32_t)threads.depth };
-			memcpy(info.threads, whole, sizeof whole);
-			memcpy(cpu, &info, sizeof info);
-			const RDNA4MeshInfo base = info;
+			count.objects = (uint32_t)MIN(objectTotal - start, objectPiece);
+			info.first = (uint32_t)start;
+			count.info = info;
+			[counter setBytes:&count length:sizeof count atIndex:1];
 			if (indirect) {
-				const uint32_t os[3] = { (uint32_t)objectSize.width, (uint32_t)objectSize.height, (uint32_t)objectSize.depth };
-				const uint32_t osx = os[0], osy = os[1], osz = os[2];
-				__unsafe_unretained RDNA4MTLBuffer *from = (RDNA4MTLBuffer *)indirect;
-				[cb record:^NSError * {
-					uint32_t asked[3];
-					if (NSError *why = meshIndirectGrid(from, indirectOffset, asked))
-						return why;
-					const uint64_t n = meshProduct(asked);
-					if (!objects) {   // the one grid, as an object would have left it
-						memcpy(cpu + gridsAt, asked, sizeof asked);
-						return nil;
-					}
-					if (n > count)
-						return rdna4Error([NSString stringWithFormat:@"an indirect mesh draw of %u x %u x %u object threadgroups: %u at most", asked[0], asked[1], asked[2], count], 0);
-					RDNA4MeshInfo with = base;
-					memcpy(with.groups, asked, sizeof asked);
-					with.threads[0] = asked[0] * osx, with.threads[1] = asked[1] * osy, with.threads[2] = asked[2] * osz;
-					memcpy(cpu, &with, sizeof with);
-					const uint32_t groups[3] = { (uint32_t)n, 1, 1 };
-					memcpy(cpu + objectAt, groups, sizeof groups);
-					return nil;
-				}];
+				[counter setComputePipelineState:shape];
+				[counter setBuffer:indirect offset:indirectOffset atIndex:0];
+				[counter dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
 			}
-			if (objects && ![stages->object mesh:p.object note:objectNote info:table at:0 bytes:NULL count:count indirect:indirect ? table : nil offset:objectAt size:objectSize])
+			if (objects && ![stages->object mesh:p.object note:objectNote info:indirect ? table : nil at:0 bytes:&info count:count.objects
+			                            indirect:indirect ? table : nil offset:count.objectAt size:objectSize])
 				return [self meshFails:@"no memory for a mesh draw's arguments"];
-			[cb record:^NSError * {   // the grids asked for, numbered on, and shared out over the pieces
-				uint32_t bad;
-				const uint64_t all = meshNumber((uint32_t(*)[4])(cpu + gridsAt), count, objects ? most : UINT64_MAX, pieces * piece, &bad);
-				if (bad != UINT32_MAX)
-					return rdna4Error([NSString stringWithFormat:@"an object threadgroup asks for more mesh threadgroups than its pipeline's %llu", most], 0);
-				if (all == UINT64_MAX)
-					return rdna4Error([NSString stringWithFormat:@"a mesh draw of more than %llu threadgroups by objects or an indirect grid", pieces * piece], 0);
-				for (uint64_t k = 0; k < pieces; k++) {
-					RDNA4MeshInfo its = base;
-					const RDNA4MeshPiece part = meshPieceOf(all, piece, k);
-					const uint32_t n = part.groups;
-					its.first = part.first, its.objects = count, its.search = meshSearch(count);
-					memcpy(cpu + infosAt + k * sizeof its, &its, sizeof its);
-					const uint32_t dispatch[4] = { n, 1, 1, 0 }, draw[4] = { n * note.primitives * note.corners, 1, 0, 0 };
-					memcpy(cpu + dispatchAt + 16 * k, dispatch, sizeof dispatch);
-					memcpy(cpu + drawAt + 16 * k, draw, sizeof draw);
-				}
-				return nil;
-			}];
-			for (uint64_t k = 0; k < pieces; k++) {
-				if (![stages->mesh mesh:p.mesh note:note info:table at:infosAt + k * sizeof info bytes:NULL count:0 indirect:table offset:dispatchAt + 16 * k size:meshSize])
+			[counter setComputePipelineState:number];
+			[counter setThreadgroupMemoryLength:32 * 4 atIndex:0];
+			[counter dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1024, 1, 1)];
+			for (uint32_t k = 0; k < pieces; k++) {
+				if (![stages->mesh mesh:p.mesh note:note info:table at:count.infosAt + k * sizeof info bytes:NULL count:0 indirect:table
+				                offset:count.dispatchAt + 16 * k size:meshSize])
 					return [self meshFails:@"no memory for a mesh draw's arguments"];
 				if (draws)
-					[self meshDraw:note count:0 indirect:table offset:drawAt + 16 * k];
+					[self meshDraw:note count:0 indirect:table offset:count.drawAt + 16 * k];
 			}
 		}
 	}

@@ -319,18 +319,16 @@ static std::string meshKernel(Module &m, Function *&air, const MDNode *md, bool 
 		count = b.CreateMul(count, actual[d]);
 	}
 	Value *record = nullptr, *payload = nullptr, *grid = nullptr;
-	if (mesh) {   // no primitives until the function says how many
-		record = address(MeshInfo::Records, raw, b.getInt32(l.stride));
-		BasicBlock *zero = BasicBlock::Create(ctx, "zero", f), *zeroed = BasicBlock::Create(ctx, "zeroed", f);
-		b.CreateCondBr(b.CreateICmpEQ(f->getArg(pIndex), b.getInt32(0)), zero, zeroed);
-		b.SetInsertPoint(zero);
-		b.CreateAlignedStore(b.getInt32(0), record, Align(4));
-		b.CreateBr(zeroed);
-		b.SetInsertPoint(zeroed);
-		b.CreateCall(m.getOrInsertFunction("air.wg.barrier", FunctionType::get(b.getVoidTy(), {i32, i32}, false)), {b.getInt32(1), b.getInt32(1)});
-	} else {
-		grid = address(MeshInfo::Table, raw, b.getInt32(16));
-	}
+	// no primitives until the function says how many, no mesh threadgroups until it says so
+	Value *&count0 = mesh ? record : grid;
+	count0 = mesh ? address(MeshInfo::Records, raw, b.getInt32(l.stride)) : address(MeshInfo::Table, raw, b.getInt32(16));
+	BasicBlock *zero = BasicBlock::Create(ctx, "zero", f), *zeroed = BasicBlock::Create(ctx, "zeroed", f);
+	b.CreateCondBr(b.CreateICmpEQ(f->getArg(pIndex), b.getInt32(0)), zero, zeroed);
+	b.SetInsertPoint(zero);
+	b.CreateAlignedStore(b.getInt32(0), count0, Align(4));
+	b.CreateBr(zeroed);
+	b.SetInsertPoint(zeroed);
+	b.CreateCall(m.getOrInsertFunction("air.wg.barrier", FunctionType::get(b.getVoidTy(), {i32, i32}, false)), {b.getInt32(1), b.getInt32(1)});
 	payload = b.CreateIntToPtr(b.CreateAdd(info(i64, MeshInfo::Payloads), b.CreateMul(b.CreateZExt(object, i64), b.CreateZExt(info(i32, MeshInfo::PayloadStride), i64))),
 	                           PointerType::get(ctx, 6));
 	SmallVector<Value *, 24> call;

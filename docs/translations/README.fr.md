@@ -583,9 +583,9 @@ GPU paravirtuel sont dans `docs/m0-pvgpu.md` et `docs/m1-stream.md`, celles du p
 
 ### Graphismes, calcul et vidéo
 
-- L'amplification de sommets dans les mesh shaders est refusée. Avec un object shader ou une grille indirecte, chaque
-  dessin de mesh fait attendre la carte par le CPU. L'exécution de commandes encodées par un shader aussi, une fois par
-  exécution. Un dessin tessellé attend aussi tant que la carte écrit encore ses facteurs.
+- L'amplification de sommets dans les mesh shaders est refusée. L'exécution de commandes encodées par un shader fait
+  attendre la carte par le CPU, une fois par exécution. Un dessin tessellé aussi, tant que la carte écrit encore ses
+  facteurs.
 - En mode paravirtuel (`rdna4-accel=0 rdna4-pvgpu=1`), il n'y a ni ray tracing, ni heaps Metal, ni argument buffers, ni indirect
   command buffers, et au plus 16 textures par étage ; le WebGL de Chrome ne tourne donc pas. Le pilote natif (par défaut) dispose
   de tout cela.

@@ -595,9 +595,8 @@ w `docs/m0-pvgpu.md` i `docs/m1-stream.md`, a natywnego sterownika Metal w `docs
 
 ### Grafika, obliczenia i wideo
 
-- Vertex amplification w shaderach mesh jest odrzucane. Z shaderem object albo pośrednią siatką każde rysowanie mesh
-  sprawia, że CPU czeka na kartę. Wykonanie poleceń zakodowanych przez shader także, raz na każde wykonanie. Rysowanie z
-  teselacją także czeka, dopóki karta zapisuje jeszcze jego współczynniki.
+- Vertex amplification w shaderach mesh jest odrzucane. Wykonanie poleceń zakodowanych przez shader sprawia, że CPU czeka
+  na kartę, raz na każde wykonanie. Rysowanie z teselacją także, dopóki karta zapisuje jeszcze jego współczynniki.
 - W trybie parawirtualnym (`rdna4-accel=0 rdna4-pvgpu=1`) nie ma ray tracingu, stert Metal, buforów argumentów ani pośrednich
   buforów poleceń, a tekstur jest najwyżej 16 na etap, więc WebGL w Chrome nie działa. Natywny sterownik (domyślny) ma to
   wszystko.

@@ -6,8 +6,10 @@
 //
 //   clang -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -framework Metal -framework Foundation test/mesh-shader-probe.m -o mesh-shader-probe
 //
-// mesh-shader-probe [first [last]]: only the cases of those numbers (they go from harmless to large); -l lists them.
+// mesh-shader-probe [first [last]]: only the cases of those numbers (they go from harmless to large); -l lists them; t: how long draws take
+// whose mesh threadgroups are known only when they run.
 #import <Metal/Metal.h>
+#include <dlfcn.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -130,6 +132,9 @@ static NSString *const kSource = @"#include <metal_stdlib>\n"
 "[[object]] void many(object_data Id &p [[payload]], mesh_grid_properties m, uint g [[threadgroup_position_in_grid]]) { p.id = g; m.set_threadgroups_per_grid(uint3(16, 8, 8)); }\n"
 "[[mesh]] void large_of_many(Mesh<256, 512> m, const object_data Id &p [[payload]], uint3 g [[threadgroup_position_in_grid]]) {\n"
 "  uint at = 1024 * p.id + g.x + 16 * (g.y + 8 * g.z); square(m, cell(at, 1), 1, at % 1021); }\n"
+"[[object]] void quick(object_data Id &p [[payload]], mesh_grid_properties m, uint g [[threadgroup_position_in_grid]]) { p.id = g; m.set_threadgroups_per_grid(uint3(4, 1, 1)); }\n"
+"[[mesh]] void of_quick(Mesh<4, 2> m, const object_data Id &p [[payload]], uint g [[threadgroup_position_in_grid]]) {\n"
+"  square(m, cell((4 * p.id + g) % 16384, 1), 1, 1); }\n"
 "kernel void grid(device uint *b [[buffer(0)]], constant uint4 &value [[buffer(1)]], uint i [[thread_position_in_grid]]) { b[i] = value[i]; }\n"
 
 "struct VC { float4 position [[position]]; float clip [[clip_distance]] [1]; };\n"
@@ -150,6 +155,7 @@ enum { kSize = 128 };
 static id<MTLDevice> gDevice;
 static id<MTLCommandQueue> gQueue;
 static id<MTLLibrary> gLibrary;
+static double gEncoded, gCard;   // (pass) seconds: encoding, from the card's start to its end
 static int gNumber, gFirst = 1, gLast = 1 << 30, gCases, gWrong;
 static bool gList;
 
@@ -200,6 +206,7 @@ static NSString *pass(int layers, id<MTLTexture> depth, Before before, Draws dra
 	p.renderTargetArrayLength = layers > 1 ? layers : 0;
 	if (depth)
 		p.depthAttachment.texture = depth, p.depthAttachment.loadAction = MTLLoadActionClear, p.depthAttachment.clearDepth = 1;
+	const CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
 	id<MTLCommandBuffer> cb = [gQueue commandBuffer];
 	if (before)
 		before(cb);
@@ -215,11 +222,13 @@ static NSString *pass(int layers, id<MTLTexture> depth, Before before, Draws dra
 	[b endEncoding];
 	dispatch_semaphore_t done = dispatch_semaphore_create(0);
 	[cb addCompletedHandler:^(id<MTLCommandBuffer> c) { dispatch_semaphore_signal(done); }];
+	gEncoded = CFAbsoluteTimeGetCurrent() - start;
 	[cb commit];
 	if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC))) {
 		printf("WRONG %2d not done after 10 s: the rest is not run\n", gNumber);
 		exit(1);
 	}
+	gCard = cb.GPUEndTime - cb.GPUStartTime;
 	memcpy(out, back.contents, layers * kSize * kSize * 16);
 	return cb.error ? [NSString stringWithFormat:@"the command buffer failed: %@", cb.error.localizedDescription] : nil;
 }
@@ -282,12 +291,47 @@ static void refused(NSString *name, NSString *mesh, Configure configure)
 	result(name, state ? @"a pipeline was made" : error.localizedDescription.length ? nil : @"refused without a reason");
 }
 
+// `draws` draws a pass of `grid` object threadgroups (of 1 thread, four mesh threadgroups each; objects NO: `grid` from a buffer), the best of ten
+static void timed(const char *name, int draws, uint32_t grid, bool objects)
+{
+	static float out[kSize * kSize][4];
+	NSError *error = nil;
+	id<MTLRenderPipelineState> state = objects ? pipeline(@"quick", @"of_quick", nil, nil, &error) : pipeline(nil, @"cells", nil, nil, &error);
+	const uint32_t g[3] = { grid, 1, 1 };
+	id<MTLBuffer> args = bytes(g, sizeof g);
+	const U u = { 1, 0 };
+	double best = 1e9, encoded = 0, card = 0;
+	NSString *why = state ? nil : error.localizedDescription;
+	for (int k = 0; k < 10 && !why; k++) {
+		const CFAbsoluteTime t = CFAbsoluteTimeGetCurrent();
+		why = pass(1, nil, nil, ^(id<MTLRenderCommandEncoder> e) {
+			[e setRenderPipelineState:state];
+			[e setMeshBytes:&u length:sizeof u atIndex:0];
+			for (int i = 0; i < draws; i++)
+				if (objects)
+					[e drawMeshThreadgroups:SIZE(grid, 1, 1) threadsPerObjectThreadgroup:ONE threadsPerMeshThreadgroup:ONE];
+				else
+					[e drawMeshThreadgroupsWithIndirectBuffer:args indirectBufferOffset:0 threadsPerObjectThreadgroup:ONE threadsPerMeshThreadgroup:SIZE(2, 2, 1)];
+		}, out);
+		const double took = CFAbsoluteTimeGetCurrent() - t;
+		if (took < best)
+			best = took, encoded = gEncoded, card = gCard;
+	}
+	printf("%-44s %4d draws: %8.2f ms, %7.1f us a draw (encoding %.1f, the card %.1f)%s%s\n", name, draws, best * 1e3, best * 1e6 / draws, encoded * 1e6 / draws, card * 1e6 / draws, why ? ": " : "", why.UTF8String ?: "");
+}
+
 int main(int argc, char **argv)
 {
+	const char *driver = getenv("RDNA4_TEST_DRIVER");   // the driver executable, instead of the installed one
+	if (driver && !dlopen(driver, RTLD_NOW | RTLD_GLOBAL)) {
+		printf("load: %s\n", dlerror());
+		return 2;
+	}
 	@autoreleasepool {
 		setvbuf(stdout, NULL, _IOLBF, 0);
 		gList = argc > 1 && !strcmp(argv[1], "-l");
-		if (argc > 1 && !gList)
+		const bool time = argc > 1 && !strcmp(argv[1], "t");
+		if (argc > 1 && !gList && !time)
 			gFirst = atoi(argv[1]), gLast = argc > 2 ? atoi(argv[2]) : gFirst;
 		if (!gList) {
 			gDevice = MTLCreateSystemDefaultDevice();
@@ -301,6 +345,14 @@ int main(int argc, char **argv)
 				return 1;
 			}
 			printf("%s\n", gDevice.name.UTF8String);
+		}
+
+		if (time) {
+			timed("a grid from a buffer, 16 mesh threadgroups", 100, 16, false);
+			timed("16 objects of 4 mesh threadgroups", 100, 16, true);
+			timed("1024 objects of 4", 100, 1024, true);
+			timed("16384 objects of 4", 10, 16384, true);
+			return 0;
 		}
 
 		// what makes no pipeline
@@ -536,6 +588,16 @@ int main(int argc, char **argv)
 			[e setObjectThreadgroupMemoryLength:32 atIndex:1];
 			[e drawMeshThreadgroups:SIZE(64, 1, 1) threadsPerObjectThreadgroup:SIZE(8, 1, 1) threadsPerMeshThreadgroup:ONE];
 		}, ^(int x, int y) { return in(x, y, 8, cellOf(x, y, 8) / 4); });
+		// one after the other through the same memory of the driver's: none of a draw's counts left for the next
+		drawn(@"64 objects, then one, then 64 again", @"asks", @"of_payload", nil, nil, (U){ 8, 0 }, ^(id<MTLRenderCommandEncoder> e) {
+			[e setObjectThreadgroupMemoryLength:32 atIndex:1];
+			for (int k = 0; k < 3; k++)
+				[e drawMeshThreadgroups:SIZE(k == 1 ? 1 : 64, 1, 1) threadsPerObjectThreadgroup:SIZE(8, 1, 1) threadsPerMeshThreadgroup:ONE];
+		}, ^(int x, int y) {
+			const int n = cellOf(x, y, 8), times = n < 4 ? 3 : 2;
+			const Pixel p = in(x, y, 8, n / 4);
+			return (Pixel){ times, times * p.id, times * p.prim, times * p.in };
+		});
 		name = @"an object that asks for more than its pipeline has: the command buffer fails";
 		if (wanted(name)) {
 			@autoreleasepool {
@@ -555,6 +617,25 @@ int main(int argc, char **argv)
 			}
 		}
 
+		name = @"an indirect grid of 20000 objects, more than the driver takes: the command buffer fails";
+		if (wanted(name)) {
+			@autoreleasepool {
+				static float out[kSize * kSize][4];
+				NSError *error = nil;
+				id<MTLRenderPipelineState> state = pipeline(@"quick", @"of_quick", nil, nil, &error);
+				const uint32_t grid[3] = { 20000, 1, 1 };
+				id<MTLBuffer> args = bytes(grid, sizeof grid);
+				NSString *failed = !state ? nil : pass(1, nil, nil, ^(id<MTLRenderCommandEncoder> e) {
+					const U u = { 1, 0 };
+					[e setRenderPipelineState:state];
+					[e setMeshBytes:&u length:sizeof u atIndex:0];
+					[e drawMeshThreadgroupsWithIndirectBuffer:args indirectBufferOffset:0 threadsPerObjectThreadgroup:ONE threadsPerMeshThreadgroup:ONE];
+				}, out);
+				printf("      %s\n", failed.UTF8String ?: "");
+				result(name, !state ? error.localizedDescription : failed ? nil : @"it did not");
+			}
+		}
+
 		// larger than one piece of the driver's memory
 		drawn(@"16384 threadgroups of the largest mesh, a pixel each", nil, @"large", nil, nil, (U){ 1 }, ^(id<MTLRenderCommandEncoder> e) {
 			[e drawMeshThreadgroups:SIZE(16384, 1, 1) threadsPerObjectThreadgroup:ONE threadsPerMeshThreadgroup:ONE];
@@ -562,6 +643,10 @@ int main(int argc, char **argv)
 		drawn(@"16 objects that ask for 1024 of them each", @"many", @"large_of_many", nil, nil, (U){ 1 }, ^(id<MTLRenderCommandEncoder> e) {
 			[e drawMeshThreadgroups:SIZE(16, 1, 1) threadsPerObjectThreadgroup:ONE threadsPerMeshThreadgroup:ONE];
 		}, ^(int x, int y) { return (Pixel){ 1, cellOf(x, y, 1) % 1021, NAN, 2.5f }; });
+
+		drawn(@"20480 objects of 4, five to a pixel", @"quick", @"of_quick", nil, nil, (U){ 1 }, ^(id<MTLRenderCommandEncoder> e) {
+			[e drawMeshThreadgroups:SIZE(20480, 1, 1) threadsPerObjectThreadgroup:ONE threadsPerMeshThreadgroup:ONE];
+		}, ^(int x, int y) { return (Pixel){ 5, 5, NAN, 12.5f }; });
 
 		if (gList)
 			return 0;

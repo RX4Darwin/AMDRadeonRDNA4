@@ -82,9 +82,15 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Depth and stencil textures are copied, with every level and slice** (#159, by @shaderforge), between textures and to and from buffers;
   only whole depth images without stencil were. Shaders sample a depth texture's mip levels, a stencil can be viewed and read, and
   Depth24Unorm_Stencil8 is kept as Depth32Float_Stencil8. Not done: copies of multisampled depth.
-- **Mesh and object shaders** (#161, by @shaderforge), as compute kernels and an ordinary draw. With an object shader or an indirect grid the
-  CPU waits for the card at each draw. Refused: vertex amplification, viewport indices, primitive ids, clip distances, and mesh draws in
-  indirect command buffers.
+- **Mesh draws no longer make the CPU wait for the card.** With an object shader, or a grid read from a buffer, the driver waited at each draw to
+  read how many mesh threadgroups there were; the card counts them itself now. RX 9070 XT, small draws back to back: 16 objects of four
+  meshes 36 to 22 us a draw, 1024 objects 90 to 47, 16384 objects 650 to 370, a grid from a buffer 320 to 200. An indirect grid of more
+  than 16384 objects, and an object that asks for more than its pipeline has, still fail the command buffer. `test/mesh-shader-probe.m`: 0 of
+  34 cases wrong; `t` measures.
+- **Draws behind compute work cost the CPU less.** A draw after a dispatch was a submission to the card of its own, 5 us; it now goes in the
+  same one. `RDNA4_DRAWBEHIND=0` in a program's environment: as before.
+- **Mesh and object shaders** (#161, by @shaderforge), as compute kernels and an ordinary draw. Refused: vertex amplification, viewport
+  indices, primitive ids, clip distances, and mesh draws in indirect command buffers.
 - **GPU timestamps** (#160, by @shaderforge): counter sample buffers with the timestamp set, and `sampleTimestamps:gpuTimestamp:`.
 - **`all` and `any` of three-part vectors in kernels** (#158, by @shaderforge); a kernel with one was refused.
 - **Draws read what the shaders of earlier draws wrote** (#167, by @shaderforge). A buffer written by a fragment function and read by a draw

@@ -230,6 +230,7 @@ static void statReport(void)
 #include "pvdraw.hpp"
 #include "RDNA4XR.h"
 #include "RDNA4Patches.h"
+#include "RDNA4MeshGrid.h"
 #include "pm4.hpp"
 #include "gfx12tri.h"
 #include "gfx12tricol.h"
@@ -6819,9 +6820,10 @@ static uint32_t readCopyMargin(void)
                      indices:(RDNA4IndexJob)job privateBytes:(uint32_t)privateBytes;
 - (NSError *)dispatchOnRing:(const rdna4_program_t *)k groups:(const uint32_t[3])groups size:(const uint32_t[3])size args:(const uint8_t *)args length:(uint32_t)argsLength
                      indices:(RDNA4IndexJob)job privateBytes:(uint32_t)privateBytes concurrent:(BOOL)concurrent vramOnly:(BOOL)vramOnly;
-// The same with the kernargs and group counts that countOnCard: had the card make, at `counted` (0: args and groups as given)
+// The same with the kernargs and group counts that countOnCard: had the card make, at `counted`, or the args given and the counts another
+// kernel left at `counts` (one of the two, or 0 and 0: args and groups as given)
 - (NSError *)dispatchOnRing:(const rdna4_program_t *)k groups:(const uint32_t[3])groups size:(const uint32_t[3])size args:(const uint8_t *)args length:(uint32_t)argsLength
-                     indices:(RDNA4IndexJob)job privateBytes:(uint32_t)privateBytes concurrent:(BOOL)concurrent vramOnly:(BOOL)vramOnly counted:(uint64_t)counted;
+                     indices:(RDNA4IndexJob)job privateBytes:(uint32_t)privateBytes concurrent:(BOOL)concurrent vramOnly:(BOOL)vramOnly counted:(uint64_t)counted counts:(uint64_t)counts;
 // An indirect dispatch's group counts, at `counts` on the card, checked and folded behind what writes them, with the kernargs its grid's size
 // goes into (rdna4_dispatch_counts; `inputs` a CountInputs, `refused` where it says that there were too many). *counted 0: not possible here
 - (NSError *)countOnCard:(uint64_t)counts inputs:(uint64_t)inputs refused:(uint64_t)refused vramOnly:(BOOL)vramOnly counted:(uint64_t *)counted;
@@ -8864,6 +8866,7 @@ static std::shared_ptr<NSRange> indirectRange(RDNA4MTLCommandBuffer *cb, id<MTLI
 	NSMutableArray<RDNA4MTLTexture *> *_cachedShadowed;
 	__unsafe_unretained id<MTLBuffer> _indirect;   // (record:, while an indirect dispatch is recorded; held) its group counts, at _indirectOffset
 	NSUInteger _indirectOffset;
+	BOOL _ownGrid;                               // (with _indirect) a mesh stage's kernel, which has its grid from its info: only the CP needs the counts
 }
 
 - (uint64_t)globalTraceObjectID { return 0; }   // (WindowServer's, every frame: answered without the forwarding)
@@ -9347,10 +9350,15 @@ static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pi
 			// While the card may still write an indirect dispatch's counts, it reads them itself (countOnCard:), as an indirect draw's.
 			// RDNA4_CARDARGS=0: the CPU waits and reads.
 			static const BOOL cardArgs = !getenv("RDNA4_CARDARGS") || atoi(getenv("RDNA4_CARDARGS"));
+			const BOOL ownGrid = cardArgs && _ownGrid;
+			if (ownGrid) {   // the longest row it may be: the threads past the grid would not run
+				const uint32_t row[3] = { (uint32_t)kMeshGroups * step->size[0], step->size[1], step->size[2] };
+				memcpy(step->args + gridAt, row, sizeof row);
+			}
 			uint64_t countInputs = 0, refused = 0;
 			const uint64_t countsAt = indirect ? indirect.gpuAddress + indirectOffset : 0;
 			const BOOL countsVram = indirect && isVramBuf(indirect);
-			if (cardArgs && indirect && indirect.gpuAddress && indirectOffset % 4 == 0 && indirectOffset <= indirect.length &&
+			if (cardArgs && !ownGrid && indirect && indirect.gpuAddress && indirectOffset % 4 == 0 && indirectOffset <= indirect.length &&
 			    indirect.length - indirectOffset >= 12 && MAX((uint64_t)step->argsLength, ringProg.kernargBytes) <= sizeof(CountInputs::args)) {
 				CountInputs in = { { step->size[0], step->size[1], step->size[2] }, gridAt / 4, {} };
 				memcpy(in.args, step->args, step->argsLength);
@@ -9371,10 +9379,11 @@ static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pi
 				}
 				BOOL none = NO;
 				uint64_t counted = 0;
+				const uint64_t counts = ownGrid && [device indexMemoryBusy:countsAt bytes:12] ? countsAt : 0;
 				if (countInputs && [device indexMemoryBusy:countsAt bytes:12])
 					if (NSError *why = [device countOnCard:countsAt inputs:countInputs refused:refused vramOnly:countsVram counted:&counted])
 						return why;
-				if (NSError *why = indirect && !counted ? indirectGroups(device, indirect, indirectOffset, step.get(), gridAt, &none) : nil)
+				if (NSError *why = indirect && !counted && !counts ? indirectGroups(device, indirect, indirectOffset, step.get(), gridAt, &none) : nil)
 					return why;
 				if (none)
 					return nil;
@@ -9387,7 +9396,7 @@ static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pi
 				prog.ldsBytes += step->dynamicLdsBytes;
 				const rdna4_program_t *program = &prog;
 				NSError *why = runRereading(device, pipeline, cb, *step, NO, ^{
-					return [device dispatchOnRing:program groups:step->groups size:step->size args:step->args length:step->argsLength indices:job privateBytes:privBytes concurrent:concurrent && !step->alone vramOnly:vramOnly counted:counted];
+					return [device dispatchOnRing:program groups:step->groups size:step->size args:step->args length:step->argsLength indices:job privateBytes:privBytes concurrent:concurrent && !step->alone vramOnly:vramOnly counted:counted counts:counts];
 				});
 				if (!why)
 					why = [device learnIndices:pipeline job:job];
@@ -12909,7 +12918,14 @@ static void letGoLater(NSMutableArray<RDNA4Op> *__strong &ops)
 - (NSError *)refusal
 {
 	const volatile uint32_t *const r = _refusedCounts;
-	return r && r[3] ? rdna4Error([NSString stringWithFormat:@"an indirect dispatch of %u x %u x %u threadgroups: too many, left out", r[0], r[1], r[2]], 0) : nil;
+	if (!r || !r[3])
+		return nil;
+	switch (r[3]) {   // (2 to 4: rdna4_mesh_*)
+	case 2: return rdna4Error([NSString stringWithFormat:@"an object threadgroup asks for more mesh threadgroups than its pipeline's %u", r[0]], 0);
+	case 3: return rdna4Error([NSString stringWithFormat:@"a mesh draw of more than %u threadgroups by objects or an indirect grid", r[0]], 0);
+	case 4: return rdna4Error([NSString stringWithFormat:@"an indirect mesh draw of %u x %u x %u object threadgroups: too many", r[0], r[1], r[2]], 0);
+	}
+	return rdna4Error([NSString stringWithFormat:@"an indirect dispatch of %u x %u x %u threadgroups: too many, left out", r[0], r[1], r[2]], 0);
 }
 - (NSError *)flushStagedVramCopies:(RDNA4MTLDevice *)device
 {
@@ -16230,30 +16246,35 @@ static void padSlot(uint32_t *page, uint32_t n)
 	_gpuIdleSynced = NO;
 }
 
+// The run's caches written back and waited for, behind its last slot: nothing after it finds them dirty
+- (void)endRun
+{
+	uint32_t *page = (uint32_t *)(_ibCpu + (uint64_t)_tailSlot * RDNA4_TRIRUN_PAGE);
+	uint32_t tail = _batchTail;
+	if (_clConcurrentOpen) {
+		page[tail++] = Pm4::header(Pm4::OpEventWrite, 0);
+		page[tail++] = 7u | 4u << 8;   // EVENT_WRITE: CS_PARTIAL_FLUSH, EVENT_INDEX 4
+		_clConcurrentOpen = NO;
+	}
+	tail += [self idleBarrier:page + tail];
+	padSlot(page, tail);
+	_batchTail = tail;
+	if (_clComputeRun && _clRunTouchedHost)
+		[self invalidateComputeL2];
+	_overlapRun = NO;
+	_clComputeRun = NO;
+	_clRunInvalidatedL2 = NO;
+	_clRunTouchedHost = NO;
+	_gpuIdleSynced = YES;
+}
+
 - (NSError *)flushBatch
 {
 	if (!_batchCount)
 		return nil;
 	[self payFence];
-	if (_overlapRun || _clComputeRun) {   // the run's caches written back and waited for, behind its last slot: nothing after this IB finds them dirty
-		uint32_t *page = (uint32_t *)(_ibCpu + (uint64_t)_tailSlot * RDNA4_TRIRUN_PAGE);
-		uint32_t tail = _batchTail;
-		if (_clConcurrentOpen) {
-			page[tail++] = Pm4::header(Pm4::OpEventWrite, 0);
-			page[tail++] = 7u | 4u << 8;   // EVENT_WRITE: CS_PARTIAL_FLUSH, EVENT_INDEX 4
-			_clConcurrentOpen = NO;
-		}
-		tail += [self idleBarrier:page + tail];
-		padSlot(page, tail);
-		_batchTail = tail;
-		if (_clComputeRun && _clRunTouchedHost)
-			[self invalidateComputeL2];
-		_overlapRun = NO;
-		_clComputeRun = NO;
-		_clRunInvalidatedL2 = NO;
-		_clRunTouchedHost = NO;
-		_gpuIdleSynced = YES;
-	}
+	if (_overlapRun || _clComputeRun)
+		[self endRun];
 	__sync_synchronize();   // the pages in memory before the card reads them
 	const uint64_t t0 = nowUs();
 	uint64_t fence = 0;
@@ -16800,7 +16821,7 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
                      indices:(RDNA4IndexJob)job privateBytes:(uint32_t)privateBytes concurrent:(BOOL)concurrent vramOnly:(BOOL)vramOnly
 {
 	return [self dispatchOnRing:k groups:groups size:size args:args length:argsLength indices:job privateBytes:privateBytes concurrent:concurrent
-	                   vramOnly:vramOnly counted:0];
+	                   vramOnly:vramOnly counted:0 counts:0];
 }
 
 // The packets that start a compute dispatch, returns their dwords (kDispatchDwords at most). `counts`: the card reads the groups there, as RADV has
@@ -16820,7 +16841,7 @@ static uint32_t putDispatch(uint32_t *ib, const uint32_t groups[3], uint64_t cou
 }
 
 - (NSError *)dispatchOnRing:(const rdna4_program_t *)k groups:(const uint32_t[3])requested size:(const uint32_t[3])size args:(const uint8_t *)args length:(uint32_t)argsLength
-                     indices:(RDNA4IndexJob)job privateBytes:(uint32_t)privateBytes concurrent:(BOOL)concurrent vramOnly:(BOOL)vramOnly counted:(uint64_t)counted
+                     indices:(RDNA4IndexJob)job privateBytes:(uint32_t)privateBytes concurrent:(BOOL)concurrent vramOnly:(BOOL)vramOnly counted:(uint64_t)counted counts:(uint64_t)counts
 {
 	uint32_t groups[3] = { requested[0], requested[1], requested[2] };
 	if (!foldGroups(groups))
@@ -16839,8 +16860,9 @@ static uint32_t putDispatch(uint32_t *ib, const uint32_t groups[3], uint64_t cou
 	const uint32_t lds = ((uint32_t)k->ldsBytes + 1023) / 1024 * 1024 / 512;   // ldsSizeField: 1 KiB granules in 512-byte units
 	const uint32_t rsrc2 = ((uint32_t)k->rsrc2 & ~(0x1ffu << 15)) | lds << 15;
 	const uint64_t alignedKa = (kernargBytes + 63ull) & ~63ull;
-	const uint64_t counts = counted ? counted + offsetof(CountedDispatch, groups) : 0;
-	const uint32_t countsWb = counted ? 1u << 15 : 0;   // ACQUIRE_MEM's GL2_WB: the CP reads the counts past the L2
+	if (counted)
+		counts = counted + offsetof(CountedDispatch, groups);
+	const uint32_t countsWb = counts ? 1u << 15 : 0;   // ACQUIRE_MEM's GL2_WB: the CP reads the counts past the L2
 	static const char *const chainEnv = getenv("RDNA4_CL_CHAIN");
 	const BOOL clChainOn = !chainEnv || atoi(chainEnv) != 0;
 	const BOOL inClCandidate = !job.outBytes && !_overlapRun && (gClPrograms.load() || !isWindowServer()) && clChainOn;
@@ -17360,7 +17382,12 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	const uint32_t logSamples = t.samples > 1 ? __builtin_ctz(t.samples) : 0;
 	const SampleRegs &sampleAt = d->samplesAt == t.samples ? d->sampleAt : kDefaultSamples[logSamples];
 	moved |= memcmp(sampleAt.locs, _runLocs, sizeof _runLocs) != 0;
-	if (_clComputeRun)
+	// Behind dispatches: in their batch. Given to the card there and then, a pass that takes turns (a mesh draw in pieces) made a submission,
+	// 5 us, of each. RDNA4_DRAWBEHIND=0: as before.
+	static const BOOL behind = rdna4EnvOn("RDNA4_DRAWBEHIND");
+	if (_clComputeRun && behind && _batchCount < kBatchSlots / 2)
+		[self endRun];
+	else if (_clComputeRun)
 		if (NSError *why = [self flushBatch])
 			return why;
 	[self invalidateComputeL2];
