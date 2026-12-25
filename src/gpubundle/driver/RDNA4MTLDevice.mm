@@ -6934,6 +6934,7 @@ enum { kViews = 8 };   // the most views a draw is amplified to, as an M5
 @property (readonly, direct) BOOL alphaInZ;              // it exports alpha to coverage's alpha to MRTZ in any case (its record; alphaOf)
 @property (readonly, direct) const patches::Kind *tessellation;   // of a post-tessellation vertex function's patches (corners 0: it has an ordinary one)
 @property (readonly, direct) uint32_t halfExports;      // bit n: the code's colour export n is four halves, not floats (pvdraw.hpp colourExport)
+@property (readonly, direct) uint32_t samples;          // rasterSampleCount; 0: rasterization off, a target of any will do
 @property (readonly, direct) BOOL alphaToCoverage;      // alphaToCoverageEnabled (one sample: RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE)
 @property (readonly, direct) uint64_t code;             // GPU address of the VS
 @property (readonly, direct) uint64_t psCode;           // of the PS (after the VS's code and padding)
@@ -8059,6 +8060,7 @@ static BOOL integerFormat(MTLPixelFormat f)
 	}
 	if (![_device supportsTextureSampleCount:desc.rasterSampleCount])
 		return rdna4Error([NSString stringWithFormat:@"%lu samples: 1, 2, 4 and 8 only", (unsigned long)desc.rasterSampleCount], 0);
+	_samples = desc.rasterizationEnabled ? (uint32_t)desc.rasterSampleCount : 0;
 	// the vertex descriptor as pvdraw.hpp readVertexDescriptor makes it from the PV wire: {offset, stride, buffer | kind << 8 | components << 12
 	// | BGRA << 15 | step function << 16, step rate}; an attribute of a format not handled stays zero (the shader reads (0, 0, 0, 1))
 	MTLVertexDescriptor *vd = desc.vertexDescriptor;
@@ -11566,6 +11568,8 @@ static NSError *countOnCpu(RDNA4MTLDevice *device, id<MTLBuffer> results, const 
 			d.covered[0] = d.covered[1] = 0, d.covered[2] = (uint32_t)target.width, d.covered[3] = (uint32_t)target.height;
 		else if (pipeline && !_indexAddress)
 			[self bound:&d pipeline:pipeline indices:indexBuffer offset:indexOffset type:indexType];
+		// (one of fewer samples would be written past its end: the draw takes it to have the target's)
+		const BOOL samplesDiffer = target && ((d.depthGpu && _depth.samples != target.samples) || (d.stencilGpu && _stencil.samples != target.samples));
 		d.levelT = step->levels.empty() ? NULL : step->levels.data();
 		d.handles = (const uint64_t *)handles.bytes;
 		if (pipeline && !pipeline.described) {   // what each pipeline's first draw binds: a hang's draw named (drainGfx), this says what it read
@@ -11762,6 +11766,8 @@ static NSError *countOnCpu(RDNA4MTLDevice *device, id<MTLBuffer> results, const 
 				return rdna4Error(@"a draw without a render pipeline or a colour attachment of this device", 0);
 			if (pipeline.broken)
 				return nil;
+			if (samplesDiffer)
+				return rdna4Error(@"a draw whose depth or stencil attachment has another sample count than its target", 0);
 			// Into all of them in one draw where the shader exports each (mrtExports), they are of the first's size and samples and the draw
 			// reads none of them; else (layered and depth-only passes too) a draw a target, below. A draw a target ran the shaders once
 			// for each and waited between them: an OpenGL shader pack's two to five attachments (Minecraft) took 7 to 10 times one's time.
@@ -18189,6 +18195,9 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	if (!d->depthOnly && !unformatted && format != t.pixelFormat)
 		return rdna4Error([NSString stringWithFormat:@"the pipeline's colour attachment %u format %lu is not the target's %lu", d->attachment,
 		                                             (unsigned long)format, (unsigned long)t.pixelFormat], 0);
+	// (Metal's validation refuses it too)
+	if (p.samples && p.samples != t.samples)
+		return rdna4Error([NSString stringWithFormat:@"a pipeline of %u samples drawing into a target of %u", p.samples, t.samples], 0);
 	// How many targets the fragment code exports (mrtExports), and those of attachments 1 on drawn here (beside); the rest masked off
 	const uint32_t exports = p.mrtExports && !p.exportsNothing ? (uint32_t)__builtin_popcount(p.mrtExports) : 1;
 	__unsafe_unretained RDNA4MTLTexture *other[8] = {};
