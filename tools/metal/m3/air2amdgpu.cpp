@@ -1877,14 +1877,14 @@ static std::string legalize(Function &k) {
 			return c->getType()->isStructTy() ? b.CreateInsertValue(b.CreateInsertValue(PoisonValue::get(c->getType()), texel, 0), b.getInt8(0), 1)
 			                                  : texel;
 		};
-		// Texture calls with ushort coordinates (".i16" after the name) are the uint ones with their coordinates widened.
+		// Between a texture call's shape and its texel stand its qualifiers: ".device_coherent" (Metal 3.2's memory_coherence_device), the
+		// plain access here, as a release fence at agent scope orders the writes; then ".i16", ushort coordinates, which every case below
+		// widens. Dropped for every shape: what follows the shape is then the texel, whose ".s." or ".u." says how a short one widens.
 		std::string texName = name.str();
-		if (const size_t i16 = texName.find("_2d.i16."); i16 != std::string::npos)
-			texName.erase(i16 + 3, 4);
-		// coherent(device) textures: Metal 3.2 memory_coherence_device (.device_coherent) as the plain access;
-		// a release fence at agent scope orders the writes.
-		if (const size_t coh = texName.find(".device_coherent"); coh != std::string::npos)
-			texName.erase(coh, strlen(".device_coherent"));
+		if (name.contains("texture_") || name.contains("depth_"))
+			for (const StringRef qualifier : {".device_coherent.", ".i16."})
+				if (const size_t dot = texName.find('.'); dot != std::string::npos && StringRef(texName).substr(dot).starts_with(qualifier))
+					texName.erase(dot, qualifier.size() - 1);
 		const StringRef tex = texName;
 		// A depth texture call's shape: 1 depth2d, 2 depth2d_array, 3 depthcube(_array), 0 none. The paravirtual host (without
 		// RDNA4_DRAW_SCRATCH) keeps the first slice of an array or a cube only: those stay refused there.
