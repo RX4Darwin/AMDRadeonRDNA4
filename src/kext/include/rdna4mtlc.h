@@ -161,6 +161,9 @@ enum {
  * RDNA4_MTLC_WAIT_EXPORT_READY in it (the dword its record "ROGS" names) */
 #define RDNA4_MTLC_WAIT_EVENT 0xbf8b0000u
 #define RDNA4_MTLC_WAIT_EXPORT_READY 2u
+/* The values between the vertex and the fragment stage, each up to four words: what the hardware interpolates (SPI_PS_INPUT_CNTL_0-31) and the
+ * native device takes; the paravirtual host 16. */
+#define RDNA4_MTLC_VALUES 32u
 #define RDNA4_MTLC_MAX_ATTRIBUTES 16u   /* (the paravirtual host's) */
 /* A shader that samples at an explicit LOD (its RGFX header's bit 16): level L (1-7) of texture n's T# at RDNA4_MTLC_LEVEL_FIRST
  * + RDNA4_MTLC_LEVEL_STRIDE (L - 1) past its level 0 T#, in both stages (the host's state page: the vertex stage's table at +0x400, the

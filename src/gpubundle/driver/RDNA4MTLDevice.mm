@@ -7593,7 +7593,7 @@ static BOOL readsPrimitiveId(NSData *blob)
 	RDNA4MTLDevice *_device;
 	NSData *_blob[2];
 	const uint32_t *_words[2];   // their bytes (vs, ps): NSData's -bytes retains and autoreleases the data, a draw on two threads
-	uint32_t _cntl[16];
+	uint32_t _cntl[RDNA4_MTLC_VALUES];
 	uint64_t _code;               // in the device's code slabs (placeCode:): VS at +0, PS at +_psAt
 	uint32_t _psAt, _codeBytes;
 	uint32_t _blends[8][10], _attributeRecords[RDNA4_MTLC_ATTRIBUTES][4];
@@ -7811,7 +7811,7 @@ static BOOL integerFormat(MTLPixelFormat f)
 			_words[k] = (const uint32_t *)_blob[k].bytes;
 			h = _words[k];
 		}
-		if (_blob[k].length < 4 * kHead || h[0] != kRgfxMagic || h[1] != (uint32_t)k + 1 || h[2] > room[k] || (h[7] & 0xffff) > 16 ||
+		if (_blob[k].length < 4 * kHead || h[0] != kRgfxMagic || h[1] != (uint32_t)k + 1 || h[2] > room[k] || (h[7] & 0xffff) > RDNA4_MTLC_VALUES ||
 		    4ull * kHead + h[2] + 8ull * (h[7] & 0xffff) > _blob[k].length)
 			return rdna4Error([NSString stringWithFormat:@"%@: not a %s shader that fits its slot", fn[k].name, k ? "fragment" : "vertex"], 0);
 		// (several attachments: the PV host's choice; bit 17 writes memory, 18 dual source (vertex: picks its layer), 19 depth; the vertex

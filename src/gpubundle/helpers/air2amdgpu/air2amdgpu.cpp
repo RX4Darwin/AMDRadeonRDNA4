@@ -4637,8 +4637,15 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	const bool noPosition = vertex && air->getReturnType()->isVoidTy();
 	if (vertex && position < 0 && !noPosition)
 		return "the vertex function has no position";
-	if (vars.size() + (primitiveId && patch) > 16)
-		return "more than 16 values between the stages (so far)";
+	for (unsigned n = 20; n < vars.size(); n++)   // the point's coordinate past input 19 (SPI_PS_INPUT_CNTL_20-31 have no PT_SPRITE_TEX): input 0
+		if (vars[n].sprite) {
+			std::swap(vars[0], vars[n]);
+			std::swap(from[vars[0].index], from[vars[n].index]);
+			break;
+		}
+	// (a primitive's number is a value too; behind 32 of the vertices' its OFFSET would be 0x20, which reads DEFAULT_VAL)
+	if (const unsigned most = samples ? RDNA4_MTLC_VALUES : 16, count = static_cast<unsigned>(vars.size()) + primitiveId; count > most)
+		return "more than " + std::to_string(most) + " values between the stages (so far): " + std::to_string(count);
 	// A value's type: up to four floats, halves or integers of up to 32 bits (bool included); integers only flat.
 	for (const Var &v : vars) {
 		if (v.pulled)
