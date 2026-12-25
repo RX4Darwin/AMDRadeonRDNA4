@@ -4247,6 +4247,17 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	}
 	if (from.size() != air->arg_size())
 		return "not every argument of the AIR shader is described";
+	// A vertex function may also write through a pointer in an argument buffer (MoltenVK's descriptor sets), which no argument tells
+	bool writesThroughPointer = false;
+	for (BasicBlock &bb : *air)
+		for (Instruction &i : bb) {
+			auto *store = dyn_cast<StoreInst>(&i);
+			auto *call = dyn_cast<CallBase>(&i);
+			writesThroughPointer |= vertex && store && store->getPointerAddressSpace() == 1;
+			if (vertex && call && call->mayWriteToMemory())
+				for (Value *v : call->args())
+					writesThroughPointer |= v->getType()->isPointerTy() && v->getType()->getPointerAddressSpace() == 1;
+		}
 	// A fragment function's colour: float or half, scalar or up to four, alone or as the struct member that is colour attachment 0, or the
 	// one other attachment it writes (below). The host draws into one attachment: other attachments' values are dropped (CoreAnimation's mask
 	// blit writes the same value to two).
@@ -4439,7 +4450,10 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 
 		return "fragment output: colour attachment 0 missing, or not up to four floats or halves; it returns " + ts.str() + ", outputs:" + what;
 	}
-	if (vertex && position < 0)
+	// A vertex function that returns nothing only writes memory (Metal has its pipeline's rasterization off): its primitives are put outside
+	// the view.
+	const bool noPosition = vertex && air->getReturnType()->isVoidTy();
+	if (vertex && position < 0 && !noPosition)
 		return "the vertex function has no position";
 	if (vars.size() > 16)
 		return "more than 16 values between the stages (so far)";
@@ -4789,6 +4803,8 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			uv = at(16, b.CreateAdd(b.CreateExtractElement(record, uint64_t(0)), point), 8, FixedVectorType::get(f32, 2));
 		}
 		Value *r = callAir(vid);
+		if (noPosition)
+			r = ConstantVector::get({ConstantFP::get(f32, 2.0), ConstantFP::get(f32, 2.0), ConstantFP::get(f32, 2.0), ConstantFP::get(f32, 1.0)});
 		Value *p = r->getType()->isStructTy() ? b.CreateExtractValue(r, static_cast<unsigned>(position)) : r;
 		for (const auto &[member, slot] : {std::pair<int, uint32_t>{layerMember, RDNA4_MTLC_TABLE_LAYER}, {viewportMember, RDNA4_MTLC_TABLE_VIEWPORT}}) {
 			if (member < 0)
@@ -5061,7 +5077,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	                          static_cast<uint32_t>(vars.size()) | writes << 20 | (attachment > 0 ? static_cast<uint32_t>(attachment) << 28 : 0) |
 	                          (noColour ? 1u << 31 : 0) | (f->hasFnAttribute("rdna4-levels") ? 1u << 16 : 0) | (dualMember >= 0 || layerMember >= 0 ? 1u << 18 : 0) |
 	                          (viewportMember >= 0 ? 1u << 29 : 0) | (pointSizeMember >= 0 ? 1u << 30 : 0) | clipDistances << 20 | (depthMember >= 0 ? 1u << 19 : 0) |
-	                          (written || writesTexture || readsFramebuffer || ordered ? 1u << 17 : 0)};
+	                          ((vertex ? writesThroughPointer : written != 0) || writesTexture || readsFramebuffer || ordered ? 1u << 17 : 0)};
 	out.hsaco.assign(reinterpret_cast<const char *>(head), sizeof(head));
 	out.hsaco += code.str();
 	for (const Var &v : vars) {

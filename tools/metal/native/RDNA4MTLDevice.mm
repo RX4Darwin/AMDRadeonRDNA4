@@ -6580,6 +6580,7 @@ enum { kRgfxMagic = 0x58464752u, kHead = 8, kTxrd = 0x44525854u, kTxwr = 0x52575
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLRenderPipelineDescriptor *)descriptor error:(NSError **)error;
 @property (readonly, direct) const uint32_t *vs, *ps;   // the RGFX blobs
 @property (readonly, direct) BOOL broken;                // a shader did not translate: draws with it are left out
+@property (readonly, direct) BOOL rasterizationOff;      // rasterizationEnabled NO: its draws run the vertex function and draw nothing
 @property (readonly, direct) uint32_t scratchBytes;      // the most scratch a lane of either stage uses (its blob's SCRT record), 0: none or not said
 @property (readonly, direct) const uint32_t *fragmentWrites;   // TXWR slot masks in the retained fragment blob, NULL when absent
 - (uint32_t)texturesOf:(int)stage __attribute__((objc_direct));               // bit n: the stage's shader uses texture n (its blob's TXRD record)
@@ -6653,6 +6654,7 @@ typedef struct {
 	uint64_t stencilGpu;                // the pass's Stencil8 attachment (0: none; the size the depth's), the state's words, the references
 	uint32_t stencilDepthControl, stencilControl, stencilReadMask, stencilWriteMask, stencilRef;
 	uint32_t depthOnly;                 // the pass has no colour attachment: drawn into a stand-in (standInFor:), colour not written
+	uint32_t rasterizationOff;          // the pipeline's: the vertex stage alone, into a 1x1 stand-in
 	uint32_t provokingLast;             // flat inputs from a primitive's last vertex, not its first (setProvokingVertexMode:)
 	uint32_t textureMask[2];            // per stage, bit n: textures[stage][n] holds a T# (the others are not zeroed: DrawStep)
 	uint64_t patches;                   // a drawPatches' block (RDNA4_MTLC_TABLE_PATCHES), 0: vertices as they are
@@ -6779,6 +6781,7 @@ static uint32_t readCopyMargin(void)
 - (NSError *)draw:(const RDNA4Draw *)draw pipeline:(RDNA4MTLRenderPipeline *)pipeline target:(RDNA4MTLTexture *)target
            beside:(const RDNA4Beside *)beside leadingBarrier:(BOOL)leadingBarrier finishBarrier:(BOOL)finishBarrier;
 - (RDNA4MTLTexture *)standInFor:(RDNA4MTLTexture *)depth;   // a BGRA8 target of the depth's size and samples, kept, never written
+- (RDNA4MTLTexture *)standInOfWidth:(NSUInteger)width height:(NSUInteger)height samples:(NSUInteger)samples;
 - (NSError *)drainGfx;
 - (NSError *)flushBatch;   // the draws and barriers written so far onto the gfx ring (one submit)
 - (void)finishAfterDraws:(void (^)(NSError *))finish canOverlap:(BOOL)canOverlap;   // (work queue) `finish` once the draws so far are done
@@ -7552,6 +7555,7 @@ static void heldIdle(RDNA4MTLDevice *device)
 	uint32_t _psAt, _codeBytes;
 	uint32_t _blends[8][10], _attributeRecords[16][4];
 	BOOL _broken;   // a shader did not translate: its draws are left out
+	BOOL _rasterizationOff;
 	MTLPixelFormat _formats[8];
 	uint32_t _textures[2], _posm[2];   // _posm: 0 or 1 + the attribute, the buffer
 	uint32_t _scratchBytes;
@@ -7661,7 +7665,9 @@ static BOOL integerFormat(MTLPixelFormat f)
 	if (!_device.gfx)
 		return rdna4Error(@"no gfx IBs: the kext's runtime client is not open (root only), or the boot has no client gfx IBs (rdna4-gfx=2)", 0);
 	// no fragment function (a depth-only pass; MoltenVK's in vkQuake, refused before: the game stopped): one that writes nothing
-	id<MTLFunction> fn[2] = { desc.vertexFunction, desc.fragmentFunction ?: noFragmentFunction(_device) };
+	// (rasterization off: that one too, a fragment function given is not run)
+	_rasterizationOff = !desc.rasterizationEnabled;
+	id<MTLFunction> fn[2] = { desc.vertexFunction, (_rasterizationOff ? nil : desc.fragmentFunction) ?: noFragmentFunction(_device) };
 	if (!fn[0] || !fn[1] || fn[0].device != _device || fn[1].device != _device)
 		return rdna4Error([NSString stringWithFormat:@"a render pipeline needs a vertex and a fragment function of this device so far: %@ (%@, device %@) / %@ (%@, "
 		                                             @"device %@)", fn[0].name, [(id)fn[0] class], [(id)fn[0].device class], fn[1].name,
@@ -7723,8 +7729,9 @@ static BOOL integerFormat(MTLPixelFormat f)
 		uint32_t unused;
 		NSData *blob = nil;
 		_names = [NSString stringWithFormat:@"%@ / %@", fn[0].name, fn[1].name];
-		NSArray *linked = (k ? desc.fragmentLinkedFunctions : desc.vertexLinkedFunctions).privateFunctions;
-		NSData *stage = glStageData(desc, k);
+		const BOOL notRun = k && _rasterizationOff;
+		NSArray *linked = notRun ? nil : (k ? desc.fragmentLinkedFunctions : desc.vertexLinkedFunctions).privateFunctions;
+		NSData *stage = notRun ? nil : glStageData(desc, k);
 		NSError *why = translateFunction(fn[k], linked, stage, &blob, &unused);
 		if (why)   // once more: the helper may have been out of memory or busy
 			why = translateFunction(fn[k], linked, stage, &blob, &unused);
@@ -7882,6 +7889,7 @@ static BOOL integerFormat(MTLPixelFormat f)
 }
 
 - (BOOL)broken { return _broken; }
+- (BOOL)rasterizationOff { return _rasterizationOff; }
 - (uint32_t)scratchBytes { return _scratchBytes; }
 - (BOOL)rasterOrdered { return _rasterOrdered; }
 - (BOOL)wave64 { return _wave64; }
@@ -9863,6 +9871,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	const PatchDraw *_patches;   // (record:, while a drawPatches is recorded) its patches
 	float _factorScale;          // setTessellationFactorScale:, less 1 (so 0 at first)
 	uint64_t _indexAddress;   // (record:, while a shader's indexed draw is recorded) its indices, in a buffer not known here
+	NSUInteger _bareWidth, _bareHeight, _bareSamples;   // a pass whose descriptor has no attachment: its size (0: it has one)
 	__unsafe_unretained id<MTLTexture> _textures[2][kMaxTextures];
 	id<MTLSamplerState> _samplers[2][kStageTextures];
 	uint32_t _samplerWords[2][kStageTextures][4];   // their S#s (0: none of this device's), copied whole into each draw
@@ -10057,6 +10066,14 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	first = first ?: zt ?: st;   // a pass of depth (and stencil) only: its size theirs (empty before: every draw outside the scissor)
 	_viewport = (MTLViewport){ 0, 0, (double)first.width, (double)first.height, 0, 1 };
 	_scissor = (MTLScissorRect){ 0, 0, first.width, first.height };
+	BOOL bare = !z.texture && !sa.texture;
+	for (NSUInteger i = 0; i < 8; i++)
+		bare &= !pass.colorAttachments[i].texture;
+	if (bare) {   // no attachment at all: the descriptor's size and samples (MoltenVK's, for shaders that write buffers or textures)
+		_bareWidth = pass.renderTargetWidth, _bareHeight = pass.renderTargetHeight, _bareSamples = MAX(pass.defaultRasterSampleCount, (NSUInteger)1);
+		_viewport.width = (double)_bareWidth, _viewport.height = (double)_bareHeight;
+		_scissor.width = _bareWidth, _scissor.height = _bareHeight;
+	}
 	_depth = zt.isDepth && zt.depthBytes ? zt : nil;
 	_stencil = st.isDepth && st.stencilBytes ? st : nil;
 	[commandBuffer hold:_depth];   // (the draws capture it unretained)
@@ -10783,13 +10800,14 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 		// the shader exports).
 		NSMutableArray<NSNumber *> *more = nil;
 		NSMutableArray<RDNA4MTLTexture *> *moreTargets = nil;
+		const BOOL rasterizationOff = pipeline && pipeline.rasterizationOff;
 		// (a layered draw: once a layer, into that layer of each attachment)
-		const NSUInteger layers = pipeline && (pipelineVs[7] >> 18 & 1) ? _layerCount : 0;
+		const NSUInteger layers = pipeline && !rasterizationOff && (pipelineVs[7] >> 18 & 1) ? _layerCount : 0;
 		NSArray<RDNA4MTLTexture *> *depthLayers = layers ? _depthLayers : nil, *stencilLayers = layers ? _stencilLayers : nil;
 		// (a draw that picks its viewport: once a viewport. ponytail: primitives of different viewports that overlap blend by viewport, not in their order)
 		std::vector<MTLViewport> viewports;
 		std::vector<MTLScissorRect> scissors;
-		if (pipeline && (pipelineVs[7] >> 29 & 1))
+		if (pipeline && !rasterizationOff && (pipelineVs[7] >> 29 & 1))
 			viewports = _viewports, scissors = _scissors;
 		NSMutableArray *layerOf = layers ? [NSMutableArray arrayWithCapacity:8] : nil;   // {texture, level, first slice} of each attachment, or NSNull
 		for (uint32_t k = 0; layers && k < 8; k++)
@@ -10802,6 +10820,19 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 		// A pass of depth (and stencil) only (Unity's shadow maps): as if into a stand-in of the depth's size, colour not written. Refused
 		// before: "a draw without ... a colour attachment", and the command buffer's later work with it (Daggerfall Unity, 2026-11-22).
 		if (!target && (_depth || _stencil) && (target = [device standInFor:_depth ?: _stencil])) {
+			d.depthOnly = 1;
+			[_commandBuffer hold:target];
+		}
+		// Rasterization off (Metal's vertex functions that only write memory): the same whatever the pass has, once, without its depth and
+		// stencil, into the smallest stand-in (draw: has the card drop every primitive). So a pass without attachments needs no size for it.
+		if (rasterizationOff) {
+			d.rasterizationOff = 1;
+			d.depthGpu = d.stencilGpu = 0, d.depthWrite = 0;
+			d.scissor[0] = d.scissor[1] = 0, d.scissor[2] = d.scissor[3] = 1;
+		}
+		if (rasterizationOff || (!target && _bareWidth && _bareHeight)) {
+			target = rasterizationOff ? [device standInOfWidth:1 height:1 samples:1]
+			                          : [device standInOfWidth:_bareWidth height:_bareHeight samples:_bareSamples];
 			d.depthOnly = 1;
 			[_commandBuffer hold:target];
 		}
@@ -11130,6 +11161,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	for (int i = 0; i < 8; i++)
 		later->_targets[i] = _targets[i], later->_layered[i] = _layered[i], later->_layeredLevel[i] = _layeredLevel[i], later->_layerBase[i] = _layerBase[i];
 	later->_layerCount = _layerCount, later->_pipeline = _pipeline;
+	later->_bareWidth = _bareWidth, later->_bareHeight = _bareHeight, later->_bareSamples = _bareSamples;
 	memcpy(later->_addresses, _addresses, sizeof _addresses);
 	memcpy((void *)later->_bound, (void *)_bound, sizeof _bound);
 	memcpy(later->_vertexStrides, _vertexStrides, sizeof _vertexStrides);
@@ -15950,14 +15982,20 @@ static const uint32_t kCodeSlab = 4u << 20, kCodeGrain = 256;   // the hardware'
 // something of that size. Its memory could be skipped with a target of no format.
 - (RDNA4MTLTexture *)standInFor:(RDNA4MTLTexture *)depth
 {
-	const NSUInteger samples = MAX(depth.samples, 1u);
-	NSString *key = [NSString stringWithFormat:@"%lux%lux%lu", (unsigned long)depth.width, (unsigned long)depth.height, (unsigned long)samples];
+	return [self standInOfWidth:depth.width height:depth.height samples:MAX(depth.samples, 1u)];
+}
+
+- (RDNA4MTLTexture *)standInOfWidth:(NSUInteger)width height:(NSUInteger)height samples:(NSUInteger)samples
+{
+	if (![self supportsTextureSampleCount:samples])
+		return nil;
+	NSString *key = [NSString stringWithFormat:@"%lux%lux%lu", (unsigned long)width, (unsigned long)height, (unsigned long)samples];
 	@synchronized(self) {
 		if (RDNA4MTLTexture *t = _standIns[key])
 			return t;
 	}
-	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:depth.width
-	                                                                             height:depth.height mipmapped:NO];
+	MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm width:width
+	                                                                             height:height mipmapped:NO];
 	d.usage = MTLTextureUsageRenderTarget;
 	d.storageMode = MTLStorageModePrivate;
 	if (samples > 1)
@@ -17304,6 +17342,10 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	if (noDraw)
 		return nil;
 	static uint32_t ib[RDNA4_TRIRUN_PAGE / 4];   // built here and copied into the slot's pages: draws are made on the work queue only
+	// The draws after one whose vertex function writes memory wait for it (the encoder's memory barriers do nothing: "draws in order"):
+	// their own streams wait for the draws before them only as a batch's first, and read vertex buffers as soon as they start.
+	const BOOL vertexWrites = p.vs[7] >> 17 & 1;
+	finishBarrier |= vertexWrites;
 	// Draws into the same targets overlap on the card across both GL and native Metal apps (WindowServer, Chrome, Electron): each used to
 	// flush caches and drain behind every draw. Switching target/depth/stencil ends the run with a barrier, as does batch end. RDNA4_OVERLAP=0 or 1 decides.
 	static const char *const overlapEnv = getenv("RDNA4_OVERLAP");
@@ -17391,9 +17433,15 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	// unless it exports the depth: with no export memory at all the waits never end (RADV's radv_needs_null_export_workaround: a hang)
 	const uint32_t emptyFormat = noColour && p.rasterOrdered && !depthOut ? (ps[7] >> 31 ? 1u : exportFormat) : 0u;
 	const uint32_t targetMask = noColour ? 0u : mask | besideMask;
-	const uint32_t sx = d->scissor[0], sy = d->scissor[1], sx2 = MIN(sx + d->scissor[2], (uint32_t)t.width), sy2 = MIN(sy + d->scissor[3], (uint32_t)t.height);
-	if (sx >= sx2 || sy >= sy2)
+	uint32_t sx = d->scissor[0], sy = d->scissor[1], sx2 = MIN(sx + d->scissor[2], (uint32_t)t.width), sy2 = MIN(sy + d->scissor[3], (uint32_t)t.height);
+	const bool outside = sx >= sx2 || sy >= sy2;
+	if (outside && !vertexWrites)
 		return nil;   // nothing inside the scissor rectangle
+	// Every primitive dropped behind the vertex stage: rasterization off, or an empty scissor with a vertex function that writes memory (its
+	// registers cannot say empty, its corners being inclusive)
+	const bool dropAll = outside || d->rasterizationOff;
+	if (outside)
+		sx = sy = 0, sx2 = (uint32_t)t.width, sy2 = (uint32_t)t.height;
 	const uint64_t rings = self.gfxRings;
 	const uint32_t width = (uint32_t)t.width, height = (uint32_t)t.height, pitch = t.tiled ? width : (uint32_t)(t.rowBytes / t.bpp);
 	const float *v = d->viewport;
@@ -17415,8 +17463,9 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	const uint32_t rasterMode = d->faceCull | (d->lines ? 1u << 3 | 1u << 5 | 1u << 8 : 2u << 5 | 2u << 8) | (depthBias ? 3u << 11 : 0) |
 	                            (d->provokingLast ? 1u << 19 : 0);
 	// PA_CL_CLIP_CNTL: DX_LINEAR_ATTR_CLIP_ENA, DX_CLIP_SPACE_DEF (Metal's depth 0..w, OpenGL's -w..w; without a depth attachment too),
-	// ZCLIP_NEAR_DISABLE and ZCLIP_FAR_DISABLE where depths are clamped (to PA_SC_VPORT_ZMIN_0 and ZMAX_0, by the depth block)
-	const uint32_t clipMode = 1u << 24 | (d->openGLClip ? 0 : 1u << 19) | (d->depthClamp ? 3u << 26 : 0);
+	// ZCLIP_NEAR_DISABLE and ZCLIP_FAR_DISABLE where depths are clamped (to PA_SC_VPORT_ZMIN_0 and ZMAX_0, by the depth block),
+	// DX_RASTERIZATION_KILL where every primitive is dropped (RADV's rasterizer discard)
+	const uint32_t clipMode = 1u << 24 | (d->openGLClip ? 0 : 1u << 19) | (d->depthClamp ? 3u << 26 : 0) | (dropAll ? 1u << 22 : 0);
 	const struct { uint32_t opcode, reg, value; } patch[] = {
 		// SPI_SHADER_PGM_RSRC1, RSRC2 of the GS and PS; RSRC2's USER_SGPR: 4 for the vertex stage (and ES_VGPR_COMP_CNT 1: InstanceID
 		// in v4), 2 for the fragment stage (air2amdgpu.cpp)
