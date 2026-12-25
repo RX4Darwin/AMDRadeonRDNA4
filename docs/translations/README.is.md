@@ -205,6 +205,10 @@ TFLOPS, fylkjaeiningarnar (WMMA) á 99 TFLOPS í FP16. Sjá *Keyrsluumhverfi fyr
 niðurstöður og slembitölur (`mx.random`) virka. 4096x4096 fylkjamargföldun keyrir á um 14 TFLOPS í FP32 og, á fylkjaeiningum
 kortsins, á 66 TFLOPS í FP16.
 
+Þessar niðurstöður eiga við 0.6.0. Í 0.5.11 keyrir FP32-margföldunin á um 0.6 TFLOPS og sé hún endurtekin getur kortið frosið.
+BF16 notar líka fylkjaeiningarnar og skammtaðar (quantized) fylkjamargfaldanir eru meðal aðgerðanna sem eru prófaðar. Hingað til
+hafa aðeins stakar aðgerðir verið prófaðar, ekki heilt líkan á borð við mállíkan.
+
 ### Orkustjórnun
 
 - Orkustjórnunarfastbúnaðurinn keyrir eiginleika sína: grafíkklukkan fylgir álaginu (3,2 GHz undir álagi, um 250 MHz í

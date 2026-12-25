@@ -202,6 +202,10 @@ TFLOPS i FP16. Se *Compute-runtime* nedenfor.
 giver de rigtige resultater, og tilfældige tal (`mx.random`) virker. En matrixmultiplikation på 4096x4096 kører med omkring 14
 TFLOPS i FP32 og, på kortets matrixenheder, med 66 TFLOPS i FP16.
 
+Disse resultater gælder 0.6.0. I 0.5.11 kører FP32-multiplikationen med omkring 0.6 TFLOPS, og gentages den, kan kortet hænge.
+BF16 bruger også matrixenhederne, og kvantiserede matrixmultiplikationer er blandt de kontrollerede operationer. Indtil nu er kun
+enkelte operationer testet, ikke en hel model som f.eks. en sprogmodel.
+
 ### Strømstyring
 
 - Strømstyringsfirmwaren kører sine funktioner: grafikclocken følger belastningen (3,2 GHz under belastning, omkring

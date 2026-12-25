@@ -204,6 +204,10 @@ gebaut (eine Zeile in seiner `CMakeLists.txt`), läuft auf dem Metal-Gerät des 
 `test/mlx-ops.cpp` prüft, liefern die richtigen Ergebnisse, und Zufallszahlen (`mx.random`) funktionieren. Eine
 4096x4096-Matrixmultiplikation läuft mit etwa 14 TFLOPS in FP32 und, auf den Matrixeinheiten der Karte, mit 66 TFLOPS in FP16.
 
+Diese Ergebnisse gelten für 0.6.0. In 0.5.11 läuft die FP32-Multiplikation mit etwa 0.6 TFLOPS, und wiederholt man sie, kann die
+Karte hängen bleiben. Auch BF16 nutzt die Matrixeinheiten, und quantisierte Matrixmultiplikationen gehören zu den geprüften
+Operationen. Bisher wurden nur einzelne Operationen getestet, kein vollständiges Modell wie etwa ein Sprachmodell.
+
 ### Energieverwaltung
 
 - Die Power-Management-Firmware führt ihre Funktionen aus: Der Grafiktakt folgt der Last (3,2 GHz unter Last, etwa

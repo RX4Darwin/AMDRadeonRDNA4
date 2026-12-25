@@ -135,6 +135,8 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 
 **实验性功能，自 0.5.10 起。** Apple 的 [MLX](https://github.com/ml-explore/mlx) 在启用 Metal 后端（`CMakeLists.txt` 中的一行）并为 x86_64 构建后，可在驱动的 Metal 设备上运行。`test/mlx-ops.cpp` 检查的 72 种运算全部给出正确结果，随机数（`mx.random`）也可用。4096x4096 矩阵乘法在 FP32 下约为 14 TFLOPS，在 FP16 下使用显卡的矩阵单元可达 66 TFLOPS。
 
+以上结果针对 0.6.0。在 0.5.11 中，FP32 乘法约为 0.6 TFLOPS，反复运行可能使显卡挂起。BF16 同样使用矩阵单元，检查的运算中也包括量化矩阵乘法。目前只测试过单个运算，尚未测试语言模型之类的完整模型。
+
 ### 电源
 
 - 电源管理固件运行其各项功能：图形频率随负载变化（负载下 3.2 GHz，空闲时约 250 MHz），显示相关频率保持在显示器所需的水平。

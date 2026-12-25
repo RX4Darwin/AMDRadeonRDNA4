@@ -209,6 +209,10 @@ Metal (jedna linia w `CMakeLists.txt`), działa na urządzeniu Metal sterownika.
 `test/mlx-ops.cpp`, dają poprawne wyniki, a liczby losowe (`mx.random`) działają. Mnożenie macierzy 4096x4096 osiąga około 14
 TFLOPS w FP32, a na jednostkach macierzowych karty 66 TFLOPS w FP16.
 
+Te wyniki dotyczą wersji 0.6.0. W 0.5.11 mnożenie w FP32 działa z szybkością około 0.6 TFLOPS, a powtarzane może zawiesić kartę.
+BF16 też korzysta z jednostek macierzowych, a wśród sprawdzanych operacji są mnożenia macierzy skwantyzowanych. Dotąd testowano
+tylko pojedyncze operacje, a nie cały model, na przykład językowy.
+
 ### Zarządzanie energią
 
 - Firmware zarządzania energią uruchamia swoje funkcje: zegar grafiki podąża za obciążeniem (3,2 GHz pod obciążeniem,

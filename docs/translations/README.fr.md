@@ -205,6 +205,10 @@ activé (une ligne de son `CMakeLists.txt`), tourne sur le périphérique Metal 
 `test/mlx-ops.cpp` donnent les bons résultats, et les nombres aléatoires (`mx.random`) fonctionnent. Une multiplication de
 matrices 4096x4096 atteint environ 14 TFLOPS en FP32 et, sur les unités matricielles de la carte, 66 TFLOPS en FP16.
 
+Ces résultats valent pour la 0.6.0. Dans la 0.5.11, la multiplication en FP32 tourne à environ 0.6 TFLOPS, et la répéter peut
+bloquer la carte. BF16 utilise aussi les unités matricielles, et des multiplications de matrices quantifiées font partie des
+opérations vérifiées. Seules des opérations isolées ont été testées jusqu'ici, pas un modèle complet comme un modèle de langage.
+
 ### Énergie
 
 - Le firmware de gestion d'énergie fait tourner ses fonctions : l'horloge graphique suit la charge (3,2 GHz en charge, environ

@@ -204,6 +204,10 @@ ativado (uma linha do seu `CMakeLists.txt`), roda no dispositivo Metal do driver
 verifica dão os resultados corretos, e os números aleatórios (`mx.random`) funcionam. Uma multiplicação de matrizes 4096x4096
 chega a cerca de 14 TFLOPS em FP32 e, nas unidades de matriz da placa, a 66 TFLOPS em FP16.
 
+Estes resultados são da 0.6.0. Na 0.5.11 a multiplicação em FP32 roda a cerca de 0.6 TFLOPS, e repeti-la pode travar a placa. BF16
+também usa as unidades de matriz, e multiplicações de matrizes quantizadas estão entre as operações verificadas. Até agora só
+operações isoladas foram testadas, não um modelo completo, como um modelo de linguagem.
+
 ### Energia
 
 - O firmware de gerenciamento de energia executa seus recursos: o clock gráfico acompanha a carga (3,2 GHz sob carga, cerca de

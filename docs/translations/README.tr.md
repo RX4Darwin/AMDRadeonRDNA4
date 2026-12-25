@@ -202,6 +202,10 @@ derlendiğinde (`CMakeLists.txt` dosyasında tek satır), sürücünün Metal ay
 işlemin hepsi doğru sonuç verir ve rastgele sayılar (`mx.random`) çalışır. 4096x4096 matris çarpımı FP32'de yaklaşık 14 TFLOPS,
 kartın matris birimlerinde FP16'da 66 TFLOPS hızında çalışır.
 
+Bu sonuçlar 0.6.0 içindir. 0.5.11'de FP32 çarpımı yaklaşık 0.6 TFLOPS hızında çalışır ve art arda yinelenmesi kartı
+kilitleyebilir. BF16 da matris birimlerini kullanır; denetlenen işlemler arasında nicemlenmiş (quantized) matris çarpımları da
+vardır. Şimdiye kadar yalnızca tek tek işlemler denendi, dil modeli gibi eksiksiz bir model denenmedi.
+
 ### Güç yönetimi
 
 - Güç yönetimi bellenimi kendi özelliklerini çalıştırır: grafik saat hızı yükü izler (yük altında 3,2 GHz, boştayken yaklaşık

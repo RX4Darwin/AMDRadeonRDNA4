@@ -204,6 +204,10 @@ Metal activado (una línea de su `CMakeLists.txt`), funciona en el dispositivo M
 comprueba `test/mlx-ops.cpp` dan los resultados correctos, y los números aleatorios (`mx.random`) funcionan. Una multiplicación de
 matrices de 4096x4096 alcanza unos 14 TFLOPS en FP32 y, en las unidades de matrices de la tarjeta, 66 TFLOPS en FP16.
 
+Estos resultados son de la 0.6.0. En la 0.5.11 la multiplicación en FP32 va a unos 0.6 TFLOPS, y repetirla puede colgar la
+tarjeta. BF16 también usa las unidades de matrices, y entre las operaciones comprobadas hay multiplicaciones de matrices
+cuantizadas. Hasta ahora solo se han probado operaciones sueltas, no un modelo completo como un modelo de lenguaje.
+
 ### Energía
 
 - El firmware de gestión de energía ejecuta sus funciones: el reloj gráfico sigue la carga (3,2 GHz bajo carga, unos

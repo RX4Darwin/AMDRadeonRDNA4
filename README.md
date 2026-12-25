@@ -201,6 +201,10 @@ DMA transfers, a 3-D dispatch, each client in an address space of its own. SGEMM
 the right results, and random numbers (`mx.random`) work. A 4096x4096 matrix multiply runs at about 14 TFLOPS in FP32 and, on
 the card's matrix units, at 66 TFLOPS in FP16.
 
+These results are for 0.6.0. In 0.5.11 the FP32 multiply runs at about 0.6 TFLOPS, and repeating it can hang the card. BF16 uses
+the matrix units too, and quantized matrix multiplies are among the operations checked. Only single operations have been tested so
+far, not a complete model such as a language model.
+
 ### Power
 
 - The power-management firmware runs its features: the graphics clock follows the load (3.2 GHz under load, about

@@ -204,6 +204,10 @@ VRAM, DMA-överföringar, en 3D-dispatch, varje klient i ett eget adressutrymme.
 rätt resultat, och slumptal (`mx.random`) fungerar. En matrismultiplikation på 4096x4096 går i omkring 14 TFLOPS i FP32 och, på
 kortets matrisenheter, i 66 TFLOPS i FP16.
 
+De här resultaten gäller 0.6.0. I 0.5.11 går FP32-multiplikationen i omkring 0.6 TFLOPS, och upprepas den kan kortet hänga sig.
+BF16 använder också matrisenheterna, och kvantiserade matrismultiplikationer finns bland de kontrollerade operationerna. Hittills
+har bara enskilda operationer testats, inte en hel modell som till exempel en språkmodell.
+
 ### Energihantering
 
 - Strömhanteringsfirmwaren kör sina funktioner: grafikklockan följer belastningen (3,2 GHz under belastning, ungefär
