@@ -125,15 +125,15 @@ d'AIR d'Apple et sont traduits en gfx1201 par un utilitaire (`tools/metal/m3/air
 
 - Le bureau : WindowServer compose sur la carte, affiché par le moteur d'affichage de la carte. La fenêtre de connexion, le
   Dock, Liquid Glass et son verre flouté, les fenêtres des applications, les fonds d'écran animés.
-- Le calcul (dispatches indirects compris) et les blits ; les draws sous toutes leurs formes (indexés, instanciés, indirects, primitive restart),
-  les vertex descriptors (strides dynamiques compris), jusqu'à
-  huit attachements de couleur, le blending (dual-source blending compris), les tests de profondeur et de stencil, le multisampling 2x et 4x,
-  le sRGB, les textures avec niveaux de mip, les vues et tableaux de textures, les textures 3D, les IOSurfaces.
+- Le calcul (dispatches indirects compris) et les blits ; les draws sous toutes leurs formes (indexés, instanciés,
+  indirects, primitive restart), les vertex descriptors (strides dynamiques compris), jusqu'à huit attachements de
+  couleur, le blending (dual-source blending compris), les tests de profondeur et de stencil, le multisampling 2x, 4x et
+  8x, le sRGB, les textures avec niveaux de mip, les vues et tableaux de textures, les textures 3D, les IOSurfaces.
 - **Ray tracing** : structures d'accélération (primitives et instances) et ray queries dans les shaders — les ombres
   en ray tracing de MetalQuake.
 - Jeux 3D : MetalQuake en HDR sur un écran 4K à environ 150 images par seconde.
-- Mesh shaders et object shaders, indirect command buffers (encodés par le CPU ou par un shader), requêtes d'occlusion,
-  raster order groups, placement heaps, textures compressées BC et horodatages GPU.
+- Mesh shaders et object shaders, tessellation, indirect command buffers (encodés par le CPU ou par un shader), requêtes
+  d'occlusion, raster order groups, placement heaps, textures compressées BC et horodatages GPU.
 - WebGL dans Safari et Chrome (le processus GPU sandboxé de Safari est autorisé à charger le bundle grâce à `rdna4-webkitgpu`, activé par
   défaut).
 - `tools/metal/m1/mtlprobe.m` le vérifie (`mtlprobe all`).
@@ -579,9 +579,9 @@ GPU paravirtuel sont dans `docs/m0-pvgpu.md` et `docs/m1-stream.md`, celles du p
 
 ### Graphismes, calcul et vidéo
 
-- Metal n'a pas de tessellation. Sont aussi refusés : les copies de profondeur multi-échantillonnée et l'amplification
-  de sommets dans les mesh shaders. Avec un object shader ou une grille indirecte, chaque dessin de mesh fait attendre
-  la carte par le CPU. L'exécution de commandes encodées par un shader aussi, une fois par exécution.
+- L'amplification de sommets dans les mesh shaders est refusée. Avec un object shader ou une grille indirecte, chaque
+  dessin de mesh fait attendre la carte par le CPU. L'exécution de commandes encodées par un shader aussi, une fois par
+  exécution. Un dessin tessellé attend aussi tant que la carte écrit encore ses facteurs.
 - En mode paravirtuel (`rdna4-accel=0 rdna4-pvgpu=1`), il n'y a ni ray tracing, ni heaps Metal, ni argument buffers, ni indirect
   command buffers, et au plus 16 textures par étage ; le WebGL de Chrome ne tourne donc pas. Le pilote natif (par défaut) dispose
   de tout cela.

@@ -124,13 +124,12 @@ macOS 26에서는 Lilu **1.7.1 또는 그 이상**이 필요하다(오래된 Lil
 
 - 탁상화면: WindowServer가 카드에서 합성하고 카드의 현시엔진이 주사출력한다. 가입창, Dock, 흐린 유리효과를 가진
   Liquid Glass, 응용프로그람창들, 움직이는 배경화면.
-- 계산(간접 dispatch 포함)과 블리트; 모든 형태의 그리기(색인, 실례화, 간접, 원시도형재시작), 정점서술자(동적보폭
-  포함), 8개까지의 색첨부물, 혼합(이중원천혼합 포함), 깊이 및 스텐실 검사, 2x와 4x 다중표본화, sRGB, 밉준위를 가진
-  텍스쳐, 텍스쳐보기와 배렬, 3D 텍스쳐, IOSurface.
+- 계산(간접 dispatch 포함)과 블리트; 모든 형태의 그리기(색인, 실례화, 간접, 원시도형재시작), 정점서술자(동적보폭 포함), 8개까지의 색첨부물, 혼합(이중원천혼합 포함), 깊이 및 스텐실 검사, 2x,
+  4x와 8x 다중표본화, sRGB, 밉준위를 가진 텍스쳐, 텍스쳐보기와 배렬, 3D 텍스쳐, IOSurface.
 - **광선추적**: 가속구조(원시도형 및 실례)와 쉐이더에서의 광선질의 — MetalQuake의 광선추적그림자.
 - 3D 유희: 4K 현시장치의 HDR에서 초당 약 150프레임으로 동작하는 MetalQuake.
-- mesh 및 object 쉐이더, 간접명령완충기(CPU나 쉐이더가 부호화), 가림질문(occlusion query), raster order group, placement heap, BC압축텍스쳐, GPU
-  시간표식.
+- mesh 및 object 쉐이더, tessellation, 간접명령완충기(CPU나 쉐이더가 부호화), 가림질문(occlusion query), raster order group, placement heap,
+  BC압축텍스쳐, GPU 시간표식.
 - Safari와 Chrome에서의 WebGL(Safari의 격리된 GPU 프로쎄스는 `rdna4-webkitgpu`에 의하여 번들적재가 허용된다. 기정으로
   켜져있다).
 - `tools/metal/m1/mtlprobe.m`이 그것을 검사한다(`mtlprobe all`).
@@ -567,8 +566,8 @@ BSD-2-Clause-Patent이며 저장소의 나머지는 BSD-3-Clause이다.
 
 ### 그라픽, 계산과 비데오
 
-- Metal에는 tessellation이 없다. 다음것들도 거부된다: 다중표본깊이의 복사, mesh 쉐이더의 vertex amplification. object 쉐이더나 간접그리드를 쓰면 mesh를 그릴 때마다
-  CPU가 카드를 기다린다. 쉐이더가 부호화한 명령을 실행할 때에도 실행마다 한번 기다린다.
+- mesh 쉐이더의 vertex amplification은 거부된다. object 쉐이더나 간접그리드를 쓰면 mesh를 그릴 때마다 CPU가 카드를 기다린다. 쉐이더가 부호화한 명령을 실행할 때에도 실행마다 한번
+  기다린다. tessellation을 쓰는 그리기도 카드가 그 결수를 아직 쓰고있는 동안 기다린다.
 - 준가상방식(`rdna4-accel=0 rdna4-pvgpu=1`)에는 광선추적, Metal 더미, 인수완충기, 간접명령완충기가 없으며 단계당 최대 16개의 텍스쳐만 있으므로 Chrome의 WebGL은 동작하지 않는다.
   고유구동프로그람(기정)에는 이것들이 다 있다.
 - 카드에서의 OpenGL에는 Tahoe 26.6.2의 묘화기가 필요하다. 다른 Tahoe 판들에서는 OpenGL이 쏘프트웨어로 동작한다.

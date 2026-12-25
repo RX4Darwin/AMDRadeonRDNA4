@@ -124,14 +124,14 @@ AIR and are translated to gfx1201 by a helper (`tools/metal/m3/air2amdgpu.cpp`, 
 - The desktop: WindowServer composites on the card, scanned out by the card's display engine. The login window, the
   Dock, Liquid Glass with its blurred glass, apps' windows, the animated wallpapers.
 - Compute (indirect dispatches too) and blits; draws of every form (indexed, instanced, indirect, primitive restart),
-  vertex descriptors (dynamic strides too), up to
-  eight colour attachments, blending (dual-source blending too), the depth and stencil tests, 2x and 4x multisampling,
-  sRGB, textures with mip levels, texture views and arrays, 3D textures, IOSurfaces.
+  vertex descriptors (dynamic strides too), up to eight colour attachments, blending (dual-source blending too), the
+  depth and stencil tests, 2x, 4x and 8x multisampling, sRGB, textures with mip levels, texture views and arrays, 3D
+  textures, IOSurfaces.
 - **Ray tracing**: acceleration structures (primitive and instance) and ray queries in shaders — MetalQuake's
   ray-traced shadows.
 - 3D games: MetalQuake in HDR on a 4K display at about 150 frames a second.
-- Mesh and object shaders, indirect command buffers (encoded by the CPU or by a shader), occlusion queries, raster order
-  groups, placement heaps, BC-compressed textures and GPU timestamps.
+- Mesh and object shaders, tessellation, indirect command buffers (encoded by the CPU or by a shader), occlusion
+  queries, raster order groups, placement heaps, BC-compressed textures and GPU timestamps.
 - WebGL in Safari and Chrome (Safari's sandboxed GPU process is allowed to load the bundle by `rdna4-webkitgpu`, on by
   default).
 - `tools/metal/m1/mtlprobe.m` checks it (`mtlprobe all`).
@@ -572,9 +572,9 @@ paravirtual GPU are in `docs/m0-pvgpu.md` and `docs/m1-stream.md`, the native Me
 
 ### Graphics, compute and video
 
-- Metal has no tessellation. Also refused: copies of multisampled depth and vertex amplification in mesh shaders. With
-  an object shader or an indirect grid, each mesh draw makes the CPU wait for the card. Executing commands that a shader
-  encoded does too, once each time.
+- Vertex amplification in mesh shaders is refused. With an object shader or an indirect grid, each mesh draw makes the
+  CPU wait for the card. Executing commands that a shader encoded does too, once each time. A tessellated draw waits too
+  while the card is still writing its factors.
 - In the paravirtual mode (`rdna4-accel=0 rdna4-pvgpu=1`) there is no ray tracing, and there are no Metal heaps, argument
   buffers or indirect command buffers, and at most 16 textures a stage, so Chrome's WebGL does not run. The native driver
   (the default) has all of these.

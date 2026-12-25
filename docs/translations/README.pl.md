@@ -130,14 +130,14 @@ przychodzą w formacie AIR od Apple i są tłumaczone na gfx1201 przez program p
 - Pulpit: WindowServer komponuje obraz na karcie, a silnik wyświetlania karty wysyła go na ekran. Okno logowania, Dock,
   Liquid Glass z rozmytym szkłem, okna aplikacji, animowane tapety.
 - Obliczenia (także pośrednie dispatche) i blity; rysowanie w każdej postaci (indeksowane, instancjonowane, pośrednie,
-  primitive restart), deskryptory wierzchołków (także z dynamicznymi krokami), do
-  ośmiu załączników kolorów, mieszanie kolorów (także dual-source blending), testy głębi i szablonu (stencil), multisampling
-  2x i 4x, sRGB, tekstury z poziomami mip, widoki i tablice tekstur, tekstury 3D, IOSurface.
+  primitive restart), deskryptory wierzchołków (także z dynamicznymi krokami), do ośmiu załączników kolorów, mieszanie
+  kolorów (także dual-source blending), testy głębi i szablonu (stencil), multisampling 2x, 4x i 8x, sRGB, tekstury z
+  poziomami mip, widoki i tablice tekstur, tekstury 3D, IOSurface.
 - **Ray tracing**: struktury akceleracji (prymitywów i instancji) i zapytania o promienie (ray queries) w shaderach — cienie
   liczone metodą ray tracingu w MetalQuake.
 - Gry 3D: MetalQuake z HDR na ekranie 4K przy około 150 klatkach na sekundę.
-- Shadery mesh i object, pośrednie bufory poleceń (kodowane przez CPU lub shader), zapytania o zasłonięcie, raster order
-  groups, placement heaps, tekstury z kompresją BC i znaczniki czasu GPU.
+- Shadery mesh i object, teselacja, pośrednie bufory poleceń (kodowane przez CPU lub shader), zapytania o zasłonięcie,
+  raster order groups, placement heaps, tekstury z kompresją BC i znaczniki czasu GPU.
 - WebGL w Safari i Chrome (proces GPU Safari, działający w piaskownicy, może ładować bundle dzięki `rdna4-webkitgpu`,
   domyślnie włączonemu).
 - `tools/metal/m1/mtlprobe.m` to sprawdza (`mtlprobe all`).
@@ -591,9 +591,9 @@ w `docs/m0-pvgpu.md` i `docs/m1-stream.md`, a natywnego sterownika Metal w `docs
 
 ### Grafika, obliczenia i wideo
 
-- Metal nie ma teselacji. Odrzucane są też: kopie wielopróbkowanej głębi oraz vertex amplification w shaderach mesh. Z
-  shaderem object albo pośrednią siatką każde rysowanie mesh sprawia, że CPU czeka na kartę. Wykonanie poleceń
-  zakodowanych przez shader także, raz na każde wykonanie.
+- Vertex amplification w shaderach mesh jest odrzucane. Z shaderem object albo pośrednią siatką każde rysowanie mesh
+  sprawia, że CPU czeka na kartę. Wykonanie poleceń zakodowanych przez shader także, raz na każde wykonanie. Rysowanie z
+  teselacją także czeka, dopóki karta zapisuje jeszcze jego współczynniki.
 - W trybie parawirtualnym (`rdna4-accel=0 rdna4-pvgpu=1`) nie ma ray tracingu, stert Metal, buforów argumentów ani pośrednich
   buforów poleceń, a tekstur jest najwyżej 16 na etap, więc WebGL w Chrome nie działa. Natywny sterownik (domyślny) ma to
   wszystko.

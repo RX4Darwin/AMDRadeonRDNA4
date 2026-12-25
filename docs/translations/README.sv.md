@@ -127,14 +127,14 @@ som Apples AIR och översätts till gfx1201 av ett hjälpprogram (`tools/metal/m
 - Skrivbordet: WindowServer kompositerar på kortet, med scanout från kortets skärmmotor. Inloggningsfönstret, Dock,
   Liquid Glass med sitt suddiga glas, apparnas fönster, de animerade skrivbordsbakgrunderna.
 - Compute (även indirekta dispatcher) och blits; ritanrop av alla slag (indexerade, instansierade, indirekta, primitive
-  restart), vertex descriptors (även med dynamiska strides), upp till
-  åtta färgbilagor (colour attachments), blending (även dual-source blending), djup- och stenciltester, 2x och 4x
-  multisampling, sRGB, texturer med mip-nivåer, texturvyer och -arrayer, 3D-texturer, IOSurfaces.
+  restart), vertex descriptors (även med dynamiska strides), upp till åtta färgbilagor (colour attachments), blending
+  (även dual-source blending), djup- och stenciltester, 2x, 4x och 8x multisampling, sRGB, texturer med mip-nivåer,
+  texturvyer och -arrayer, 3D-texturer, IOSurfaces.
 - **Ray tracing**: accelerationsstrukturer (primitiv och instans) och ray queries i shaders — MetalQuakes
   ray-tracade skuggor.
 - 3D-spel: MetalQuake med HDR på en 4K-skärm i omkring 150 bildrutor per sekund.
-- Mesh- och object-shaders, indirect command buffers (kodade av processorn eller en shader), occlusion queries, raster
-  order groups, placement heaps, BC-komprimerade texturer och GPU-tidsstämplar.
+- Mesh- och object-shaders, tessellering, indirect command buffers (kodade av processorn eller en shader), occlusion
+  queries, raster order groups, placement heaps, BC-komprimerade texturer och GPU-tidsstämplar.
 - WebGL i Safari och Chrome (Safaris sandlådade GPU-process får ladda bundlen tack vare `rdna4-webkitgpu`, påslaget som
   standard).
 - `tools/metal/m1/mtlprobe.m` kontrollerar det (`mtlprobe all`).
@@ -581,9 +581,9 @@ paravirtuella GPU:n finns i `docs/m0-pvgpu.md` och `docs/m1-stream.md`, den nati
 
 ### Grafik, compute och video
 
-- Metal har ingen tessellering. Även detta vägras: kopior av multisamplat djup samt vertex amplification i mesh-shaders.
-  Med en object-shader eller ett indirekt grid får varje mesh-ritning processorn att vänta på kortet. Det gör även
-  körningen av kommandon som en shader har kodat, en gång per körning.
+- Vertex amplification i mesh-shaders vägras. Med en object-shader eller ett indirekt grid får varje mesh-ritning
+  processorn att vänta på kortet. Det gör även körningen av kommandon som en shader har kodat, en gång per körning. En
+  tessellerad ritning väntar också medan kortet fortfarande skriver dess faktorer.
 - I det paravirtuella läget (`rdna4-accel=0 rdna4-pvgpu=1`) finns ingen ray tracing, inga Metal heaps, argument buffers eller
   indirect command buffers, och högst 16 texturer per steg, så Chromes WebGL körs inte. Den nativa drivrutinen (standard) har alla
   dessa.

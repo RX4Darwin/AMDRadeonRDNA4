@@ -90,10 +90,10 @@ macOS 没有 RDNA 3 或 RDNA 4 的驱动：Apple 对 AMD 的支持止步于 RDNA
 驱动为这张显卡自带了一个 Metal 驱动：一个由 Apple 的 Metal.framework 加载的 Metal 插件（`AMDRadeonRDNA4MTLDriver.bundle`），运行在驱动自己的加速器和命令提交机制之上——原生 Metal，无需虚拟 GPU。WindowServer 和应用默认使用它（`src/trial.cpp`；`rdna4-accel`、`rdna4-nativews`）。着色器以 Apple 的 AIR 形式送达，由一个辅助程序（`tools/metal/m3/air2amdgpu.cpp`，基于 LLVM）翻译为 gfx1201 代码。
 
 - 桌面：WindowServer 在显卡上合成，由显卡的显示引擎扫描输出。登录窗口、程序坞、带模糊玻璃效果的 Liquid Glass、应用窗口、动态壁纸。
-- 计算（包括间接调度）和 blit；各种形式的绘制（索引、实例化、间接、图元重启），顶点描述符（包括动态步长），最多八个颜色附件，混合（包括双源混合），深度和模板测试，2x 与 4x 多重采样，sRGB，带 mip 层级的纹理，纹理视图和纹理数组，3D 纹理，IOSurface。
+- 计算（包括间接调度）和 blit；各种形式的绘制（索引、实例化、间接、图元重启），顶点描述符（包括动态步长），最多八个颜色附件，混合（包括双源混合），深度和模板测试，2x、4x 与 8x 多重采样，sRGB，带 mip 层级的纹理，纹理视图和纹理数组，3D 纹理，IOSurface。
 - **光线追踪**：加速结构（图元和实例）以及着色器中的光线查询——MetalQuake 的光线追踪阴影。
 - 3D 游戏：MetalQuake 在 4K 显示器上以 HDR、每秒约 150 帧运行。
-- 网格着色器和对象着色器、间接命令缓冲区（由 CPU 或着色器编码）、遮挡查询、光栅顺序组、placement heap、BC 压缩纹理以及 GPU 时间戳。
+- 网格着色器和对象着色器、曲面细分、间接命令缓冲区（由 CPU 或着色器编码）、遮挡查询、光栅顺序组、placement heap、BC 压缩纹理以及 GPU 时间戳。
 - Safari 和 Chrome 中的 WebGL（`rdna4-webkitgpu` 允许 Safari 沙盒化的 GPU 进程加载该 bundle，默认开启）。
 - 用 `tools/metal/m1/mtlprobe.m` 进行检查（`mtlprobe all`）。
 
@@ -416,7 +416,7 @@ tools/vm/vm-opencore.sh --kext "$(make -s product-dir VMTEST=1)"/AMDRadeonRDNA4.
 
 ### 图形、计算与视频
 
-- Metal 不支持曲面细分。以下内容也会被拒绝：多重采样深度的复制，以及网格着色器中的顶点放大。使用对象着色器或间接网格时，每次网格绘制都会让 CPU 等待显卡。执行由着色器编码的命令时也会等待，每次执行一次。
+- 网格着色器中的顶点放大会被拒绝。使用对象着色器或间接网格时，每次网格绘制都会让 CPU 等待显卡。执行由着色器编码的命令时也会等待，每次执行一次。显卡仍在写入细分因子时，使用曲面细分的绘制也会等待。
 - 半虚拟化模式下（`rdna4-accel=0 rdna4-pvgpu=1`）不支持光线追踪、Metal 堆、参数缓冲区和间接命令缓冲区，每个阶段最多 16 个纹理，因此 Chrome 的 WebGL 无法运行。原生驱动（默认）支持以上全部功能。
 - 显卡上的 OpenGL 需要 Tahoe 26.6.2 的渲染器；在其他 Tahoe 版本上，OpenGL 以软件方式运行。
 - 已经在运行的帧无法中断：显卡只能在任务与任务之间切换各应用的图形工作，因此负载很重的游戏可能使桌面卡顿。挂起的绘制需要重启才能恢复。
