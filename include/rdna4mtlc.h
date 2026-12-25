@@ -71,7 +71,8 @@ enum { kMtlcNext = 0, kMtlcDeliver = 1 };
  * of that attachment is the one exported. */
 #define RDNA4_MTLC_TABLE_ATTACHMENT 0x500u
 /* The fragment stage's u32 alpha to coverage (the pipeline's alphaToCoverageEnabled): non-zero, a fragment whose exported alpha is below 0.5
- * is discarded, as the hardware's alpha to mask does for one sample (Unity's billboards: AlphaToMask On). */
+ * is discarded, as the hardware's alpha to mask does for one sample (Unity's billboards: AlphaToMask On). From the native driver bit 0 of
+ * it, for a target of one sample (the hardware does others'), and from bit 8 the samples of the pass's targets. */
 #define RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE 0x504u
 /* The vertex stage's u32 layer + 1 of a draw run once for each layer of a layered pass (its RGFX header's bit 18: the shader writes
  * [[render_target_array_index]]): a primitive of another layer is put outside the view; 0 draws them all. 0xd08 of the state page, past

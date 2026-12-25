@@ -6490,8 +6490,10 @@ enum { kRgfxMagic = 0x58464752u, kHead = 8, kTxrd = 0x44525854u, kTxwr = 0x52575
 @property (readonly, direct) BOOL rasterOrdered;
 @property (readonly, direct) BOOL wave64;                // the fragment code is for waves of 64 pixels (the blob's PSFL record)
 @property (readonly, direct) BOOL keepsPixels;           // the fragment code never discards a pixel nor writes memory (the same record)
+@property (readonly, direct) BOOL perSample;             // the fragment code runs once for each sample ([[sample_id]], values at the sample; its record)
+@property (readonly, direct) BOOL masksSamples;          // it exports [[sample_mask]] (its record)
 @property (readonly, direct) uint32_t halfExports;      // bit n: the code's colour export n is four halves, not floats (pvdraw.hpp colourExport)
-@property (readonly, direct) BOOL alphaToCoverage;      // alphaToCoverageEnabled: fragments of alpha below 0.5 discarded (RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE)
+@property (readonly, direct) BOOL alphaToCoverage;      // alphaToCoverageEnabled (one sample: RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE)
 @property (readonly, direct) uint64_t code;             // GPU address of the VS
 @property (readonly, direct) uint64_t psCode;           // of the PS (after the VS's code and padding)
 @property (readonly, direct) MTLPixelFormat format;     // colour attachment 0's
@@ -7431,7 +7433,7 @@ static void heldIdle(RDNA4MTLDevice *device)
 	MTLPixelFormat _formats[8];
 	uint32_t _textures[2], _posm[2];   // _posm: 0 or 1 + the attribute, the buffer
 	uint32_t _scratchBytes;
-	BOOL _rasterOrdered, _wave64, _keepsPixels;
+	BOOL _rasterOrdered, _wave64, _keepsPixels, _perSample, _masksSamples;
 	uint32_t _waitAt;                  // the dword of the fragment code that is its s_wait_event
 	NSString *_arguments[2];           // (argumentsOf:)
 }
@@ -7664,10 +7666,12 @@ static BOOL integerFormat(MTLPixelFormat f)
 		}
 		if (next && (const uint8_t *)(next + 2) <= end && next[0] == kScrt)
 			_scratchBytes = MAX(_scratchBytes, next[1]), next += 2;
+		if (k && next && (const uint8_t *)(next + 2) <= end && next[0] == kPsfl) {
+			_wave64 = next[1] & 1, _keepsPixels = next[1] >> 1 & 1, _perSample = next[1] >> 2 & 1, _masksSamples = next[1] >> 3 & 1;
+			next += 2;
+		}
 		if (k && next && (const uint8_t *)(next + 2) <= end && next[0] == kRogs)
 			_rasterOrdered = YES, _waitAt = next[1];
-		if (k && next && (const uint8_t *)(next + 2) <= end && next[0] == kPsfl)
-			_wave64 = next[1] & 1, _keepsPixels = next[1] >> 1 & 1;
 	}
 	// A fragment function whose colour LLVM left out entirely (Core Animation's TkfhBvcmA2Xh_IsrcM1 is s_endpgm alone) has no export, while its
 	// header says it has a colour: drawn with a colour format the hardware waits for an export forever (WindowServer's gfx ring hung,
@@ -7750,6 +7754,8 @@ static BOOL integerFormat(MTLPixelFormat f)
 - (BOOL)rasterOrdered { return _rasterOrdered; }
 - (BOOL)wave64 { return _wave64; }
 - (BOOL)keepsPixels { return _keepsPixels; }
+- (BOOL)perSample { return _perSample; }
+- (BOOL)masksSamples { return _masksSamples; }
 - (const uint32_t *)vs { return _words[0]; }
 - (const uint32_t *)ps { return _words[1]; }
 - (const uint32_t *)inputCntl { return _cntl; }
@@ -16543,6 +16549,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	const uint32_t width = (uint32_t)t.width, height = (uint32_t)t.height, pitch = t.tiled ? width : (uint32_t)(t.rowBytes / t.bpp);
 	const float *v = d->viewport;
 	const uint32_t logSamples = t.samples == 4 ? 2 : t.samples == 2 ? 1 : 0;
+	const BOOL perSample = p.perSample && logSamples, alphaMask = p.alphaToCoverage && logSamples && !noColour;
 	bool linear = targetMask && logSamples == 0 && !t.tiled;
 	uint32_t pixelBytes = t.bpp;
 	for (uint32_t k = 1; k < exports; k++)
@@ -16552,7 +16559,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	// Metal's point, line, line strip, triangle, triangle strip: DI_PT_* and the NGG stage's output primitive
 	static const uint32_t kPrimitive[5][2] = { { 1, 0 }, { 2, 1 }, { 3, 1 }, { 4, 2 }, { 6, 2 } };
 	// As the PV host's patch table. Multisampling (a 2x or 4x target; else one sample): CB_COLOR0_ATTRIB NUM_FRAGMENTS, ATTRIB3 COLOR_SW_MODE
-	// 64KB_2D, PA_SC_AA_CONFIG MSAA_NUM_SAMPLES and MSAA_EXPOSED_SAMPLES, PA_SC_MODE_CNTL_0 MSAA_ENABLE, DB_EQAA, the centroid order and the
+	// 64KB_2D, PA_SC_AA_CONFIG MSAA_NUM_SAMPLES, MSAA_EXPOSED_SAMPLES and PS_ITER_SAMPLES, PA_SC_MODE_CNTL_0 MSAA_ENABLE, DB_EQAA, the centroid order and the
 	// sample positions of a quad's four pixels (radeonsi's si_state_msaa.c), PA_SC_SAMPLE_PROPERTIES.MAX_SAMPLE_DIST (RADV's).
 	static const uint32_t kLocs[3] = { 0, 0x0000cc44u, 0x622ae6aeu }, kCentroid[3] = { 0, 0x10101010u, 0x32103210u }, kMaxDist[3] = { 0, 4, 6 };
 	// PA_SU_SC_MODE_CNTL: the culled faces and the winding; as lines POLY_MODE with both sides' PTYPE lines, else triangles; both sides'
@@ -16569,9 +16576,11 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		{ 0x76, 0x8a, vs[3] }, { 0x76, 0x8b, (vs[4] & ~0x3003eu) | 4u << 1 | 1u << 16 },
 		{ 0x76, 0x0a, ps[3] }, { 0x76, 0x0b, (ps[4] & ~0x3003eu) | 2u << 1 },
 		// PA_SC_MODE_CNTL_1: WALK_SIZE into a linear target, else WALK_FENCE_ENABLE (radeonsi's any_dst_linear), twice the rate
-		{ 0x69, 0x293, linear ? 0x060201b5u : 0x060201bcu },
+		// PS_ITER_SAMPLE for a shader that runs once a sample
+		{ 0x69, 0x293, (linear ? 0x060201b5u : 0x060201bcu) | (perSample ? 1u << 16 : 0) },
 		{ 0x69, 0x311, targetMask && !linear ? binning : 0x19fc0123u },  // PA_SC_BINNER_CNTL_0
-		{ 0x69, 0x190, p.wave64 ? 0u : 0x8000u },                        // SPI_PS_IN_CONTROL: PS_W32_EN
+		// SPI_PS_IN_CONTROL: PS_W32_EN; BC_OPTIMIZE_DISABLE for a shader with centroid values: loaded for pixels covered whole too
+		{ 0x69, 0x190, (p.wave64 ? 0u : 0x8000u) | (ps[5] & 0x44 ? 0x4000u : 0) },
 		{ 0x69, 0x197, ps[5] }, { 0x69, 0x198, ps[6] },                   // SPI_PS_INPUT_ENA, SPI_PS_INPUT_ADDR
 		{ 0x69, 0x31e, (pitch - 1) << 16 | (height - 1) },               // CB_COLOR0_ATTRIB2: MIP0_WIDTH (the pitch), MIP0_HEIGHT
 		{ 0x69, 0x3b0, info },                                           // CB_COLOR0_INFO
@@ -16590,10 +16599,11 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		{ 0x69, 0x195, noColour && exports == 1 ? emptyFormat : dualSource ? 0x99u : exportFormat },
 		{ 0x69, 0x1d5, downconvert }, { 0x69, 0x1d6, epsilon },          // SX_PS_DOWNCONVERT, SX_BLEND_OPT_EPSILON
 		{ 0x69, 0x215, emptyFormat ? 0u : exports > 1 ? 0xffffffffu >> (32 - 4 * exports) : dualSource ? 0xffu : 0xfu },   // CB_SHADER_MASK: the exports' channels
-		// DB_SHADER_CONTROL; with the shader's depth Z_EXPORT_ENABLE and LATE_Z (Z_ORDER 0); SPI_SHADER_Z_FORMAT 32_R for it, else ZERO
-		{ 0x69, 0x1b, depthOut ? (dbShader & ~0x30u) | 1u : dbShader },
-		{ 0x69, 0x194, depthOut ? 1u : 0u },
-		{ 0x69, 0x31b, logSamples }, { 0x69, 0x31f, 0x01000000u | (logSamples || t.tiled ? 3u << 15 : 0u) }, { 0x69, 0x2f8, logSamples | logSamples << 20 },
+		// DB_SHADER_CONTROL; with the shader's depth Z_EXPORT_ENABLE and LATE_Z (Z_ORDER 0), with its sample mask MASK_EXPORT_ENABLE;
+		// SPI_SHADER_Z_FORMAT 32_ABGR for them (the depth, the mask and the alpha for alpha to coverage: MRTZ's x, z, w), else ZERO
+		{ 0x69, 0x1b, (depthOut ? (dbShader & ~0x30u) | 1u : dbShader) | (p.masksSamples ? 1u << 8 : 0) },
+		{ 0x69, 0x194, depthOut || p.masksSamples ? 9u : 0u },
+		{ 0x69, 0x31b, logSamples }, { 0x69, 0x31f, 0x01000000u | (logSamples || t.tiled ? 3u << 15 : 0u) }, { 0x69, 0x2f8, logSamples | logSamples << 20 | (perSample ? logSamples << 30 : 0) },
 		{ 0x69, 0x292, 0x22u | (logSamples ? 1u : 0u) }, { 0x69, 0x1e, 0x00110000u | logSamples << 8 | logSamples << 12 },
 		{ 0x69, 0x2fc, kCentroid[logSamples] }, { 0x69, 0x2fd, kCentroid[logSamples] }, { 0x69, 0x2fe, kLocs[logSamples] },
 		{ 0x69, 0x302, kLocs[logSamples] }, { 0x69, 0x306, kLocs[logSamples] }, { 0x69, 0x30a, kLocs[logSamples] }, { 0x69, 0x317, kMaxDist[logSamples] },
@@ -16623,7 +16633,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		vertexRecords[4 * a + 1] = d->strides[a];
 	}
 	((uint32_t *)misc)[(0x800 + RDNA4_MTLC_TABLE_ATTACHMENT) / 4] = d->attachment;
-	((uint32_t *)misc)[(0x800 + RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE) / 4] = p.alphaToCoverage;
+	((uint32_t *)misc)[(0x800 + RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE) / 4] = (p.alphaToCoverage && !logSamples) | 1u << logSamples << 8;
 	((uint32_t *)misc)[(0x400 + RDNA4_MTLC_TABLE_LAYER) / 4] = d->layer;
 	((uint32_t *)misc)[(0x400 + RDNA4_MTLC_TABLE_VIEWPORT) / 4] = d->viewportIndex;
 	// the target as an image, for shaders that read it (framebuffer fetch: RDNA4_MTLC_TABLE_FRAMEBUFFER). ponytail: a pixel the same draw
@@ -16743,6 +16753,8 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	// SLICE_ODD_ENABLE (RADV's radv_emit_occlusion_query_state), and the counters before and after it: EVENT_WRITE PIXEL_PIPE_STAT_DUMP,
 	// EVENT_INDEX 1
 	auto dumpSamples = [&](uint64_t to) { PUT(0xc0024600u), PUT(57u | 1u << 8), PUT((uint32_t)to), PUT((uint32_t)(to >> 32)); };
+	if (alphaMask)   // DB_ALPHA_TO_MASK: ALPHA_TO_MASK_ENABLE, the quad's pixels dithered (OFFSET0-3 3, 1, 0, 2, OFFSET_ROUND; RADV's), for this draw alone
+		PUT(0xc0016900u), PUT(0x01f), PUT(1u | 3u << 8 | 1u << 10 | 2u << 14 | 1u << 16);
 	if (d->visibility) {
 		PUT(0xc0016900u), PUT(0x018), PUT(0x11000106u);
 		dumpSamples(d->visibility);
@@ -16769,6 +16781,8 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		dumpSamples(d->visibility + 8);
 		PUT(0xc0016900u), PUT(0x018), PUT(4);   // DB_COUNT_CONTROL as the stream has it
 	}
+	if (alphaMask)
+		PUT(0xc0016900u), PUT(0x01f), PUT(0);
 #undef PUT
 	const int overlapMode = needLeading
 	                      ? (skipBatchRingsOn() && _batchCount > 0 && _batchRingsSet ? 1 : 0)

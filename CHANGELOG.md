@@ -36,6 +36,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
   macOS 26, state of their own, over what the CPU encoded or on their own, and reset, copied and executed in the same command buffer. The CPU
   waits for the card once an execute and then submits the draws, 16384 of them in 31 ms (15 encoded by the CPU as plain draws). Patches and
   mesh draws stay refused, and visibility results do not count these draws. `test/shader-icb-probe.m`: 0 of 1651 cases wrong.
+- **Shaders can run once a sample, and masks of samples are kept.** On multisampled targets a fragment function that asks for its sample
+  (`[[sample_id]]`, a value interpolated at the sample) ran once a pixel and always saw sample 0; it now runs for each. A `[[sample_mask]]`
+  it writes covers exactly those samples (it used to be all or none), one it reads is what the primitive covers, `get_num_samples` and
+  `get_sample_position` answer for the pass, centroid values stay inside the primitive, and alpha to coverage gives as many samples as the
+  alpha says rather than all from one half on. `test/per-sample-probe.m`: 0 of 35 cases wrong, before 22; the same on Apple's GPU.
 - **Textures can be placed in heaps.** A program that lays out its own memory in a placement heap got no texture there, only buffers. Every
   kind works now (render targets, mip levels, arrays, cubes, volumes, BC, depth, multisampled), in private and shared heaps, and textures that
   overlap share their memory. `heapTextureSizeAndAlignWithDescriptor:` gives the exact size; it was a guess, too small for some.
