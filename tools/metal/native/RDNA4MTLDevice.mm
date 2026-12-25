@@ -4160,10 +4160,10 @@ static uint64_t samplesBytes(uint64_t width, uint64_t height, uint32_t bpp, uint
 		slices = 6 * MAX(d.arrayLength, (NSUInteger)1);
 	else if (d.mipmapLevelCount <= 15 && d.textureType == MTLTextureType2DArray)
 		slices = d.arrayLength;
-	// 2x and 4x (Maps' 600x600 BGRA8 sRGB, 2026-11-20), 1, 2, 4 or 8 bytes a pixel (vkQuake's R8 through MoltenVK, 2026-11-21): the samples
+	// 2x, 4x and 8x (Maps' 600x600 BGRA8 sRGB, 2026-11-20), any bytes a pixel (vkQuake's R8 through MoltenVK, 2026-11-21): the samples
 	// in the card's memory, as the PV host's msaaSurface
 	const BOOL msaa = d.textureType == MTLTextureType2DMultisample && (d.sampleCount == 2 || d.sampleCount == 4 || d.sampleCount == 8) && d.mipmapLevelCount == 1 &&
-	                  _fm && (_fm->bpp == 1 || _fm->bpp == 2 || _fm->bpp == 4 || _fm->bpp == 8) && device.gpu;
+	                  _fm && !bc && device.gpu;
 	if ((!twoD && !threeD && !msaa && !(oneD && d.mipmapLevelCount == 1) && !(slices && slices <= 2048)) || (d.sampleCount != 1 && !msaa) || !_fm || !d.width || !d.height ||
 	    (is422(d.pixelFormat) && (!twoD || d.mipmapLevelCount > 1)) ||
 	    d.width > 16384 || d.height > 16384) {
@@ -11003,8 +11003,8 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 
 // A multisampled attachment's resolve (MultisampleResolve, StoreAndMultisampleResolve), as the PV host's resolveMsaa: rdna4_resolve
 // (tools/metal/m3/kernels.metal, in src/mtlkernels.h) averages its samples into the resolve texture once the draws are done; an sRGB
-// texture's (RGBA8, BGRA8 sRGB) rdna4_resolve_srgb, in linear light. Both read and write the pixels as stored: 8_8_8_8 or 16_16_16_16
-// unorm, 10_10_10_2 for RGB10A2 and BGR10A2. On the gfx ring behind the pass's draws, not waited for: as a step it drained the card on the
+// texture's (RGBA8, BGRA8 sRGB) rdna4_resolve_srgb, in linear light, its pixels as plain unorm; any other in its own format
+// (test/resolve-format-probe.m). On the gfx ring behind the pass's draws, not waited for: as a step it drained the card on the
 // work queue, 6.5 ms of vkQuake's 8.5 ms frame, and had its finished frame copied to the surface's memory (2026-12-24).
 // RDNA4_RINGRESOLVE=0: the step, on a compute queue.
 - (void)endEncoding
@@ -11038,7 +11038,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 		}
 		const MTLPixelFormat f = ms.pixelFormat;
 		const BOOL srgb = srgb8888(f);
-		const uint32_t raw = ms.bpp < 4 ? ms.gfxFormat : f == MTLPixelFormatRGB10A2Unorm || f == MTLPixelFormatBGR10A2Unorm ? 36 : ms.bpp == 8 ? 57 : 42;
+		const uint32_t raw = srgb ? 42 : ms.gfxFormat;   // (42: 8_8_8_8 unorm)
 		const uint32_t sel = 4 | 5 << 3 | 6 << 6 | 7 << 9, w = (uint32_t)ms.width, h = (uint32_t)ms.height;
 		const rdna4_program_t *prog = [device resolveKernel:srgb];
 		const BOOL onRing = ringOn && prog && [device canDispatchOnRing:prog];

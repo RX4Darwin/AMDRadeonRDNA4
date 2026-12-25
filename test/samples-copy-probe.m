@@ -35,15 +35,16 @@ int main(void)
 			if (!(same[i] = [device newComputePipelineStateWithFunction:[lib newFunctionWithName:@[ @"same", @"sameD", @"sameS" ][i]] error:&error]))
 				return printf("kernel %d: %s\n", i, error.localizedDescription.UTF8String), 2;
 		static const struct { const char *name; MTLPixelFormat format; } kFormats[] = { { "RGBA8", MTLPixelFormatRGBA8Unorm }, { "R8", MTLPixelFormatR8Unorm },
-			{ "RG8", MTLPixelFormatRG8Unorm }, { "RGBA16F", MTLPixelFormatRGBA16Float }, { "D32F", MTLPixelFormatDepth32Float }, { "D32F_S8", MTLPixelFormatDepth32Float_Stencil8 } };
+			{ "RG8", MTLPixelFormatRG8Unorm }, { "RGBA16F", MTLPixelFormatRGBA16Float }, { "RGBA32F", MTLPixelFormatRGBA32Float },
+			{ "D32F", MTLPixelFormatDepth32Float }, { "D32F_S8", MTLPixelFormatDepth32Float_Stencil8 } };
 		static const int kSizes[][2] = { { 300, 180 }, { 70, 50 }, { 3840, 2160 } };
 		int cases = 0, wrong = 0;
-		for (int f = 0; f < 6; f++)
+		for (int f = 0; f < 7; f++)
 		for (int samples = 2; samples <= ([device supportsTextureSampleCount:8] ? 8 : 4); samples *= 2)
 		for (int size = 0; size < 3; size++)
 		for (int form = 0; form < 3; form++) @autoreleasepool {
 			const int w = kSizes[size][0], h = kSizes[size][1];
-			const BOOL depth = f >= 4, stencil = f == 5;
+			const BOOL depth = f >= 5, stencil = f == 6;
 			MTLTextureDescriptor *d = [MTLTextureDescriptor new];
 			d.pixelFormat = kFormats[f].format, d.width = w, d.height = h, d.sampleCount = samples, d.textureType = MTLTextureType2DMultisample;
 			d.storageMode = MTLStorageModePrivate;
