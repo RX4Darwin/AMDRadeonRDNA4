@@ -39,7 +39,7 @@ int main(void)
 		static const int kSizes[][2] = { { 300, 180 }, { 70, 50 }, { 3840, 2160 } };
 		int cases = 0, wrong = 0;
 		for (int f = 0; f < 6; f++)
-		for (int samples = 2; samples <= 4; samples += 2)
+		for (int samples = 2; samples <= ([device supportsTextureSampleCount:8] ? 8 : 4); samples *= 2)
 		for (int size = 0; size < 3; size++)
 		for (int form = 0; form < 3; form++) @autoreleasepool {
 			const int w = kSizes[size][0], h = kSizes[size][1];

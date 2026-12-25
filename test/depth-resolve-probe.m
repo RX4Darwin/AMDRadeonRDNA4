@@ -1,5 +1,5 @@
 // depth-resolve-probe: multisampled depth and stencil attachments resolved at the end of a pass: every depth filter (sample 0, min, max) and
-// stencil filter (sample 0, the depth's sample), 2 and 4 samples, into a texture, a level of a chain and a slice of an array, the store
+// stencil filter (sample 0, the depth's sample), 2, 4 and 8 samples, into a texture, a level of a chain and a slice of an array, the store
 // action given with the pass or set late. A steep plane covers one side of a diagonal, so samples of a pixel differ in both. What the
 // resolve must give is worked out here from the samples, read by a shader. Prints one line a case; exit 1 when one is wrong.
 //
@@ -14,9 +14,9 @@ enum { W = 300, H = 180 };
 static NSString *const kSource = @"#include <metal_stdlib>\nusing namespace metal;\n"
 "vertex float4 vtx(uint i [[vertex_id]]) { return float4(i == 1 ? 1 : -1, i == 2 ? 1 : -1, i == 1 ? 0.9f : i == 2 ? 0.7f : 0.05f, 1); }\n"
 "kernel void samplesD(depth2d_ms<float> t [[texture(0)]], device float *out [[buffer(0)]], uint2 at [[thread_position_in_grid]])\n"
-"{ for (uint s = 0; s < 4; s++) out[(at.y * 300 + at.x) * 4 + s] = t.read(at, min(s, t.get_num_samples() - 1)); }\n"
+"{ for (uint s = 0; s < 8; s++) out[(at.y * 300 + at.x) * 8 + s] = t.read(at, min(s, t.get_num_samples() - 1)); }\n"
 "kernel void samplesS(texture2d_ms<uint> t [[texture(0)]], device uint *out [[buffer(0)]], uint2 at [[thread_position_in_grid]])\n"
-"{ for (uint s = 0; s < 4; s++) out[(at.y * 300 + at.x) * 4 + s] = t.read(at, min(s, t.get_num_samples() - 1)).x; }\n"
+"{ for (uint s = 0; s < 8; s++) out[(at.y * 300 + at.x) * 8 + s] = t.read(at, min(s, t.get_num_samples() - 1)).x; }\n"
 "kernel void oneD(depth2d<float> t [[texture(0)]], device float *out [[buffer(0)]], uint2 at [[thread_position_in_grid]]) { out[at.y * 300 + at.x] = t.read(at); }\n"
 "kernel void oneS(texture2d<uint> t [[texture(0)]], device uint *out [[buffer(0)]], uint2 at [[thread_position_in_grid]]) { out[at.y * 300 + at.x] = t.read(at).x; }\n";
 
@@ -37,7 +37,7 @@ int main(void) {
 			return [device newTextureWithDescriptor:d];
 		};
 		int cases = 0, wrong = 0;
-		for (int samples = 2; samples <= 4; samples += 2)
+		for (int samples = 2; samples <= ([device supportsTextureSampleCount:8] ? 8 : 4); samples *= 2)
 		for (int withStencil = 0; withStencil < 2; withStencil++)
 		for (int where = 0; where < 3; where++)
 		for (int late = 0; late < 2; late++)
@@ -79,7 +79,7 @@ int main(void) {
 			id<MTLBuffer> out[4];
 			id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
 			for (int i = 0; i < 4; i++) {
-				out[i] = [device newBufferWithLength:W * H * (i < 2 ? 16 : 4) options:MTLResourceStorageModeShared];
+				out[i] = [device newBufferWithLength:W * H * (i < 2 ? 32 : 4) options:MTLResourceStorageModeShared];
 				if (i % 2 && !withStencil)
 					continue;
 				id<MTLTexture> t = i < 2 ? ms : into;
@@ -97,7 +97,7 @@ int main(void) {
 			const float *sd = out[0].contents, *d = out[2].contents;
 			const uint32_t *ss = out[1].contents, *s = out[3].contents;
 			int badDepth = 0, badStencil = 0, mixed = 0, first = -1;
-			for (int p = 0; p < W * H; p++, sd += 4, ss += 4) {
+			for (int p = 0; p < W * H; p++, sd += 8, ss += 8) {
 				float want = sd[0];
 				BOOL differ = NO, right = NO;
 				for (int k = 1; k < samples; k++) {

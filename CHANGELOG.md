@@ -46,6 +46,9 @@ otherwise). The newest version is on top. How versions and branches work is in `
   capped, and indirect patch draws. The CPU cuts the patches when the draw runs, with Microsoft's reference tessellator from Mesa, and
   waits for the card first if it is still writing the factors. Patches in indirect command buffers stay refused.
   `test/tessellation-probe.mm`: 0 of 36 cases wrong (34 before), the same as on an Apple M5.
+- **8x multisampling.** Colour, depth and stencil targets of 8 samples draw, copy and resolve; the driver took 2 and 4 only. The samples lie
+  where Metal, Direct3D and Vulkan have them. `test/per-sample-probe.m` 0 of 50 cases wrong, `test/samples-copy-probe.m` and
+  `test/depth-resolve-probe.m` 0 of 162 each, all now with 8 samples, the same as on an Apple M5.
 - **Textures can be placed in heaps.** A program that lays out its own memory in a placement heap got no texture there, only buffers. Every
   kind works now (render targets, mip levels, arrays, cubes, volumes, BC, depth, multisampled), in private and shared heaps, and textures that
   overlap share their memory. `heapTextureSizeAndAlignWithDescriptor:` gives the exact size; it was a guess, too small for some.

@@ -2340,7 +2340,7 @@ enum { kWrittenRanges = 8 };   // ranges kept apart (more: the two nearest merge
 @property (readonly, direct) uint32_t tileHeight;
 @property (readonly, direct) uint32_t tileLevels;
 @property (readonly, direct) uint32_t tileFirst;
-@property (readonly, direct) uint32_t samples;       // 2 or 4: a multisampled texture's samples, in VRAM, 64KB_2D (as the PV host's msaaSurface); else 1
+@property (readonly, direct) uint32_t samples;       // 2, 4 or 8: a multisampled texture's samples, in VRAM, 64KB_2D (as the PV host's msaaSurface); else 1
 @property (readonly) uint64_t gpuBase;    // the first row's GPU address (page aligned); a method, as memory: test/'s probes ask by name
 @property (readonly, direct) NSUInteger rowBytes; // a multiple of 256
 @property (readonly, direct) NSUInteger slicePitch; // a 3D texture's or an array's bytes from one image to the next (their rows 256-aligned)
@@ -3227,7 +3227,7 @@ static void trimDirtyRects(std::vector<RDNA4DirtyRect> &rects)
 	const uint32_t format = stencil ? 5 : _tiles == kTilesDepth ? 20 : 22, sel = viewSel(4 | 1u << 9, _swizzle);   // 8_UINT, 32_UINT, 32_FLOAT
 	const uint64_t at = stencil ? self.stencilGpu : self.depthGpu;
 	if (_samples > 1) {
-		msaaImage(t, at, format, sel, _tileWidth, _tileHeight, _samples == 4 ? 2 : 1);
+		msaaImage(t, at, format, sel, _tileWidth, _tileHeight, __builtin_ctz(_samples));
 		return;
 	}
 	const uint32_t first = _tileFirst + (uint32_t)level;
@@ -3602,7 +3602,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 		return;
 	}
 	if (_samples > 1) {   // its samples (64KB_2D, as the resolve's source)
-		msaaImage(t, self.gpuBase, _fm->gfx, viewSel(_fm->sel, _swizzle), (uint32_t)_width, (uint32_t)_height, _samples == 4 ? 2 : 1);
+		msaaImage(t, self.gpuBase, _fm->gfx, viewSel(_fm->sel, _swizzle), (uint32_t)_width, (uint32_t)_height, __builtin_ctz(_samples));
 		return;
 	}
 	if (_tiled) {
@@ -4162,7 +4162,7 @@ static uint64_t samplesBytes(uint64_t width, uint64_t height, uint32_t bpp, uint
 		slices = d.arrayLength;
 	// 2x and 4x (Maps' 600x600 BGRA8 sRGB, 2026-11-20), 1, 2, 4 or 8 bytes a pixel (vkQuake's R8 through MoltenVK, 2026-11-21): the samples
 	// in the card's memory, as the PV host's msaaSurface
-	const BOOL msaa = d.textureType == MTLTextureType2DMultisample && (d.sampleCount == 2 || d.sampleCount == 4) && d.mipmapLevelCount == 1 &&
+	const BOOL msaa = d.textureType == MTLTextureType2DMultisample && (d.sampleCount == 2 || d.sampleCount == 4 || d.sampleCount == 8) && d.mipmapLevelCount == 1 &&
 	                  _fm && (_fm->bpp == 1 || _fm->bpp == 2 || _fm->bpp == 4 || _fm->bpp == 8) && device.gpu;
 	if ((!twoD && !threeD && !msaa && !(oneD && d.mipmapLevelCount == 1) && !(slices && slices <= 2048)) || (d.sampleCount != 1 && !msaa) || !_fm || !d.width || !d.height ||
 	    (is422(d.pixelFormat) && (!twoD || d.mipmapLevelCount > 1)) ||
@@ -7576,8 +7576,8 @@ static BOOL integerFormat(MTLPixelFormat f)
 				              : blend[k] == MTLBlendFactorOneMinusDestinationAlpha || (k < 6 && blend[k] == MTLBlendFactorSourceAlphaSaturated)
 				                  ? MTLBlendFactorZero : blend[k];
 	}
-	if (desc.rasterSampleCount != 1 && desc.rasterSampleCount != 2 && desc.rasterSampleCount != 4)
-		return rdna4Error([NSString stringWithFormat:@"%lu samples: 1, 2 and 4 only so far", (unsigned long)desc.rasterSampleCount], 0);
+	if (![_device supportsTextureSampleCount:desc.rasterSampleCount])
+		return rdna4Error([NSString stringWithFormat:@"%lu samples: 1, 2, 4 and 8 only", (unsigned long)desc.rasterSampleCount], 0);
 	// the vertex descriptor as pvdraw.hpp readVertexDescriptor makes it from the PV wire: {offset, stride, buffer | kind << 8 | components << 12
 	// | BGRA << 15 | step function << 16, step rate}; an attribute of a format not handled stays zero (the shader reads (0, 0, 0, 1))
 	MTLVertexDescriptor *vd = desc.vertexDescriptor;
@@ -11053,7 +11053,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 			if (why)
 				return why;
 			uint32_t table[0x400 / 4] = {};
-			msaaImage(table + RDNA4_MTLC_TABLE_TEXTURES / 4, ms.gpuBase, raw, sel, w, h, ms.samples == 4 ? 2 : 1);
+			msaaImage(table + RDNA4_MTLC_TABLE_TEXTURES / 4, ms.gpuBase, raw, sel, w, h, __builtin_ctz(ms.samples));
 			[dst storedImage:table + (RDNA4_MTLC_TABLE_TEXTURES + 32) / 4 format:raw select:sel];
 			memcpy(tb.contents, table, sizeof table);
 			struct __attribute__((packed)) { uint32_t dims[6]; uint64_t table; } args = { { 8, 8, 1, w, h, 1 }, tb.gpuAddress };
@@ -16684,7 +16684,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	const uint64_t rings = self.gfxRings;
 	const uint32_t width = (uint32_t)t.width, height = (uint32_t)t.height, pitch = t.tiled ? width : (uint32_t)(t.rowBytes / t.bpp);
 	const float *v = d->viewport;
-	const uint32_t logSamples = t.samples == 4 ? 2 : t.samples == 2 ? 1 : 0;
+	const uint32_t logSamples = t.samples > 1 ? __builtin_ctz(t.samples) : 0;
 	const BOOL perSample = p.perSample && logSamples, alphaMask = p.alphaToCoverage && logSamples && !noColour;
 	bool linear = targetMask && logSamples == 0 && !t.tiled;
 	uint32_t pixelBytes = t.bpp;
@@ -16694,10 +16694,11 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	const uint32_t binning = binnerControl(pixelBytes << logSamples, d->depthGpu ? (d->stencilGpu ? 6u : 5u) << logSamples : 0);
 	// Metal's point, line, line strip, triangle, triangle strip: DI_PT_* and the NGG stage's output primitive
 	static const uint32_t kPrimitive[5][2] = { { 1, 0 }, { 2, 1 }, { 3, 1 }, { 4, 2 }, { 6, 2 } };
-	// As the PV host's patch table. Multisampling (a 2x or 4x target; else one sample): CB_COLOR0_ATTRIB NUM_FRAGMENTS, ATTRIB3 COLOR_SW_MODE
+	// As the PV host's patch table. Multisampling (a 2x, 4x or 8x target; else one sample): CB_COLOR0_ATTRIB NUM_FRAGMENTS, ATTRIB3 COLOR_SW_MODE
 	// 64KB_2D, PA_SC_AA_CONFIG MSAA_NUM_SAMPLES, MSAA_EXPOSED_SAMPLES and PS_ITER_SAMPLES, PA_SC_MODE_CNTL_0 MSAA_ENABLE, DB_EQAA, the centroid order and the
 	// sample positions of a quad's four pixels (radeonsi's si_state_msaa.c), PA_SC_SAMPLE_PROPERTIES.MAX_SAMPLE_DIST (RADV's).
-	static const uint32_t kLocs[3] = { 0, 0x0000cc44u, 0x622ae6aeu }, kCentroid[3] = { 0, 0x10101010u, 0x32103210u }, kMaxDist[3] = { 0, 4, 6 };
+	static const uint32_t kLocs[4] = { 0, 0x0000cc44u, 0x622ae6aeu, 0xbd153fd1u };   // (samples 0-3)
+	static const uint32_t kCentroid[4] = { 0, 0x10101010u, 0x32103210u, 0x76543210u }, kMaxDist[4] = { 0, 4, 6, 7 };
 	// PA_SU_SC_MODE_CNTL: the culled faces and the winding; as lines POLY_MODE with both sides' PTYPE lines, else triangles; both sides'
 	// POLY_OFFSET_ENABLE for a depth bias (RADV's radv_emit_raster_state); PROVOKING_VTX_LAST
 	const BOOL depthBias = d->depthGpu && (d->depthBias[0] != 0 || d->depthBias[1] != 0);
@@ -16837,6 +16838,8 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		PUT(0xc0066900u), PUT(0x2de), PUT(d->depthUnorm16 ? 0xf0u : 0x1e9u), PUT(floatBits(d->depthBias[2]));
 		PUT(scale), PUT(offset), PUT(scale), PUT(offset);
 	}
+	for (uint32_t pixel = 0; logSamples == 3 && pixel < 4; pixel++)   // PA_SC_AA_SAMPLE_LOCS_PIXEL_*_1: samples 4-7, which the stream does not set
+		PUT(0xc0016900u), PUT(0x2ff + 4 * pixel), PUT(0x9773f95bu);
 	PUT(0xc0046900u), PUT(0x105);   // CB_BLEND_RED .. ALPHA
 	for (int i = 0; i < 4; i++)
 		PUT(floatBits(d->blendColour[i]));
@@ -17278,9 +17281,9 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 - (BOOL)supportsBCTextureCompression { return YES; }   // BC1 to BC7, sampled by the card (bcFormat)
 - (BOOL)supportsTextureSwizzle { return YES; }   // (views with a swizzle: newTextureViewWithPixelFormat:...swizzle:)
 - (BOOL)supportsVertexAmplificationCount:(NSUInteger)count { return count == 1; }
-// 1, 2 and 4 samples (2x/4x MSAA textures and resolves). Apple's GL-on-Metal renderer asks the private supportsSampleCount: (answered NO
+// 1, 2, 4 and 8 samples (MSAA textures and resolves). Apple's GL-on-Metal renderer asks the private supportsSampleCount: (answered NO
 // as a missing selector, it made no context: "invalid memory allocation", 2026-11-21).
-- (BOOL)supportsTextureSampleCount:(NSUInteger)count { return count == 1 || count == 2 || count == 4; }
+- (BOOL)supportsTextureSampleCount:(NSUInteger)count { return count == 1 || count == 2 || count == 4 || count == 8; }
 - (BOOL)supportsSampleCount:(NSUInteger)count { return [self supportsTextureSampleCount:count]; }
 
 // A texture over the caller's memory (Core Animation's tiled textures), as a buffer of it and a linear texture over that.
@@ -17472,7 +17475,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	const NSUInteger n = descriptor.sampleCount;
 	if ((f == MTLPixelFormatDepth32Float || f == MTLPixelFormatDepth16Unorm || f == MTLPixelFormatStencil8 || f == MTLPixelFormatDepth32Float_Stencil8 ||
 	     f == MTLPixelFormatDepth24Unorm_Stencil8) &&
-	    ((descriptor.textureType == MTLTextureType2D && n == 1) || (descriptor.textureType == MTLTextureType2DMultisample && (n == 2 || n == 4)) ||
+	    ((descriptor.textureType == MTLTextureType2D && n == 1) || (descriptor.textureType == MTLTextureType2DMultisample && n > 1 && [self supportsTextureSampleCount:n]) ||
 	     ((descriptor.textureType == MTLTextureTypeCube || descriptor.textureType == MTLTextureTypeCubeArray || descriptor.textureType == MTLTextureType2DArray) && n == 1)) &&
 	    descriptor.width && descriptor.height && descriptor.width <= 16384 && descriptor.height <= 16384 && descriptor.arrayLength && descriptor.arrayLength <= 2048 &&
 	    descriptor.mipmapLevelCount && (n > 1 ? descriptor.mipmapLevelCount == 1 : (MAX(descriptor.width, descriptor.height) >> (descriptor.mipmapLevelCount - 1))))

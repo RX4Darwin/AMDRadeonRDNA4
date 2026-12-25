@@ -2373,7 +2373,9 @@ static std::string legalize(Function &k) {
 		} else if (name == "fence_texture_2d") {   // the thread's texture writes seen by its reads after: their memory, in order
 			b.CreateFence(AtomicOrdering::AcquireRelease, ctx.getOrInsertSyncScopeID("agent"));
 		} else if (name.starts_with("get_sample_position.")) {   // the positions the host programs (kLocs, Metal's own); one sample: the centre
-			static const float at[14] = {.5f, .5f, .75f, .75f, .25f, .25f, .375f, .125f, .875f, .375f, .125f, .625f, .625f, .875f};   // of 1, 2, 4 samples
+			static const float at[30] = {.5f, .5f, .75f, .75f, .25f, .25f, .375f, .125f, .875f, .375f, .125f, .625f, .625f, .875f,   // of 1, 2, 4 samples
+			                             .5625f, .3125f, .4375f, .6875f, .8125f, .5625f, .3125f, .1875f,   // of 8
+			                             .1875f, .8125f, .0625f, .4375f, .6875f, .9375f, .9375f, .0625f};
 			Value *all = ConstantDataVector::get(k.getContext(), ArrayRef<float>(at));
 			Value *last = b.CreateSub(passSamples(), b.getInt32(1)), *index = b.CreateAdd(last, b.CreateAnd(c->getArgOperand(0), last));
 			r = PoisonValue::get(c->getType());
