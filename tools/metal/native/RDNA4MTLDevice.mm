@@ -6640,6 +6640,8 @@ typedef struct {
 	uint64_t depthGpu;                  // the pass's Depth32Float attachment (0: none), its size, the state's test and write
 	uint32_t depthWidth, depthHeight, depthCompare, depthWrite;
 	uint32_t depthLevel, depthLevels;   // which level of the two it is, and how many they have (the size is level 0's)
+	uint32_t samplesAt;                 // how many sample positions the pass programs (0: none, the default ones), and their registers
+	SampleRegs sampleAt;
 	uint64_t stencilGpu;                // the pass's Stencil8 attachment (0: none; the size the depth's), the state's words, the references
 	uint32_t stencilDepthControl, stencilControl, stencilReadMask, stencilWriteMask, stencilRef;
 	uint32_t depthOnly;                 // the pass has no colour attachment: drawn into a stand-in (standInFor:), colour not written
@@ -9838,6 +9840,8 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	MTLScissorRect _scissor;
 	std::vector<MTLViewport> _viewports;   // of setViewports:count:, setScissorRects:count: where there are several (the first is _viewport, _scissor)
 	std::vector<MTLScissorRect> _scissors;
+	uint32_t _samplesAt;   // the pass's setSamplePositions:count: (0: none, the default ones), as a draw takes them
+	SampleRegs _sampleAt;
 	BOOL _provokingLast;   // (setProvokingVertexMode:)
 	MTLCullMode _cull;
 	MTLWinding _winding;   // (0: clockwise, Metal's default)
@@ -10043,6 +10047,21 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 			_stencil = nil, _stencilLayers = _depthOf = _stencilOf = nil;
 			[commandBuffer recordDraw:^NSError * { return rdna4Error(what, 0); }];
 		}
+	}
+	// Programmed sample positions: 2, 4 or 8, as Apple's descriptor aborts on another number. One that is not the attachments' is refused, as
+	// Metal's validation does. A position off the 1/16 grid is the one below it, as RADV rounds.
+	if (const NSUInteger n = first ? [pass getSamplePositions:NULL count:0] : 0; n && n != first.samples) {
+		NSString *what = [NSString stringWithFormat:@"%lu sample positions for a render pass of %u samples", (unsigned long)n, MAX(first.samples, 1u)];
+		[commandBuffer recordDraw:^NSError * { return rdna4Error(what, 0); }];
+	} else if (n) {
+		MTLSamplePosition at[8];
+		int8_t sixteenths[8][2];
+		[pass getSamplePositions:at count:n];
+		for (NSUInteger i = 0; i < n; i++) {
+			sixteenths[i][0] = (int8_t)(fminf(fmaxf(floorf(at[i].x * 16), 0), 15) - 8);
+			sixteenths[i][1] = (int8_t)(fminf(fmaxf(floorf(at[i].y * 16), 0), 15) - 8);
+		}
+		_samplesAt = (uint32_t)n, _sampleAt = sampleRegs(sixteenths, _samplesAt);
 	}
 	// their clears on the card behind the draws before them, as the colour's (the depth's was the CPU's, a step that drained the draws)
 	const float zf = (float)z.clearDepth;
@@ -10584,6 +10603,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 		d.type = (uint32_t)type, d.start = (uint32_t)start, d.count = (uint32_t)count, d.instances = (uint32_t)instances;
 		d.baseInstance = (uint32_t)baseInstance;
 		d.provokingLast = _provokingLast;
+		d.samplesAt = _samplesAt, d.sampleAt = _sampleAt;
 		d.viewport[0] = (float)_viewport.originX, d.viewport[1] = (float)_viewport.originY;
 		d.viewport[2] = (float)_viewport.width, d.viewport[3] = (float)_viewport.height;
 		d.depthRange[0] = (float)_viewport.znear, d.depthRange[1] = (float)_viewport.zfar;
@@ -11082,6 +11102,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	later->_provokingLast = _provokingLast, later->_cull = _cull, later->_winding = _winding, later->_lines = _lines, later->_depthClamp = _depthClamp;
 	memcpy(later->_depthBias, _depthBias, sizeof _depthBias);
 	memcpy(later->_blendColour, _blendColour, sizeof _blendColour);
+	later->_samplesAt = _samplesAt, later->_sampleAt = _sampleAt;
 	__unsafe_unretained RDNA4MTLCommandBuffer *cb = _commandBuffer;
 	[cb mayWrite:nil];   // (their shaders, any buffer)
 	[cb record:^NSError * {
@@ -15470,6 +15491,7 @@ RDNA4_ANSWER_MISSING
 	uint32_t _clRsrc1, _clRsrc2, _clLds, _clTmpring, _clSize[3];
 	uint64_t _runColour[8], _runDepth, _runStencil;   // what the run draws into: colour by attachment, depth, stencil
 	uint32_t _runDepthLevel;                          // and the level of the last two
+	uint32_t _runLocs[2];                             // and with what sample positions
 	uint64_t _runRange[kSlots][2];       // the index memory its draws read and its index jobs wrote, [start, end)
 	uint32_t _runRanges;
 	// What each slot's work may touch of memory the CPU's index jobs use, until the slot is taken again or a drain: [start, end) of what it
@@ -17176,6 +17198,11 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	bool moved = t.gpuBase != _runColour[0];
 	for (uint32_t k = 1; k < exports; k++)
 		moved |= other[k] && other[k].gpuBase != _runColour[k];
+	// Other sample positions than the run's (a second pass into the same targets): the depth block may hold a tile as planes, whose samples'
+	// depths follow from the positions, so what it holds is written out first
+	const uint32_t logSamples = t.samples > 1 ? __builtin_ctz(t.samples) : 0;
+	const SampleRegs &sampleAt = d->samplesAt == t.samples ? d->sampleAt : kDefaultSamples[logSamples];
+	moved |= memcmp(sampleAt.locs, _runLocs, sizeof _runLocs) != 0;
 	if (_clComputeRun)
 		if (NSError *why = [self flushBatch])
 			return why;
@@ -17255,7 +17282,6 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	const uint64_t rings = self.gfxRings;
 	const uint32_t width = (uint32_t)t.width, height = (uint32_t)t.height, pitch = t.tiled ? width : (uint32_t)(t.rowBytes / t.bpp);
 	const float *v = d->viewport;
-	const uint32_t logSamples = t.samples > 1 ? __builtin_ctz(t.samples) : 0;
 	const BOOL perSample = p.perSample && logSamples, alphaMask = p.alphaToCoverage && logSamples && !noColour;
 	bool linear = targetMask && logSamples == 0 && !t.tiled;
 	uint32_t pixelBytes = t.bpp;
@@ -17267,9 +17293,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	static const uint32_t kPrimitive[5][2] = { { 1, 0 }, { 2, 1 }, { 3, 1 }, { 4, 2 }, { 6, 2 } };
 	// As the PV host's patch table. Multisampling (a 2x, 4x or 8x target; else one sample): CB_COLOR0_ATTRIB NUM_FRAGMENTS, ATTRIB3 COLOR_SW_MODE
 	// 64KB_2D, PA_SC_AA_CONFIG MSAA_NUM_SAMPLES, MSAA_EXPOSED_SAMPLES and PS_ITER_SAMPLES, PA_SC_MODE_CNTL_0 MSAA_ENABLE, DB_EQAA, the centroid order and the
-	// sample positions of a quad's four pixels (radeonsi's si_state_msaa.c), PA_SC_SAMPLE_PROPERTIES.MAX_SAMPLE_DIST (RADV's).
-	static const uint32_t kLocs[4] = { 0, 0x0000cc44u, 0x622ae6aeu, 0xbd153fd1u };   // (samples 0-3)
-	static const uint32_t kCentroid[4] = { 0, 0x10101010u, 0x32103210u, 0x76543210u }, kMaxDist[4] = { 0, 4, 6, 7 };
+	// sample positions of a quad's four pixels, PA_SC_SAMPLE_PROPERTIES.MAX_SAMPLE_DIST (pvdraw.hpp sampleRegs).
 	// PA_SU_SC_MODE_CNTL: the culled faces and the winding; as lines POLY_MODE with both sides' PTYPE lines, else triangles; both sides'
 	// POLY_OFFSET_ENABLE for a depth bias (RADV's radv_emit_raster_state); PROVOKING_VTX_LAST
 	const BOOL depthBias = d->depthGpu && (d->depthBias[0] != 0 || d->depthBias[1] != 0);
@@ -17313,8 +17337,8 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		{ 0x69, 0x194, depthOut || p.masksSamples ? 9u : 0u },
 		{ 0x69, 0x31b, logSamples }, { 0x69, 0x31f, 0x01000000u | (logSamples || t.tiled ? 3u << 15 : 0u) }, { 0x69, 0x2f8, logSamples | logSamples << 20 | (perSample ? logSamples << 30 : 0) },
 		{ 0x69, 0x292, 0x22u | (logSamples ? 1u : 0u) }, { 0x69, 0x1e, 0x00110000u | logSamples << 8 | logSamples << 12 },
-		{ 0x69, 0x2fc, kCentroid[logSamples] }, { 0x69, 0x2fd, kCentroid[logSamples] }, { 0x69, 0x2fe, kLocs[logSamples] },
-		{ 0x69, 0x302, kLocs[logSamples] }, { 0x69, 0x306, kLocs[logSamples] }, { 0x69, 0x30a, kLocs[logSamples] }, { 0x69, 0x317, kMaxDist[logSamples] },
+		{ 0x69, 0x2fc, sampleAt.centroid }, { 0x69, 0x2fd, sampleAt.centroid }, { 0x69, 0x2fe, sampleAt.locs[0] },
+		{ 0x69, 0x302, sampleAt.locs[0] }, { 0x69, 0x306, sampleAt.locs[0] }, { 0x69, 0x30a, sampleAt.locs[0] }, { 0x69, 0x317, sampleAt.maxDist },
 	};
 	// The stages' tables in the state page (unbound buffers: a zeroed spare, as the PV host), the fence word at +0 zeroed.
 	const BOOL levels = (vs[7] | ps[7]) >> 16 & 1;   // a stage samples at explicit LODs: levels 1-7 of each texture (one level: level 0's T#)
@@ -17342,6 +17366,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	}
 	((uint32_t *)misc)[(0x800 + RDNA4_MTLC_TABLE_ATTACHMENT) / 4] = d->attachment;
 	((uint32_t *)misc)[(0x800 + RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE) / 4] = (p.alphaToCoverage && !logSamples) | 1u << logSamples << 8;
+	memcpy((uint8_t *)misc + 0x800 + RDNA4_MTLC_TABLE_SAMPLE_POSITIONS, sampleAt.locs, sizeof sampleAt.locs);
 	((uint32_t *)misc)[(0x400 + RDNA4_MTLC_TABLE_LAYER) / 4] = d->layer;
 	((uint32_t *)misc)[(0x400 + RDNA4_MTLC_TABLE_VIEWPORT) / 4] = d->viewportIndex;
 	misc[(0x400 + RDNA4_MTLC_TABLE_PATCHES) / 8] = d->patches;
@@ -17410,7 +17435,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		PUT(scale), PUT(offset), PUT(scale), PUT(offset);
 	}
 	for (uint32_t pixel = 0; logSamples == 3 && pixel < 4; pixel++)   // PA_SC_AA_SAMPLE_LOCS_PIXEL_*_1: samples 4-7, which the stream does not set
-		PUT(0xc0016900u), PUT(0x2ff + 4 * pixel), PUT(0x9773f95bu);
+		PUT(0xc0016900u), PUT(0x2ff + 4 * pixel), PUT(sampleAt.locs[1]);
 	PUT(0xc0046900u), PUT(0x105);   // CB_BLEND_RED .. ALPHA
 	for (int i = 0; i < 4; i++)
 		PUT(floatBits(d->blendColour[i]));
@@ -17707,6 +17732,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 			_runDepth = d->depthGpu;
 			_runStencil = d->stencilGpu;
 			_runDepthLevel = d->depthLevel;
+			memcpy(_runLocs, sampleAt.locs, sizeof _runLocs);
 		}
 		_overlapRun = YES;
 		if (d->indexGpu)
@@ -17858,6 +17884,10 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 // as a missing selector, it made no context: "invalid memory allocation", 2026-11-21).
 - (BOOL)supportsTextureSampleCount:(NSUInteger)count { return count == 1 || count == 2 || count == 4 || count == 8; }
 - (BOOL)supportsSampleCount:(NSUInteger)count { return [self supportsTextureSampleCount:count]; }
+// A render pass's setSamplePositions:count: (the render encoder reads them). The default ones are _MTLDevice's own answer, those of the draws
+// (pvdraw.hpp kDefaultSamples).
+- (BOOL)areProgrammableSamplePositionsSupported { return YES; }
+- (BOOL)supportsProgrammableSamplePositions { return YES; }
 
 // A texture over the caller's memory (Core Animation's tiled textures), as a buffer of it and a linear texture over that.
 - (id<MTLTexture>)newTiledTextureWithBytesNoCopy:(void *)bytes length:(NSUInteger)length descriptor:(MTLTextureDescriptor *)d
