@@ -89,6 +89,9 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **`all` and `any` of three-part vectors in kernels** (#158, by @shaderforge); a kernel with one was refused.
 - **Draws read what the shaders of earlier draws wrote** (#167, by @shaderforge). A buffer written by a fragment function and read by a draw
   behind a barrier or in the next pass had its old values. `test/fragment-write-probe.m`: 22 of 40 cases wrong before, 0 now.
+- **Vertex functions that only write buffers** (#164, by @shaderforge): pipelines with rasterization off or no fragment function, and passes
+  without attachments. A vertex function that takes a writable buffer but only reads it no longer costs its draws their overlap: 2000 of
+  them on an RX 9070 XT take 1.5 ms instead of 6.5.
 - **Fences and parallel render encoders** (#165, by @shaderforge). A pass that waits for a fence waits for all work before it.
 - **Function pointers in compute kernels** (#163, by @shaderforge): visible function tables and function handles. Not in render functions, not
   in argument buffers, and no intersection function tables.
