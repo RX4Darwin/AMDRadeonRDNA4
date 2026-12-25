@@ -215,6 +215,18 @@ int main() {
 			CHECK((t[1] >> 12 & 0x1f) == 0 && (t[3] >> 15 & 0x1f) == 0 && (t[3] >> 20 & 0x1f) == 3 && t[3] >> 28 == 9);
 		}
 	}
+	// sampleRegs: of Metal's default positions RADV's constants
+	{
+		static const int8_t two[2][2] = {{4, 4}, {-4, -4}}, four[4][2] = {{-2, -6}, {6, -2}, {-6, 2}, {2, 6}},
+		                    eight[8][2] = {{1, -3}, {-1, 3}, {5, 1}, {-3, -5}, {-5, 5}, {-7, -1}, {3, 7}, {7, -7}};
+		const SampleRegs made[3] = {sampleRegs(two, 2), sampleRegs(four, 4), sampleRegs(eight, 8)};
+		CHECK(!std::memcmp(made, kDefaultSamples + 1, sizeof made));
+		// moved: a corner (-8, -8) the farthest, the centre the nearest; of two as far the first
+		static const int8_t at[4][2] = {{-8, -8}, {7, 7}, {-1, 1}, {0, 0}}, same[2][2] = {{3, 0}, {0, -3}};
+		const SampleRegs moved = sampleRegs(at, 4), tie = sampleRegs(same, 2);
+		CHECK(moved.locs[0] == 0x001f7788u && !moved.locs[1] && moved.centroid == 0x01230123u && moved.maxDist == 8);
+		CHECK(tie.locs[0] == 0x0000d003u && tie.centroid == 0x10101010u && tie.maxDist == 3);
+	}
 	// linearImage: a 64x32 RGBA8 image at a 64-pixel pitch.
 	{
 		uint32_t t[8];

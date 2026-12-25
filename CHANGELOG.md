@@ -87,6 +87,22 @@ otherwise). The newest version is on top. How versions and branches work is in `
   indirect command buffers.
 - **GPU timestamps** (#160, by @shaderforge): counter sample buffers with the timestamp set, and `sampleTimestamps:gpuTimestamp:`.
 - **`all` and `any` of three-part vectors in kernels** (#158, by @shaderforge); a kernel with one was refused.
+- **Draws read what the shaders of earlier draws wrote** (#167, by @shaderforge). A buffer written by a fragment function and read by a draw
+  behind a barrier or in the next pass had its old values. `test/fragment-write-probe.m`: 22 of 40 cases wrong before, 0 now.
+- **Fences and parallel render encoders** (#165, by @shaderforge). A pass that waits for a fence waits for all work before it.
+- **Function pointers in compute kernels** (#163, by @shaderforge): visible function tables and function handles. Not in render functions, not
+  in argument buffers, and no intersection function tables.
+- **Programmable sample positions** (#168, by @shaderforge), for 2, 4 and 8 samples, on the card's 1/16 pixel grid.
+- **Automatic heaps hold their textures** (#173, by @shaderforge), so memory made aliasable is used again. They had memory of their own.
+- **The reflection of render pipelines is Metal's own** (#166, by @shaderforge), with struct types and argument buffers, and residency sets
+  keep what is in them for as long as the card may use it.
+- **Indirect dispatches no longer wait for the CPU** (#171, by @shaderforge). The card reads the counts itself, where work before may still
+  write them: 64 such dispatches in a row on an RX 9070 XT take 0.40 ms instead of 1.25. `RDNA4_CARDARGS=0`: as before.
+- **Remainders of `bfloat` and `half` values are right** (#169, by @shaderforge), and `tanpi`, `nextafter`, `rotate`, `mul24`, the packing
+  functions and others work. MLX and PyTorch use them; 57 of PyTorch's 63 `igamma` and `poisson` kernels translate now, which never ended before.
+- **Kernels write array and 3D textures with `ushort` coordinates** (#170, by @shaderforge), and negative `short` values keep their sign.
+- **Four wrong values in draws** (#172, by @shaderforge): `[[position]].w` is 1 / w, `[[position]].z` is right without a depth texture, instance
+  step rates above 1 count from the base instance, and a pass's end timestamp is taken after its draws.
 - **Mipmaps are made on the card for every format, as Apple's drivers make them.** Only the formats of four bytes a pixel were, and those
   as if each held four 8-bit channels. Now each level is a linear sample of the one before: sRGB colours average in linear light, textures
   of odd sizes no longer drop their last row and column, and arrays and cubes have their levels made on the card too. 2048x2048 on an

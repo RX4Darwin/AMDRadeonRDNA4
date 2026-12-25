@@ -416,8 +416,9 @@ static void passCase(NSString *name, MTLPixelFormat format, Kind depth, NSUInteg
 }
 
 // A depth texture and a stencil texture of their own in one pass, each level 1 of a chain or the only level: 12 rectangles in two passes, the
-// rest loaded or cleared; the other levels stay. `wider`: the stencil texture is that much wider than the depth.
-static void pairCase(NSString *name, MTLPixelFormat format, Kind depth, NSUInteger depthLevels, NSUInteger stencilLevels, BOOL clear, NSUInteger wider) {
+// rest loaded or cleared; the other levels stay. `wider`: the stencil texture is that much wider than the depth. `parallel`: by the two
+// encoders of a parallel one, in turns.
+static void pairCase(NSString *name, MTLPixelFormat format, Kind depth, NSUInteger depthLevels, NSUInteger stencilLevels, BOOL clear, NSUInteger wider, BOOL parallel) {
 	enum { W = 150, H = 100 };
 	const NSUInteger zl = depthLevels > 1, sl = stencilLevels > 1, sw = W + wider;
 	NSString *why = nil;
@@ -431,25 +432,31 @@ static void pairCase(NSString *name, MTLPixelFormat format, Kind depth, NSUInteg
 		dd.frontFaceStencil.depthStencilPassOperation = MTLStencilOperationReplace;
 		dd.backFaceStencil = dd.frontFaceStencil;
 		id<MTLCommandBuffer> cb = [gQueue commandBuffer];
+		id<MTLParallelRenderCommandEncoder> both = nil;
 		for (NSUInteger pass = 0; pass < 2; pass++) {
 			MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
 			rp.depthAttachment.texture = z, rp.depthAttachment.level = zl, rp.depthAttachment.storeAction = MTLStoreActionStore;
 			rp.stencilAttachment.texture = s, rp.stencilAttachment.level = sl, rp.stencilAttachment.storeAction = MTLStoreActionStore;
 			rp.depthAttachment.loadAction = rp.stencilAttachment.loadAction = clear && !pass ? MTLLoadActionClear : MTLLoadActionLoad;
 			rp.depthAttachment.clearDepth = 0.75, rp.stencilAttachment.clearStencil = 9;
-			id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
-			[e setRenderPipelineState:p];
-			[e setDepthStencilState:[gDevice newDepthStencilStateWithDescriptor:dd]];
+			both = parallel ? [cb parallelRenderCommandEncoderWithDescriptor:rp] : nil;
+			NSArray<id<MTLRenderCommandEncoder>> *parts = both ? @[ [both renderCommandEncoder], [both renderCommandEncoder] ] : @[ [cb renderCommandEncoderWithDescriptor:rp] ];
+			for (id<MTLRenderCommandEncoder> e in parts) {
+				[e setRenderPipelineState:p];
+				[e setDepthStencilState:[gDevice newDepthStencilStateWithDescriptor:dd]];
+			}
 			for (NSUInteger i = pass * 6; i < pass * 6 + 6; i++) {
+				id<MTLRenderCommandEncoder> e = parts[i % parts.count];
 				const float at = (float)(i + 1) / 16;
 				[e setScissorRect:(MTLScissorRect){ i * 12, i * 7, 12, 7 }];
 				[e setVertexBytes:&at length:4 atIndex:0];
 				[e setStencilReferenceValue:(uint32_t)(20 + i)];
 				[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3];
 			}
-			[e endEncoding];
+			[parts makeObjectsPerformSelector:@selector(endEncoding)];
+			[both endEncoding];
 		}
-		why = say(finish(cb));
+		why = parallel && !both ? @"no parallel encoder" : say(finish(cb));
 	}
 	int (^drawn)(NSUInteger, NSUInteger) = ^(NSUInteger x, NSUInteger y) { return x < 144 && x / 12 == y / 7 ? (int)(x / 12) : -1; };
 	why = why ?: check(z, depth, zl, 0, (Area){ 0, 0, W, H }, NO, ^uint32_t(NSUInteger x, NSUInteger y) {
@@ -471,11 +478,11 @@ static void pairCase(NSString *name, MTLPixelFormat format, Kind depth, NSUInteg
 	for (NSUInteger l = 0; l < stencilLevels; l++)
 		if (l != sl)
 			why = why ?: check(s, S8, l, 0, levelArea(sw << sl, H << sl, l), NO, ^(NSUInteger x, NSUInteger y) { return texelAt(S8, x, y, 100 + l); });
-	result([NSString stringWithFormat:@"%@, %@", name, clear ? @"cleared" : @"loaded"], !why, why);
+	result([NSString stringWithFormat:@"%@, %@%@", name, clear ? @"cleared" : @"loaded", parallel ? @", parallel" : @""], !why, why);
 }
 
 // The same in one layered pass: slices 1 and 2 of three, the second layer's depths an eighth farther; slice 0 and the other levels stay
-static void layersCase(NSString *name, NSUInteger depthLevels, NSUInteger stencilLevels, BOOL clear) {
+static void layersCase(NSString *name, NSUInteger depthLevels, NSUInteger stencilLevels, BOOL clear, BOOL parallel) {
 	enum { W = 150, H = 100 };
 	const NSUInteger zl = depthLevels > 1, sl = stencilLevels > 1;
 	NSString *why = nil;
@@ -495,18 +502,23 @@ static void layersCase(NSString *name, NSUInteger depthLevels, NSUInteger stenci
 		rp.depthAttachment.loadAction = rp.stencilAttachment.loadAction = clear ? MTLLoadActionClear : MTLLoadActionLoad;
 		rp.depthAttachment.clearDepth = 0.75, rp.stencilAttachment.clearStencil = 9;
 		id<MTLCommandBuffer> cb = [gQueue commandBuffer];
-		id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rp];
-		[e setRenderPipelineState:p];
-		[e setDepthStencilState:[gDevice newDepthStencilStateWithDescriptor:dd]];
+		id<MTLParallelRenderCommandEncoder> both = parallel ? [cb parallelRenderCommandEncoderWithDescriptor:rp] : nil;
+		NSArray<id<MTLRenderCommandEncoder>> *parts = both ? @[ [both renderCommandEncoder], [both renderCommandEncoder] ] : @[ [cb renderCommandEncoderWithDescriptor:rp] ];
+		for (id<MTLRenderCommandEncoder> e in parts) {
+			[e setRenderPipelineState:p];
+			[e setDepthStencilState:[gDevice newDepthStencilStateWithDescriptor:dd]];
+		}
 		for (NSUInteger i = 0; i < 12; i++) {
+			id<MTLRenderCommandEncoder> e = parts[i % parts.count];
 			const float at = (float)(i + 1) / 16;
 			[e setScissorRect:(MTLScissorRect){ i * 12, i * 7, 12, 7 }];
 			[e setVertexBytes:&at length:4 atIndex:0];
 			[e setStencilReferenceValue:(uint32_t)(20 + i)];
 			[e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3 instanceCount:2];
 		}
-		[e endEncoding];
-		why = say(finish(cb));
+		[parts makeObjectsPerformSelector:@selector(endEncoding)];
+		[both endEncoding];
+		why = parallel && !both ? @"no parallel encoder" : say(finish(cb));
 	}
 	int (^drawn)(NSUInteger, NSUInteger) = ^(NSUInteger x, NSUInteger y) { return x < 144 && x / 12 == y / 7 ? (int)(x / 12) : -1; };
 	for (NSUInteger slice = 0; slice < 3; slice++) {
@@ -526,7 +538,7 @@ static void layersCase(NSString *name, NSUInteger depthLevels, NSUInteger stenci
 				return i >= 0 ? 20 + i : slice && l == sl && clear ? 9 : texelAt(S8, x, y, 100 + slice * 16 + l);
 			});
 	}
-	result([NSString stringWithFormat:@"%@, two layers, %@", name, clear ? @"cleared" : @"loaded"], !why, why);
+	result([NSString stringWithFormat:@"%@, two layers, %@%@", name, clear ? @"cleared" : @"loaded", parallel ? @", parallel" : @""], !why, why);
 }
 
 // Depths and stencils a blit wrote, tested by the depth block: white where 0.5 is nearer and the stencil is 128 or more
@@ -662,16 +674,19 @@ int main(void) {
 		passCase(@"Depth24Unorm_Stencil8", MTLPixelFormatDepth24Unorm_Stencil8, D24, 9, NO);
 		passCase(@"X32_Stencil8 view as the attachment", MTLPixelFormatDepth32Float_Stencil8, D32, 9, YES);
 		for (int clear = 0; clear < 2; clear++) {
-			pairCase(@"level 1 of 3 of a depth, a stencil of one level", MTLPixelFormatDepth32Float, D32, 3, 1, clear, 0);
-			pairCase(@"a depth of one level, level 1 of 3 of a stencil", MTLPixelFormatDepth32Float, D32, 1, 3, clear, 0);
-			pairCase(@"levels of a chain of 3 and one of 9", MTLPixelFormatDepth32Float, D32, 3, 9, clear, 0);
-			pairCase(@"a stencil 10 texels wider than the depth", MTLPixelFormatDepth32Float, D32, 1, 1, clear, 10);
-			layersCase(@"level 1 of 3 of a depth and of a stencil", 3, 3, clear);
-			layersCase(@"level 1 of 3 of a depth, a stencil of one level", 3, 1, clear);
-			layersCase(@"a depth of one level, level 1 of 3 of a stencil", 1, 3, clear);
+			pairCase(@"level 1 of 3 of a depth, a stencil of one level", MTLPixelFormatDepth32Float, D32, 3, 1, clear, 0, NO);
+			pairCase(@"a depth of one level, level 1 of 3 of a stencil", MTLPixelFormatDepth32Float, D32, 1, 3, clear, 0, NO);
+			pairCase(@"levels of a chain of 3 and one of 9", MTLPixelFormatDepth32Float, D32, 3, 9, clear, 0, NO);
+			pairCase(@"a stencil 10 texels wider than the depth", MTLPixelFormatDepth32Float, D32, 1, 1, clear, 10, NO);
+			layersCase(@"level 1 of 3 of a depth and of a stencil", 3, 3, clear, NO);
+			layersCase(@"level 1 of 3 of a depth, a stencil of one level", 3, 1, clear, NO);
+			layersCase(@"a depth of one level, level 1 of 3 of a stencil", 1, 3, clear, NO);
+			pairCase(@"level 1 of 3 of a depth, a stencil of one level", MTLPixelFormatDepth32Float, D32, 3, 1, clear, 0, YES);
+			pairCase(@"levels of a chain of 3 and one of 9", MTLPixelFormatDepth32Float, D32, 3, 9, clear, 0, YES);
+			layersCase(@"level 1 of 3 of a depth, a stencil of one level", 3, 1, clear, YES);
 		}
-		pairCase(@"level 1 of 3 of a Depth16Unorm, a stencil of one level", MTLPixelFormatDepth16Unorm, D16, 3, 1, NO, 0);
-		pairCase(@"a Depth32Float_Stencil8's depth, another's stencil", MTLPixelFormatDepth32Float_Stencil8, D32, 3, 1, NO, 0);
+		pairCase(@"level 1 of 3 of a Depth16Unorm, a stencil of one level", MTLPixelFormatDepth16Unorm, D16, 3, 1, NO, 0, NO);
+		pairCase(@"a Depth32Float_Stencil8's depth, another's stencil", MTLPixelFormatDepth32Float_Stencil8, D32, 3, 1, NO, 0, NO);
 		stencilViewCase(@"X32_Stencil8 view read by a kernel", MTLPixelFormatDepth32Float_Stencil8, MTLPixelFormatX32_Stencil8);
 		stencilViewCase(@"X24_Stencil8 view read by a kernel", MTLPixelFormatDepth24Unorm_Stencil8, MTLPixelFormatX24_Stencil8);
 		stencilViewCase(@"Stencil8 read by a kernel", MTLPixelFormatStencil8, MTLPixelFormatStencil8);
