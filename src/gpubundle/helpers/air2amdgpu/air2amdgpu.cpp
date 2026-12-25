@@ -4200,7 +4200,7 @@ static std::string lowerInterpolants(Module &m, Function *&air, ArrayRef<unsigne
 // u32 SPI_PS_INPUT_ENA, u32 SPI_PS_INPUT_ADDR, u32 attributes (bits 0-15 the values between the stages; bit 16 its textures' levels read
 // (RDNA4_MTLC_LEVEL_FIRST); bit 17 it writes a buffer/texture or reads colour attachment 0 (framebuffer fetch); bit 18 dual-source blending (the colour and [[color(0), index(1)]] to the dual-source targets); bit 19 the depth
 // exported (MRTZ, 32_R); bits 20-27 the colour attachments
-// written when several, chosen by the host, or a vertex function's number of clip distances (bits 20-23); bits 28-30 the one attachment other than 0 written; bit 31: a fragment shader without a colour)}, then the code
+// written when several, chosen by the host, or a vertex function's number of clip distances (bits 20-23) and whether it reads an attribute past 15 (bit 24); bits 28-30 the one attachment other than 0 written; bit 31: a fragment shader without a colour)}, then the code
 // (relocation-free, the entry at its start), then per attribute
 // {u32 hash of its AIR name (FNV-1a), u32 flags: bit 0 flat, bit 1 the point's coordinate (no name), bit 2 the primitive's id}: the vertex function's outputs in ring-slot order, the fragment function's
 // inputs in hardware-input order; the host matches them by name (SPI_PS_INPUT_CNTL_n). Then {"TXRD", u32 bit n: texture n is used}, and for a
@@ -4253,6 +4253,8 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		patch = nullptr;
 	if (patch && !samples)
 		return "tessellation is not supported here";
+	const int attributes = samples ? RDNA4_MTLC_ATTRIBUTES : RDNA4_MTLC_MAX_ATTRIBUTES;
+	bool highAttributes = false;   // it reads one of 16-30 (RDNA4_MTLC_TABLE_ATTRIBUTES_HIGH)
 	const MDNode *controlPoints = nullptr;   // its patch_control_point input: the function that reads one, and what of it
 	bool perSample = false;      // fragment: [[sample_id]] or a value at the sample: run once a sample (record "PSFL")
 	uint32_t texturesRead = 0;   // bit n: texture n is an argument the shader uses (the blob's "TXRD" record)
@@ -4280,9 +4282,10 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			for (unsigned k = 2; k + 1 < a->getNumOperands(); k++)
 				if (mdString(a, k) == "air.location_index")
 					location = static_cast<int>(mdInt(a, k + 1));
-			if (location < 0 || location >= static_cast<int>(RDNA4_MTLC_MAX_ATTRIBUTES))
-				return "vertex input " + std::to_string(index) + ": only attributes 0-15 so far";
+			if (location < 0 || location >= attributes)
+				return "vertex input " + std::to_string(index) + ": only attributes 0-" + std::to_string(attributes - 1) + " so far";
 			from[index] = 500 + location;
+			highAttributes |= location >= 16;
 		}
 		else if (vertex && kind == "air.instance_id")
 			from[index] = 1;
@@ -4586,7 +4589,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 				const bool shapeOk = (seen == 15 && terms.size() == 4 && (attrComps == 3 || attrComps == 4)) ||
 				                     (seen == 11 && terms.size() == 3 && attrComps == 2);
 				const int b = buf ? from[buf->getArgNo()] : -1, v = attr ? from[attr->getArgNo()] : -1;
-				if (shapeOk && matched == terms.size() && b >= 100 && b < 100 + static_cast<int>(RDNA4_MTLC_MAX_BUFFERS) && v >= 500 && v < 516)
+				if (shapeOk && matched == terms.size() && b >= 100 && b < 100 + static_cast<int>(RDNA4_MTLC_MAX_BUFFERS) && v >= 500 && v < 500 + attributes)
 					posm[0] = 0x4d534f50 /* "POSM" */, posm[1] = static_cast<uint32_t>(v - 500), posm[2] = static_cast<uint32_t>(b - 100);
 				break;
 			}
@@ -4747,7 +4750,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	// read from the dword holding it (offsets and strides are multiples of 4); components past the format's are (0, 0, 0, 1).
 	// Of a tessellated patch: step 3 by the patch, 4 by the control point `point`.
 	auto attribute = [&](unsigned location, Value *vid, Value *instance, Type *t, Value *point = nullptr) -> Value * {
-		Value *at = b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(RDNA4_MTLC_TABLE_ATTRIBUTES + 16 * location)), PointerType::get(ctx, 4));
+		Value *at = b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(RDNA4_MTLC_ATTRIBUTE_AT(location))), PointerType::get(ctx, 4));
 		Value *rec = b.CreateAlignedLoad(FixedVectorType::get(i32, 4), at, Align(16));
 		Value *offset = b.CreateExtractElement(rec, uint64_t(0)), *stride = b.CreateExtractElement(rec, 1), *info = b.CreateExtractElement(rec, 2);
 		Value *rate = b.CreateExtractElement(rec, 3);
@@ -4885,8 +4888,9 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		for (unsigned k = 0; k < (members ? members->getNumElements() : 1); k++) {
 			const auto *member = 3 + k < controlPoints->getNumOperands() ? dyn_cast<MDNode>(controlPoints->getOperand(3 + k)) : nullptr;
 			const int64_t location = member && member->getNumOperands() > 1 && mdString(member, 0) == "air.location_index" ? mdInt(member, 1) : -1;
-			if (location < 0 || location >= static_cast<int64_t>(RDNA4_MTLC_MAX_ATTRIBUTES))
-				return "a control point's member " + std::to_string(k) + ": only attributes 0-15 so far";
+			if (location < 0 || location >= attributes)
+				return "a control point's member " + std::to_string(k) + ": only attributes 0-" + std::to_string(attributes - 1) + " so far";
+			highAttributes |= location >= 16;
 			Value *v = attribute(static_cast<unsigned>(location), b.getInt32(0), b.getInt32(0), members ? members->getElementType(k) : read->getReturnType(), n);
 			all = members ? b.CreateInsertValue(all, v, k) : v;
 		}
@@ -5305,7 +5309,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	if (f->hasFnAttribute("rdna4-levels") && (texturesRead & RDNA4_MTLC_TXRD_HANDLES))
 		return "explicit LODs with textures through handles: their levels have no T#s";
 	const uint32_t head[8] = {0x58464752 /* "RGFX" */, vertex ? 1u : 2u, static_cast<uint32_t>(code.size()), regs[0], regs[1], regs[2], regs[3],
-	                          static_cast<uint32_t>(vars.size()) | writes << 20 | (attachment > 0 ? static_cast<uint32_t>(attachment) << 28 : 0) |
+	                          static_cast<uint32_t>(vars.size()) | (highAttributes ? 1u << 24 : 0) | writes << 20 | (attachment > 0 ? static_cast<uint32_t>(attachment) << 28 : 0) |
 	                          (noColour ? 1u << 31 : 0) | (f->hasFnAttribute("rdna4-levels") ? 1u << 16 : 0) | (dualMember >= 0 || layerMember >= 0 ? 1u << 18 : 0) |
 	                          (viewportMember >= 0 ? 1u << 29 : 0) | (pointSizeMember >= 0 ? 1u << 30 : 0) | clipDistances << 20 | (depthMember >= 0 ? 1u << 19 : 0) |
 	                          ((vertex ? writesThroughPointer : written != 0) || writesTexture || readsFramebuffer || ordered ? 1u << 17 : 0)};
