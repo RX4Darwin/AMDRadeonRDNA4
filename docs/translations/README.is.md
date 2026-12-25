@@ -133,8 +133,8 @@ og hjálparforrit þýðir þá yfir í gfx1201 (`tools/metal/m3/air2amdgpu.cpp`
 - **Geislarakning**: hröðunarformgerðir (acceleration structures, bæði fyrir frumform og tilvik) og geislafyrirspurnir (ray
   queries) í shaderum — geislaraktir skuggar MetalQuake.
 - Þrívíddarleikir: MetalQuake með HDR á 4K-skjá á um 150 römmum á sekúndu.
-- Mesh- og object-skyggingarforrit, indirect command buffers sem örgjörvinn kóðar, occlusion queries, raster order groups,
-  placement heaps, BC-þjappaðar áferðir og tímastimplar GPU.
+- Mesh- og object-skyggingarforrit, indirect command buffers (kóðaðir af örgjörvanum eða skyggingarforriti), occlusion
+  queries, raster order groups, placement heaps, BC-þjappaðar áferðir og tímastimplar GPU.
 - WebGL í Safari og Chrome (GPU-ferli Safari í sandkassa fær að hlaða knippið (bundle) inn þökk sé `rdna4-webkitgpu`, sem er
   sjálfgefið á).
 - `tools/metal/m1/mtlprobe.m` prófar þetta (`mtlprobe all`).
@@ -574,9 +574,9 @@ Hvað hver mappa og hver frumkóðaskrá er: [docs/index.md](../index.md). Hönn
 
 ### Grafík, reiknivinnsla og myndskeið
 
-- Metal hefur enga tessellation. Einnig er hafnað: skipunum sem skyggingarforrit kóðar í indirect command buffer, afritun á
-  multisampled dýpt og vertex amplification í mesh-skyggingarforritum. Með object-skyggingarforriti eða óbeinu grid lætur
-  hver mesh-teikning örgjörvann bíða eftir kortinu.
+- Metal hefur enga tessellation. Einnig er hafnað: afritun á multisampled dýpt og vertex amplification í
+  mesh-skyggingarforritum. Með object-skyggingarforriti eða óbeinu grid lætur hver mesh-teikning örgjörvann bíða eftir
+  kortinu. Það gerir líka keyrsla skipana sem skyggingarforrit kóðaði, einu sinni í hvert skipti.
 - Í hálfsýndarhamnum (`rdna4-accel=0 rdna4-pvgpu=1`) er engin geislarakning, og þar eru engin Metal heaps, argument buffers eða
   indirect command buffers, og mest 16 áferðir á hvert stig, svo WebGL Chrome keyrir ekki. Innfæddi rekillinn (sjálfgefinn) hefur
   allt þetta.

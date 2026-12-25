@@ -4921,6 +4921,106 @@ static bool knownGemm(Module &m, Function *air, StringRef name, const MDNode *ar
 
 // The kernel `fname` of `input` (AIR bitcode, or a metallib holding it, or a container of linked functions) as a code object; the reason
 // when it cannot be translated.
+// Commands encoded by a shader (metal_command_buffer): stores into the command's record (RDNA4_MTLC_ICB_*), which the host replays. Done first,
+// so that everything after sees plain memory accesses through the command_buffer handle. A command belongs to one thread at a time (Metal's
+// rule), so the masks are read and written back. Returns what is wrong with a call, empty: nothing.
+static std::string lowerIndirectCommands(Module &m) {
+	std::vector<CallInst *> calls;
+	for (Function &f : m)
+		if (f.getName().starts_with("air.") && (f.getName().contains("_render_command") || f.getName().contains("_compute_command") ||
+		                                        f.getName().starts_with("air.get_size_command_buffer")))
+			for (User *u : f.users())
+				if (auto *c = dyn_cast<CallInst>(u); c && c->getCalledFunction() == &f)
+					calls.push_back(c);
+	for (CallInst *c : calls) {
+		StringRef name = c->getCalledFunction()->getName().drop_front(4);
+		name = name.substr(0, name.find('.'));
+		IRBuilder<> b(c);
+		Type *const u32 = b.getInt32Ty(), *const u64 = b.getInt64Ty();
+		if (name == "get_size_command_buffer") {
+			c->replaceAllUsesWith(b.CreateZExtOrTrunc(b.CreateAlignedLoad(u32, c->getArgOperand(0), Align(4)), c->getType()));
+			c->eraseFromParent();
+			continue;
+		}
+		if (!name.consume_back("_render_command"))
+			name.consume_back("_compute_command");
+		auto arg = [&](unsigned i) { return c->getArgOperand(i); };
+		auto record = [&](unsigned i) {
+			Value *at = b.CreateAdd(b.CreateMul(b.CreateZExt(arg(i + 1), u64), b.getInt64(RDNA4_MTLC_ICB_RECORD)), b.getInt64(RDNA4_MTLC_ICB_HEADER));
+			return b.CreateGEP(b.getInt8Ty(), arg(i), at);
+		};
+		Value *const r = record(0);
+		auto word = [&](unsigned i) { return b.CreateConstGEP1_64(u32, r, i); };
+		auto put = [&](unsigned i, Value *v) {   // u32, a float, or a pointer's 64 bits
+			if (v->getType()->isPointerTy())
+				v = b.CreatePtrToInt(v, u64);
+			b.CreateAlignedStore(v, word(i), Align(v->getType()->getScalarSizeInBits() / 8));
+		};
+		auto put3 = [&](unsigned i, Value *v) {
+			for (unsigned k = 0; k < 3; k++)
+				put(i + k, b.CreateExtractElement(v, k));
+		};
+		auto mark = [&](unsigned i, Value *bit) {
+			b.CreateAlignedStore(b.CreateOr(b.CreateAlignedLoad(u32, word(i), Align(4)), b.CreateShl(b.getInt32(1), bit)), word(i), Align(4));
+		};
+		auto element = [&](unsigned i, Value *index, unsigned words) { return b.CreateGEP(u32, word(i), b.CreateZExt(b.CreateMul(index, b.getInt32(words)), u64)); };
+		auto bind = [&](unsigned table, Value *pointer, Value *index, Value *stride) {
+			index = b.CreateBinaryIntrinsic(Intrinsic::umin, index, b.getInt32(30));
+			b.CreateAlignedStore(b.CreatePtrToInt(pointer, u64), element(RDNA4_MTLC_ICB_BUFFERS + 62 * table, index, 2), Align(8));
+			if (stride)
+				b.CreateAlignedStore(b.CreateTrunc(stride, u32), element(RDNA4_MTLC_ICB_STRIDES, index, 1), Align(4));
+			mark(RDNA4_MTLC_ICB_SET + table, index);
+		};
+		static const std::map<std::string, unsigned> states = {{"set_cull_mode", RDNA4_MTLC_ICB_CULL}, {"set_front_facing_winding", RDNA4_MTLC_ICB_WINDING},
+			{"set_depth_clip_mode", RDNA4_MTLC_ICB_CLIP}, {"set_triangle_fill_mode", RDNA4_MTLC_ICB_FILL}, {"set_depth_bias", RDNA4_MTLC_ICB_BIAS}};
+		if (name == "reset") {
+			b.CreateMemSet(r, b.getInt8(0), 4 * RDNA4_MTLC_ICB_CLEARED, Align(8));
+		} else if (name == "copy") {
+			b.CreateMemCpy(r, Align(8), record(2), Align(8), RDNA4_MTLC_ICB_RECORD);
+		} else if (name == "set_pipeline_state") {
+			put(RDNA4_MTLC_ICB_PIPELINE, arg(2));
+		} else if (name == "set_depth_stencil_state") {
+			put(RDNA4_MTLC_ICB_DEPTH_STATE, arg(2));
+		} else if (auto s = states.find(name.str()); s != states.end()) {
+			for (unsigned i = 2; i < c->arg_size(); i++)
+				put(s->second + i - 2, arg(i));
+			mark(RDNA4_MTLC_ICB_OWN, b.getInt32(s->second - RDNA4_MTLC_ICB_CULL));
+		} else if (name == "set_vertex_buffer" || name == "set_kernel_buffer") {
+			bind(0, arg(2), arg(c->arg_size() - 1), c->arg_size() > 4 ? arg(3) : b.getInt64(~0ull));
+		} else if (name == "set_fragment_buffer") {
+			bind(1, arg(2), arg(3), nullptr);
+		} else if (name == "set_threadgroup_memory_length") {
+			Value *index = b.CreateBinaryIntrinsic(Intrinsic::umin, arg(3), b.getInt32(15));
+			b.CreateAlignedStore(arg(2), element(RDNA4_MTLC_ICB_MEMORY, index, 1), Align(4));
+			mark(RDNA4_MTLC_ICB_SET + 2, index);
+		} else if (name == "draw_primitives") {   // type, first vertex, vertices, instances, base instance
+			const unsigned to[] = {RDNA4_MTLC_ICB_TYPE, RDNA4_MTLC_ICB_START, RDNA4_MTLC_ICB_COUNT, RDNA4_MTLC_ICB_INSTANCES, RDNA4_MTLC_ICB_BASE_INSTANCE};
+			for (unsigned i = 0; i < 5; i++)
+				put(to[i], arg(2 + i));
+			put(RDNA4_MTLC_ICB_KIND, b.getInt32(RDNA4_MTLC_ICB_DRAW));
+		} else if (name == "draw_indexed_primitives") {   // type, indices, their address, instances, base vertex, base instance
+			const unsigned to[] = {RDNA4_MTLC_ICB_TYPE, RDNA4_MTLC_ICB_COUNT, RDNA4_MTLC_ICB_INDICES, RDNA4_MTLC_ICB_INSTANCES, RDNA4_MTLC_ICB_START,
+			                       RDNA4_MTLC_ICB_BASE_INSTANCE};
+			for (unsigned i = 0; i < 6; i++)
+				put(to[i], arg(2 + i));
+			put(RDNA4_MTLC_ICB_INDEX_BYTES, b.getInt32(c->getCalledFunction()->getName().ends_with("i16") ? 2 : 4));
+			put(RDNA4_MTLC_ICB_KIND, b.getInt32(RDNA4_MTLC_ICB_DRAW_INDEXED));
+		} else if (name == "concurrent_dispatch_threadgroups" || name == "concurrent_dispatch_threads") {
+			put3(RDNA4_MTLC_ICB_GRID, arg(2));
+			put3(RDNA4_MTLC_ICB_GROUP, arg(3));
+			put(RDNA4_MTLC_ICB_KIND, b.getInt32(name.ends_with("threads") ? RDNA4_MTLC_ICB_THREADS : RDNA4_MTLC_ICB_GROUPS));
+		} else if (name == "set_barrier" || name == "clear_barrier") {
+			put(RDNA4_MTLC_ICB_BARRIER, b.getInt32(name == "set_barrier"));
+		} else if (name.starts_with("draw_")) {   // patches, a mesh stage: refused when it is executed, as the CPU's
+			put(RDNA4_MTLC_ICB_KIND, b.getInt32(RDNA4_MTLC_ICB_REFUSED));
+		} else if (!name.starts_with("set_")) {   // (else set for those, or for kernels no pipeline here is made from: [[stage_in]], imageblocks)
+			return c->getCalledFunction()->getName().str() + " is not supported yet";
+		}
+		c->eraseFromParent();
+	}
+	return "";
+}
+
 static std::string translate(StringRef input, StringRef requested, Kernel &out) {
 	const bool drawsMesh = requested.consume_back(kMeshVertex);   // the vertex function that draws what this mesh function makes
 	std::vector<LinkEntry> linkedFns;
@@ -4941,6 +5041,8 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 	if (!m)
 		return "cannot read the AIR: " + diag.getMessage().str();
 	if (const std::string why = linkFunctions(*m, linkedFns, fname); !why.empty())
+		return why;
+	if (const std::string why = lowerIndirectCommands(*m); !why.empty())
 		return why;
 	Function *air = m->getFunction(fname);
 	for (const char *list : {"air.vertex", "air.fragment"})

@@ -80,6 +80,39 @@ enum { kMtlcNext = 0, kMtlcDeliver = 1 };
 /* The vertex stage's u32 viewport + 1 of a draw run once for each viewport of setViewports:count: (its RGFX header's bit 29: the shader writes
  * [[viewport_array_index]]): as the layer, a primitive of another viewport is put outside the view; 0 draws them all. 0xd10 of the state page. */
 #define RDNA4_MTLC_TABLE_VIEWPORT (0xd10u - 0x400u)
+/* An indirect command buffer that shaders encode into (Metal's command_buffer): its handle is the address of a header, the u32 count of its
+ * commands first, and a record a command after it. A command's record, as u32 (the 64-bit ones two of them): what a shader or the CPU has
+ * set of it, everything else 0. Reset clears the first RDNA4_MTLC_ICB_CLEARED, the masks of what is set past them included. */
+enum {
+	RDNA4_MTLC_ICB_HEADER = 64,   /* bytes */
+	RDNA4_MTLC_ICB_RECORD = 832,  /* bytes */
+	RDNA4_MTLC_ICB_KIND = 0,      /* 0 nothing to run, else RDNA4_MTLC_ICB_DRAW.. */
+	RDNA4_MTLC_ICB_TYPE,          /* Metal's primitive type */
+	RDNA4_MTLC_ICB_COUNT,         /* vertices or indices */
+	RDNA4_MTLC_ICB_START,         /* the first vertex, or the base vertex */
+	RDNA4_MTLC_ICB_INSTANCES,
+	RDNA4_MTLC_ICB_BASE_INSTANCE,
+	RDNA4_MTLC_ICB_INDEX_BYTES,
+	RDNA4_MTLC_ICB_BARRIER,
+	RDNA4_MTLC_ICB_INDICES = 8,   /* 64-bit: their address */
+	RDNA4_MTLC_ICB_PIPELINE = 10, /* 64-bit: its gpuResourceID */
+	RDNA4_MTLC_ICB_GRID = 12,     /* 3: threadgroups or threads */
+	RDNA4_MTLC_ICB_GROUP = 15,    /* 3: threads a threadgroup */
+	RDNA4_MTLC_ICB_OWN = 18,      /* bit n: the state at RDNA4_MTLC_ICB_CULL + n is the command's own */
+	RDNA4_MTLC_ICB_DEPTH_STATE = 20, /* 64-bit: its gpuResourceID, 0 the encoder's */
+	RDNA4_MTLC_ICB_CULL = 22,
+	RDNA4_MTLC_ICB_WINDING,
+	RDNA4_MTLC_ICB_CLIP,
+	RDNA4_MTLC_ICB_FILL,
+	RDNA4_MTLC_ICB_BIAS,          /* 3 floats: bias, slope scale, clamp */
+	RDNA4_MTLC_ICB_SET = 29,      /* 3 masks: the vertex or kernel buffers, the fragment buffers, the threadgroup memory below */
+	RDNA4_MTLC_ICB_CLEARED = 32,
+	RDNA4_MTLC_ICB_BUFFERS = 32,  /* 2 x 31, 64-bit: addresses, the vertex (or kernel) stage's then the fragment's */
+	RDNA4_MTLC_ICB_STRIDES = 156, /* 31: the vertex buffers', ~0 the pipeline's */
+	RDNA4_MTLC_ICB_MEMORY = 187,  /* 16: threadgroup memory lengths */
+	RDNA4_MTLC_ICB_DRAW = 1, RDNA4_MTLC_ICB_DRAW_INDEXED, RDNA4_MTLC_ICB_GROUPS, RDNA4_MTLC_ICB_THREADS,
+	RDNA4_MTLC_ICB_REFUSED        /* patches or a mesh stage */
+};
 /* A literal in a fragment shader's code for the host to patch: with bit n set, colour export n goes out as four halves (FP16_ABGR); as it
  * is, every one as four floats (32_ABGR) */
 #define RDNA4_MTLC_HALF_EXPORTS 0xc01a0100u

@@ -29,6 +29,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Multisampled depth and stencil are resolved.** The driver told programs it could and then left the texture they asked for empty, with no
   error. Every filter works (the first sample, the nearest, the farthest; a stencil by its depth's sample), into any level and slice.
   `test/depth-resolve-probe.m`: 0 of 108 cases wrong (108 before).
+- **Shaders can encode indirect command buffers.** A renderer that picks its draws on the card (`render_command` and `compute_command` in a
+  kernel) got no pipeline for that kernel. Draws, indexed draws and dispatches now work, with pipelines, buffers, threadgroup memory and, on
+  macOS 26, state of their own, over what the CPU encoded or on their own, and reset, copied and executed in the same command buffer. The CPU
+  waits for the card once an execute and then submits the draws, 16384 of them in 31 ms (15 encoded by the CPU as plain draws). Patches and
+  mesh draws stay refused, and visibility results do not count these draws. `test/shader-icb-probe.m`: 0 of 1651 cases wrong.
 - **Textures can be placed in heaps.** A program that lays out its own memory in a placement heap got no texture there, only buffers. Every
   kind works now (render targets, mip levels, arrays, cubes, volumes, BC, depth, multisampled), in private and shared heaps, and textures that
   overlap share their memory. `heapTextureSizeAndAlignWithDescriptor:` gives the exact size; it was a guess, too small for some.
@@ -49,7 +54,7 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Apps' private textures with mip levels are in the card's memory.** Only those that shaders write, arrays, 3D and BC ones were; the
   others, a game's ordinary textures, were read over PCIe. Making the mip levels of a 2048x2048 one is 15 times faster.
 - **Indirect command buffers** (#154, by @shaderforge): draws and dispatches encoded by the CPU, with the range read from a buffer the card
-  may write. Commands encoded by a shader are still refused.
+  may write (by a shader: above).
 - **3D textures with mip levels** (#155, by @shaderforge), planes of a 3D texture as render targets, and BC textures viewed as RG32Uint or
   RGBA16Uint, a texel a block.
 - **Occlusion queries count** (#156, by @shaderforge): visibility results are the samples the draws passed. They always said "visible" before.

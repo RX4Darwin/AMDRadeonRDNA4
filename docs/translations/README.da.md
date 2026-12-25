@@ -131,8 +131,8 @@ AIR og oversættes til gfx1201 af et hjælpeprogram (`tools/metal/m3/air2amdgpu.
 - **Ray tracing**: accelerationsstrukturer (primitive og instance) og ray queries i shadere — MetalQuakes
   ray-tracede skygger.
 - 3D-spil: MetalQuake i HDR på en 4K-skærm med omkring 150 billeder i sekundet.
-- Mesh- og object-shadere, indirect command buffers, som CPU'en koder, occlusion queries, raster order groups, placement
-  heaps, BC-komprimerede teksturer og GPU-tidsstempler.
+- Mesh- og object-shadere, indirect command buffers (kodet af CPU'en eller en shader), occlusion queries, raster order
+  groups, placement heaps, BC-komprimerede teksturer og GPU-tidsstempler.
 - WebGL i Safari og Chrome (Safaris sandboxede GPU-proces får lov at indlæse bundlet via `rdna4-webkitgpu`, slået til som
   standard).
 - `tools/metal/m1/mtlprobe.m` tjekker det (`mtlprobe all`).
@@ -574,9 +574,9 @@ Hvad hver mappe og kildefil er: [docs/index.md](../index.md). Designnoterne og m
 
 ### Grafik, compute og video
 
-- Metal har ingen tessellation. Følgende afvises også: kommandoer, som en shader koder ind i en indirect command buffer,
-  kopier af multisamplet dybde samt vertex amplification i mesh-shadere. Med en object-shader eller et indirekte grid får
-  hver mesh-tegning CPU'en til at vente på kortet.
+- Metal har ingen tessellation. Følgende afvises også: kopier af multisamplet dybde samt vertex amplification i
+  mesh-shadere. Med en object-shader eller et indirekte grid får hver mesh-tegning CPU'en til at vente på kortet. Det
+  samme gør udførelsen af kommandoer, som en shader har kodet, én gang pr. udførelse.
 - I den paravirtuelle tilstand (`rdna4-accel=0 rdna4-pvgpu=1`) er der ingen ray tracing, Metal-heaps, argument buffers eller
   indirect command buffers, og højst 16 teksturer pr. trin, så Chromes WebGL kører ikke. Den native driver (standarden) har alle
   disse.

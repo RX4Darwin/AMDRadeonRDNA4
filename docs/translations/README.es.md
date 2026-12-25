@@ -132,8 +132,8 @@ AIR de Apple y un programa auxiliar los traduce a gfx1201 (`tools/metal/m3/air2a
 - **Trazado de rayos**: estructuras de aceleración (de primitivas y de instancias) y consultas de rayos en los shaders: las
   sombras con trazado de rayos de MetalQuake.
 - Juegos 3D: MetalQuake en HDR en una pantalla 4K a unos 150 fotogramas por segundo.
-- Shaders de malla y de objeto, búferes de comandos indirectos codificados por la CPU, consultas de oclusión, raster order
-  groups, placement heaps, texturas comprimidas BC y marcas de tiempo de la GPU.
+- Shaders de malla y de objeto, búferes de comandos indirectos (codificados por la CPU o por un shader), consultas de
+  oclusión, raster order groups, placement heaps, texturas comprimidas BC y marcas de tiempo de la GPU.
 - WebGL en Safari y Chrome (`rdna4-webkitgpu`, activado de forma predeterminada, permite al proceso de GPU aislado de Safari cargar el bundle).
 - `tools/metal/m1/mtlprobe.m` lo comprueba (`mtlprobe all`).
 
@@ -577,9 +577,9 @@ GPU paravirtual están en `docs/m0-pvgpu.md` y `docs/m1-stream.md`, las del cont
 
 ### Gráficos, cómputo y video
 
-- Metal no tiene teselación. También se rechazan: los comandos que un shader codifica en un búfer de comandos indirectos,
-  las copias de profundidad multimuestreada, y la amplificación de vértices en shaders de malla. Con un shader de objeto o
-  una cuadrícula indirecta, cada dibujo de malla hace que la CPU espere a la tarjeta.
+- Metal no tiene teselación. También se rechazan: las copias de profundidad multimuestreada y la amplificación de
+  vértices en shaders de malla. Con un shader de objeto o una cuadrícula indirecta, cada dibujo de malla hace que la CPU
+  espere a la tarjeta. Ejecutar comandos codificados por un shader también, una vez por ejecución.
 - En el modo paravirtual (`rdna4-accel=0 rdna4-pvgpu=1`) no hay trazado de rayos, heaps de Metal, búferes de argumentos ni búferes
   de comandos indirectos, y hay como máximo 16 texturas por etapa, por lo que el WebGL de Chrome no funciona. El controlador
   nativo (el predeterminado) tiene todo esto.

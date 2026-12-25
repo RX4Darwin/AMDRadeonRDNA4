@@ -132,8 +132,8 @@ AIR an und werden von einem Hilfsprogramm nach gfx1201 übersetzt (`tools/metal/
 - **Raytracing**: Beschleunigungsstrukturen (Primitive und Instanzen) und Ray Queries in Shadern — die per Raytracing
   berechneten Schatten von MetalQuake.
 - 3D-Spiele: MetalQuake in HDR auf einem 4K-Bildschirm mit etwa 150 Bildern pro Sekunde.
-- Mesh- und Object-Shader, von der CPU kodierte Indirect Command Buffer, Occlusion Queries, Raster Order Groups, Placement
-  Heaps, BC-komprimierte Texturen und GPU-Zeitstempel.
+- Mesh- und Object-Shader, Indirect Command Buffer (von der CPU oder einem Shader kodiert), Occlusion Queries, Raster
+  Order Groups, Placement Heaps, BC-komprimierte Texturen und GPU-Zeitstempel.
 - WebGL in Safari und Chrome (der sandboxed GPU-Prozess von Safari darf das Bundle laden, dank `rdna4-webkitgpu`, standardmäßig
   aktiv).
 - `tools/metal/m1/mtlprobe.m` prüft das (`mtlprobe all`).
@@ -576,9 +576,9 @@ paravirtuellen GPU stehen in `docs/m0-pvgpu.md` und `docs/m1-stream.md`, die zum
 
 ### Grafik, Compute und Video
 
-- Metal hat keine Tessellation. Ebenfalls abgelehnt werden: Befehle, die ein Shader in einen Indirect Command Buffer
-  kodiert, Kopien von Multisample-Tiefe sowie Vertex Amplification in Mesh-Shadern. Mit einem Object-Shader oder einem
-  indirekten Grid lässt jeder Mesh-Draw die CPU auf die Karte warten.
+- Metal hat keine Tessellation. Ebenfalls abgelehnt werden: Kopien von Multisample-Tiefe sowie Vertex Amplification in
+  Mesh-Shadern. Mit einem Object-Shader oder einem indirekten Grid lässt jeder Mesh-Draw die CPU auf die Karte warten.
+  Das Ausführen von Befehlen, die ein Shader kodiert hat, tut das ebenfalls, einmal pro Ausführung.
 - Im paravirtuellen Modus (`rdna4-accel=0 rdna4-pvgpu=1`) gibt es kein Raytracing, keine Metal-Heaps, Argument-Buffer oder
   Indirect Command Buffer und höchstens 16 Texturen pro Stufe, daher läuft Chromes WebGL nicht. Der native Treiber (der Standard)
   hat all das.

@@ -130,8 +130,8 @@ gelir ve bir yardımcı program tarafından gfx1201'e çevrilir (`tools/metal/m3
 - **Işın izleme**: hızlandırma yapıları (primitive ve instance) ve shader'larda ışın sorguları (ray query) — MetalQuake'in ışın
   izlemeli gölgeleri.
 - 3D oyunlar: 4K ekranda HDR ile saniyede yaklaşık 150 karede MetalQuake.
-- Mesh ve object shader'ları, CPU'nun kodladığı dolaylı komut arabellekleri, occlusion query'ler, raster order group'lar,
-  placement heap'ler, BC sıkıştırmalı dokular ve GPU zaman damgaları.
+- Mesh ve object shader'ları, dolaylı komut arabellekleri (CPU'nun veya bir shader'ın kodladığı), occlusion query'ler,
+  raster order group'lar, placement heap'ler, BC sıkıştırmalı dokular ve GPU zaman damgaları.
 - Safari ve Chrome'da WebGL (Safari'nin sandbox'lı GPU işleminin bundle'ı yüklemesine `rdna4-webkitgpu` izin verir, varsayılan
   olarak açık).
 - `tools/metal/m1/mtlprobe.m` bunu denetler (`mtlprobe all`).
@@ -576,9 +576,9 @@ Her dizinin ve kaynak dosyanın ne olduğu: [docs/index.md](../index.md). Paravi
 
 ### Grafik, hesaplama ve video
 
-- Metal'de tessellation yok. Şunlar da reddedilir: bir shader'ın dolaylı komut arabelleğine kodladığı komutlar, çok
-  örneklemeli derinliğin kopyaları, mesh shader'larında vertex amplification. Object shader veya dolaylı grid kullanılırsa
-  her mesh çizimi CPU'yu kartı beklemek zorunda bırakır.
+- Metal'de tessellation yok. Şunlar da reddedilir: çok örneklemeli derinliğin kopyaları, mesh shader'larında vertex
+  amplification. Object shader veya dolaylı grid kullanılırsa her mesh çizimi CPU'yu kartı beklemek zorunda bırakır. Bir
+  shader'ın kodladığı komutların yürütülmesi de her seferinde bir kez bekletir.
 - Paravirtual modda (`rdna4-accel=0 rdna4-pvgpu=1`) ışın izleme, Metal heap'leri, argument buffer'lar ve dolaylı komut
   arabellekleri yoktur ve aşama başına en fazla 16 doku vardır; bu yüzden Chrome'un WebGL'i çalışmaz. Yerel sürücüde (varsayılan)
   bunların hepsi var.

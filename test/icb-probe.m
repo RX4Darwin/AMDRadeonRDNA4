@@ -1,8 +1,8 @@
 // icb-probe: indirect command buffers encoded by the CPU, for dispatches and draws, against values made here: own and inherited pipelines and
 // buffers, part of a range, reset and never encoded commands, threadgroup memory, barriers, a range the card writes in the same command
 // buffer, instances and base vertices, depth bias, clip and fill mode, a blit encoder's reset and copy, and the encoder's own state after it. The
-// last cases of the dispatches are what this driver refuses: commands changed before the commit, a range outside the buffer, a kernel that encodes commands itself. Exit 1 when a
-// case is wrong.
+// last cases of the dispatches are what this driver refuses: commands changed before the commit, a range outside the buffer. Exit 1 when a case is
+// wrong. (Commands encoded by shaders: shader-icb-probe.m.)
 //
 //   clang -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -framework Metal -framework Foundation test/icb-probe.m -o icb-probe
 #import <Metal/Metal.h>
@@ -28,10 +28,6 @@ static NSString *const kSource =
      "vertex float4 deep(uint i [[vertex_id]], constant float4 *at [[buffer(0)]]) { return at[i]; }\n"
      "fragment float4 white() { return 1; }\n"
      "fragment float4 inverse(V in [[stage_in]], constant float4 &tint [[buffer(0)]]) { return float4(1 - in.colour.rgb * tint.rgb, 1); }\n";
-static NSString *const kEncodes =
-    @"#include <metal_stdlib>\nusing namespace metal;\n"
-     "struct C { command_buffer commands [[id(0)]]; };\n"
-     "kernel void encodes(device C &c [[buffer(0)]], uint i [[thread_position_in_grid]]) { render_command r(c.commands, i); r.reset(); }\n";
 
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
@@ -269,11 +265,6 @@ static void compute(void)
 	[e executeCommandsInBuffer:all indirectBuffer:wrong indirectBufferOffset:0];
 	[e endEncoding];
 	result("refused: a range past the last command", refused(finish(cb)) ?: compared());
-
-	NSError *error = nil;
-	id<MTLFunction> encodes = [[device newLibraryWithSource:kEncodes options:nil error:&error] newFunctionWithName:@"encodes"];
-	id<MTLComputePipelineState> state = encodes ? [device newComputePipelineStateWithFunction:encodes error:&error] : nil;
-	result("refused: a kernel that encodes commands", !encodes ? error.localizedDescription ?: @"no function" : state || !error ? @"no error" : nil);
 }
 
 // ---- draws: quads of 16 x 16 pixels in a target of 4 x 4 cells
