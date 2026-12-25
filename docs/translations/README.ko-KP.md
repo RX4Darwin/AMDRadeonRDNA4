@@ -129,7 +129,7 @@ macOS 26에서는 Lilu **1.7.1 또는 그 이상**이 필요하다(오래된 Lil
   텍스쳐, 텍스쳐보기와 배렬, 3D 텍스쳐, IOSurface.
 - **광선추적**: 가속구조(원시도형 및 실례)와 쉐이더에서의 광선질의 — MetalQuake의 광선추적그림자.
 - 3D 유희: 4K 현시장치의 HDR에서 초당 약 150프레임으로 동작하는 MetalQuake.
-- mesh 및 object 쉐이더, CPU가 부호화하는 간접명령완충기, 가림질문(occlusion query), raster order group, 완충기용 placement heap, BC압축텍스쳐, GPU 시간표식.
+- mesh 및 object 쉐이더, CPU가 부호화하는 간접명령완충기, 가림질문(occlusion query), raster order group, placement heap, BC압축텍스쳐, GPU 시간표식.
 - Safari와 Chrome에서의 WebGL(Safari의 격리된 GPU 프로쎄스는 `rdna4-webkitgpu`에 의하여 번들적재가 허용된다. 기정으로
   켜져있다).
 - `tools/metal/m1/mtlprobe.m`이 그것을 검사한다(`mtlprobe all`).
@@ -566,7 +566,7 @@ BSD-2-Clause-Patent이며 저장소의 나머지는 BSD-3-Clause이다.
 
 ### 그라픽, 계산과 비데오
 
-- Metal에는 tessellation이 없다. 다음것들도 거부된다: 쉐이더가 간접명령완충기에 부호화하는 명령, placement heap안의 텍스쳐, 다중표본깊이의 복사, mesh 쉐이더의 vertex
+- Metal에는 tessellation이 없다. 다음것들도 거부된다: 쉐이더가 간접명령완충기에 부호화하는 명령, 다중표본깊이의 복사, mesh 쉐이더의 vertex
   amplification. object 쉐이더나 간접그리드를 쓰면 mesh를 그릴 때마다 CPU가 카드를 기다린다.
 - 준가상방식(`rdna4-accel=0 rdna4-pvgpu=1`)에는 광선추적, Metal 더미, 인수완충기, 간접명령완충기가 없으며 단계당 최대 16개의 텍스쳐만 있으므로 Chrome의 WebGL은 동작하지 않는다.
   고유구동프로그람(기정)에는 이것들이 다 있다.

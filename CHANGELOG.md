@@ -29,6 +29,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Multisampled depth and stencil are resolved.** The driver told programs it could and then left the texture they asked for empty, with no
   error. Every filter works (the first sample, the nearest, the farthest; a stencil by its depth's sample), into any level and slice.
   `test/depth-resolve-probe.m`: 0 of 108 cases wrong (108 before).
+- **Textures can be placed in heaps.** A program that lays out its own memory in a placement heap got no texture there, only buffers. Every
+  kind works now (render targets, mip levels, arrays, cubes, volumes, BC, depth, multisampled), in private and shared heaps, and textures that
+  overlap share their memory. `heapTextureSizeAndAlignWithDescriptor:` gives the exact size; it was a guess, too small for some.
+  `test/placement-texture-probe.m`: 0 of 168 cases wrong.
 - **Vulkan programs no longer crash when they change their resolution.** The picture was handed back to the program while it was still being
   copied to the window; one that destroyed its swapchain then took the memory away under the copy (vkQuake, with our Vulkan driver). The copy is
   now waited for, by the driver's present thread. `winprobe <driver> 5 remake` crashed in 3 of 3 runs before, in none of 3 now; vkQuake
@@ -146,7 +150,7 @@ otherwise). The newest version is on top. How versions and branches work is in `
   app before.
 - **Argument encoders and compute reflection (#148, by @shaderforge).** `newArgumentEncoderWithBufferIndex:` and the encoders of nested
   argument buffers work, and a compute pipeline's reflection lists its bindings.
-- **Placement heaps (#153, by @shaderforge).** Apps can place buffers at offsets of a heap; textures not yet.
+- **Placement heaps (#153, by @shaderforge).** Apps can place buffers at offsets of a heap (textures: above).
 - **Extended-range and packed 4:2:2 textures (#151, by @shaderforge).** `BGR10_XR`, `BGRA10_XR` and their sRGB forms, `yuvs` and `2vuy`. The
   extended-range ones are converted on the CPU when an app uploads or reads them.
 - **Several videos in one app decode at the same time (#145, by @shaderforge).** They took turns before. Four 4K videos together on an

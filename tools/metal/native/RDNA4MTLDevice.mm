@@ -411,6 +411,9 @@ static void antiLagPace(id<MTLCommandBuffer> presenting);   // (Anti-Lag, at the
 
 // A piece of a heap's memory: its buffer's, until that is made aliasable or goes. (offset: from the heap's start; chunk, at: where it lies)
 struct HeapPiece { rdna4_buffer_t buf; void *cpu; size_t chunk; uint64_t at, offset; bool vram; };
+// Where a texture goes in a placement heap (NULL: memory of its own). handle 0: a heap in the Mac's memory; no heap: only its size is asked.
+@class RDNA4MTLHeap;
+struct HeapPlace { __unsafe_unretained RDNA4MTLHeap *heap; uint64_t offset; rdna4_buffer_t room; };   // room: from the offset to the heap's end
 @interface RDNA4MTLHeap : NSObject <MTLHeap>
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLHeapDescriptor *)descriptor;
 - (void)giveBack:(const HeapPiece *)piece;
@@ -2823,6 +2826,17 @@ static kern_return_t allocVram(RDNA4MTLDevice *device, uint64_t bytes, rdna4_buf
 	return kr;
 }
 
+// A texture's card memory: the heap's at its place, or its own
+static kern_return_t textureVram(RDNA4MTLDevice *device, const HeapPlace *place, uint64_t bytes, rdna4_buffer_t *out)
+{
+	if (!place)
+		return allocVram(device, bytes, out, YES);
+	if (!place->room.handle || bytes > place->room.bytes)
+		return kIOReturnNoSpace;
+	*out = { place->room.handle, place->room.gpu, bytes };
+	return KERN_SUCCESS;
+}
+
 // Private render targets in the card's memory (_vramTarget), unless RDNA4_RTHOST is set (host memory, as before 2026-11-24).
 enum { kManagedTargetBytes = 4 << 20 };   // a managed texture from this size on moves there when a pass draws into it (moveToVram:)
 static BOOL rdna4EnvOn(const char *name);
@@ -3110,6 +3124,9 @@ static void trimDirtyRects(std::vector<RDNA4DirtyRect> &rects)
 	RDNA4Shared *_shared;   // (WindowServer) an app's surface: the app's VRAM copy, while it shares one
 	uint64_t _handle;       // (gpuResourceID) its T#'s slot
 	rdna4_buffer_t _vram;   // a depth or multisampled texture's, or a private render target's (_vramTarget)
+	RDNA4MTLHeap *_heap;    // a placement heap's texture: _vram (or _memory) is the heap's, _heapAt into it; its handle is all of the heap's
+	uint64_t _heapAt;
+	BOOL _placed, _aliasable;   // _placed without a heap: made for its size only (heapTextureSizeAndAlignWithDescriptor:)
 	BOOL _vramTarget;       // a MTLStorageModePrivate render target in the card's memory, laid out as one in host memory would be
 	BOOL _tiled;            // but this one in 64KB_2D tiles; its _rowBytes, spans and dirty rows count as if it were linear
 	// A depth (and stencil) texture: one 64KB_2D image for the depth and one after it for the stencil, each with all levels and slices as the
@@ -3124,19 +3141,24 @@ static void trimDirtyRects(std::vector<RDNA4DirtyRect> &rects)
 	uint32_t _samples;
 }
 
-// What WindowServer asks of a texture every frame, answered without the forwarding (missingCall): no heap, nothing protected or
+// What WindowServer asks of a texture every frame, answered without the forwarding (missingCall): its heap, nothing protected or
 // accounted to another process
-- (id<MTLHeap>)heap { return nil; }
+- (id<MTLHeap>)heap { return self.root->_heap; }
+- (NSUInteger)heapOffset { return (NSUInteger)self.root->_heapAt; }
+- (void)makeAliasable { _aliasable = _heap != nil; }   // (the app keeps account of a placement heap's memory)
+- (BOOL)isAliasable { return _aliasable; }
 - (NSUInteger)protectionOptions { return 0; }
 - (void)setResponsibleProcess:(int)pid { (void)pid; }
 - (void)didModifyData {}
 
 @synthesize label;
 
-- (instancetype)initDepthWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLTextureDescriptor *)d
+- (instancetype)initDepthWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLTextureDescriptor *)d { return [self initDepthWithDevice:device descriptor:d place:NULL]; }
+- (instancetype)initDepthWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLTextureDescriptor *)d place:(const HeapPlace *)place
 {
 	if (!(self = [super init]) || !device.gpu)
 		return nil;
+	[self placedAt:place];
 	// whole 64 KiB blocks, the stencil after the depth. Multisampled: whole 256x256-pixel ones, as the PV host's (src/pvgpu.cpp stencilFor).
 	_samples = (uint32_t)MAX(d.sampleCount, (NSUInteger)1);
 	_tileWidth = (uint32_t)d.width, _tileHeight = (uint32_t)d.height, _tileLevels = (uint32_t)d.mipmapLevelCount;
@@ -3151,7 +3173,7 @@ static void trimDirtyRects(std::vector<RDNA4DirtyRect> &rects)
 	if (d.pixelFormat != MTLPixelFormatDepth32Float && d.pixelFormat != MTLPixelFormatDepth16Unorm)
 		_stencilBytes = _samples > 1 ? pixels : tiledSliceBytes(_tileWidth, _tileHeight, 1, _tileLevels);
 	_stencilAt = _depthBytes * slices;
-	const kern_return_t kr = allocVram(device, (_depthBytes + _stencilBytes) * slices, &_vram, YES);
+	const kern_return_t kr = textureVram(device, place, (_depthBytes + _stencilBytes) * slices, &_vram);
 	if (kr) {
 		rdna4Error([NSString stringWithFormat:@"a %lux%lu depth texture of %llu slices", (unsigned long)d.width, (unsigned long)d.height, slices], kr);
 		return nil;
@@ -4101,10 +4123,18 @@ static uint64_t tiledBytes(uint64_t width, uint64_t height, uint32_t bpp)
 	return (width + w - 1) / w * ((height + h - 1) / h) << 16;
 }
 
-- (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLTextureDescriptor *)d
+- (void)placedAt:(const HeapPlace *)place
+{
+	if (place)
+		_placed = YES, _heap = place->heap, _heapAt = place->offset;
+}
+
+- (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLTextureDescriptor *)d { return [self initWithDevice:device descriptor:d place:NULL]; }
+- (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLTextureDescriptor *)d place:(const HeapPlace *)place
 {
 	if (!(self = [super init]))
 		return nil;
+	[self placedAt:place];
 	const TextureFormat *const bc = bcFormat(d.pixelFormat);
 	const NSUInteger block = bc ? 4 : 1;
 	_fm = bc ?: colourFormat(d.pixelFormat);
@@ -4158,7 +4188,7 @@ static uint64_t tiledBytes(uint64_t width, uint64_t height, uint32_t bpp)
 	_levelRow[0] = _rowBytes;
 	_levelSlice[0] = _slicePitch;
 	// A video plane that may keep its levels past the first in the card's memory (_mipTail): those after the first, not a chain
-	const BOOL video = twoD && _levels > 1 && !bc && bytes * 4 / 3 >= (8ull << 20) && d.storageMode == MTLStorageModeManaged &&
+	const BOOL video = !place && twoD && _levels > 1 && !bc && bytes * 4 / 3 >= (8ull << 20) && d.storageMode == MTLStorageModeManaged &&
 	                   (d.pixelFormat == MTLPixelFormatR16Unorm || d.pixelFormat == MTLPixelFormatRG16Unorm) && [device mipPlanesKernel];
 	if (_levels > 1 && !video)
 		bytes = [self chainLevels:threeD ? _depth : slices wide:wide high:high width:d.width height:d.height];
@@ -4174,15 +4204,25 @@ static uint64_t tiledBytes(uint64_t width, uint64_t height, uint32_t bpp)
 		// (fragments of under 4 bytes: a 64 KiB block is wider than 128 pixels, up to 256)
 		const NSUInteger align = _fm->bpp * _samples < 4 ? 255 : 127;
 		const uint64_t msaaBytes = (uint64_t)((d.width + align) & ~align) * ((d.height + align) & ~align) * _fm->bpp * _samples;
-		const kern_return_t kr = allocVram(device, msaaBytes, &_vram, YES);
+		const kern_return_t kr = textureVram(device, place, msaaBytes, &_vram);
 		if (kr) {
 			rdna4Error([NSString stringWithFormat:@"a %lux%lu %ux MSAA texture (%llu bytes)", (unsigned long)d.width, (unsigned long)d.height, _samples, msaaBytes], kr);
 			return nil;
 		}
 	} else if (twoD && _levels == 1 && d.storageMode == MTLStorageModePrivate && (d.usage & MTLTextureUsageRenderTarget) && tileable(d.pixelFormat) &&
 	           bytes >= kTiledTargetBytes && device.gpu && vramTargets() && tiledTargets() &&
-	           !allocVram(device, tiledBytes(d.width, d.height, _fm->bpp), &_vram, YES)) {
+	           !textureVram(device, place, tiledBytes(d.width, d.height, _fm->bpp), &_vram)) {
 		_vramTarget = _tiled = YES;
+	} else if (place && place->room.handle) {   // (a heap in the card's memory: there, whatever it is)
+		if (const kern_return_t kr = textureVram(device, place, bytes, &_vram)) {
+			rdna4Error([NSString stringWithFormat:@"a texture of %lu bytes at %llu of a heap", (unsigned long)bytes, place->offset], kr);
+			return nil;
+		}
+		_vramTarget = YES;
+	} else if (place) {   // (in the Mac's memory: a buffer there, as a texture of its own has)
+		_device = device;
+		if (!(_memory = (RDNA4MTLBuffer *)[place->heap newBufferWithLength:bytes options:place->heap.resourceOptions offset:(NSUInteger)place->offset]))
+			return nil;
 	} else if (vramTexArraysOn() && (twoD || (!isWindowServer() && (slices > 0 || threeD))) &&
 	           d.storageMode == MTLStorageModePrivate && device.gpu && vramTargets() &&
 	           (bc || (d.mipmapLevelCount == 1   // (a BC one, only ever read, with its levels too)
@@ -4347,8 +4387,8 @@ static uint64_t tiledBytes(uint64_t width, uint64_t height, uint32_t bpp)
 		gLargeMipCount--;
 	}
 	[_device freeHandle:_handle];
-	const uint64_t retireFence = (_vram.handle && !_parent) || _mipTail.handle ? [_device vramRetireFence] : 0;
-	if (_vram.handle && !_parent) {   // (a view's is its parent's)
+	const uint64_t retireFence = (_vram.handle && !_parent && !_placed) || _mipTail.handle ? [_device vramRetireFence] : 0;
+	if (_vram.handle && !_parent && !_placed) {   // (a view's is its parent's, a placed one's its heap's)
 		const uint64_t bytes = ((_vram.bytes ?: 1) + 4095) & ~4095ull;
 		vramPoolPut(_device.gpu, bytes, _vram, retireFence);
 		_vram.handle = 0;
@@ -4406,7 +4446,7 @@ static uint64_t tiledBytes(uint64_t width, uint64_t height, uint32_t bpp)
 	RDNA4MTLTexture *r = self.root;
 
 	@synchronized(r) {
-		if (r->_vram.handle || !r->_managed || !r->_memory || r->_memory.vram || r->_memory.length < kManagedTargetBytes || r->_surface || r->_held ||
+		if (r->_vram.handle || r->_placed || !r->_managed || !r->_memory || r->_memory.vram || r->_memory.length < kManagedTargetBytes || r->_surface || r->_held ||
 		    r->_type != MTLTextureType2D || r->_levels > 1 || r->_slices || r->_isDepth || r->_samples > 1 || r->_mipTailStart ||
 		    r->_nativeMipChain || bcFormat(r->_format) || !vramTargets())
 			return;
@@ -4471,7 +4511,7 @@ static uint64_t tiledBytes(uint64_t width, uint64_t height, uint32_t bpp)
 		cardWroteHost(bytes, depth * MAX(imageStride, r.size.height * bpr));
 
 	for (NSUInteger z = 0; z < depth && !kr; z++) {
-		const uint64_t offset = base + (_type == MTLTextureType3D ? (r.origin.z + z) * _slicePitch : 0);
+		const uint64_t offset = root->_heapAt + base + (_type == MTLTextureType3D ? (r.origin.z + z) * _slicePitch : 0);   // into the handle's memory
 		uint8_t *image = (uint8_t *)bytes + z * imageStride;
 
 		if (r.size.height == 1 || (row == _rowBytes && bpr == _rowBytes)) {
@@ -16930,7 +16970,8 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	return b;
 }
 
-- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
+- (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor { return [self newTextureWithDescriptor:descriptor place:NULL]; }
+- (RDNA4MTLTexture *)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor place:(const HeapPlace *)place
 {
 	const MTLPixelFormat f = descriptor.pixelFormat;
 	const NSUInteger n = descriptor.sampleCount;
@@ -16940,8 +16981,8 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	     ((descriptor.textureType == MTLTextureTypeCube || descriptor.textureType == MTLTextureTypeCubeArray || descriptor.textureType == MTLTextureType2DArray) && n == 1)) &&
 	    descriptor.width && descriptor.height && descriptor.width <= 16384 && descriptor.height <= 16384 && descriptor.arrayLength && descriptor.arrayLength <= 2048 &&
 	    descriptor.mipmapLevelCount && (n > 1 ? descriptor.mipmapLevelCount == 1 : (MAX(descriptor.width, descriptor.height) >> (descriptor.mipmapLevelCount - 1))))
-		return [[RDNA4MTLTexture alloc] initDepthWithDevice:self descriptor:descriptor];
-	RDNA4MTLTexture *t = [[RDNA4MTLTexture alloc] initWithDevice:self descriptor:descriptor];
+		return [[RDNA4MTLTexture alloc] initDepthWithDevice:self descriptor:descriptor place:place];
+	RDNA4MTLTexture *t = [[RDNA4MTLTexture alloc] initWithDevice:self descriptor:descriptor place:place];
 	if (!t)
 		RTRACE(20, @"no texture of format %lu type %lu %lux%lux%lu, %lu levels, %lu samples, storage %lu", (unsigned long)f,
 		       (unsigned long)descriptor.textureType, (unsigned long)descriptor.width, (unsigned long)descriptor.height,
@@ -17295,8 +17336,8 @@ RDNA4_ANSWER_MISSING
 // A placement heap is one buffer of the heap's size, made with it (a heap over 256 MiB too: its pieces' addresses follow one another), and a
 // buffer at an offset the memory there: those that overlap are the same memory to the CPU and the card, where the app put them (MoltenVK
 // maps a Vulkan allocation through one and makes its buffers at offsets of others). What is done to memory is ordered by address or for all
-// of it here, not by object. Not zeroed again for a later buffer. ponytail: no textures at an offset (a private one is in the card's memory
-// or the Mac's by its format, usage and levels, not by its heap): nil, not one with memory of its own that aliases nothing.
+// of it here, not by object. Not zeroed again for a later buffer. A texture at an offset lies there as one of its own would in that memory
+// (HeapPlace): a private one's tiles in a private heap, a shared one's rows in a shared one.
 constexpr uint64_t kHeapChunk = 64ull << 20, kHeapLargest = 256ull << 20;   // a large heap's chunk of small buffers; the kext's largest
 // base: where it lies in the heap; free: its free ranges, offset -> length
 struct HeapChunk { rdna4_buffer_t buf; void *cpu; uint64_t base; bool vram = false; std::map<uint64_t, uint64_t> free; };
@@ -17468,12 +17509,15 @@ struct HeapChunk { rdna4_buffer_t buf; void *cpu; uint64_t base; bool vram = fal
 	const rdna4_buffer_t *const all = _whole.runtimeBuffer;
 	uint8_t *const cpu = static_cast<uint8_t *>(cpuOf(_whole));
 	const HeapPiece piece = { { _whole.vram ? all->handle : 0, all->gpu + offset, bytes }, cpu ? cpu + offset : nullptr, 0, offset, offset, !!_whole.vram };
-	{
-		std::lock_guard<std::mutex> hold(_lock);
-		if (offset + bytes > _taken)
-			gHeapTaken += offset + bytes - _taken, _taken = offset + bytes;
-	}
+	[self usedTo:offset + bytes];
 	return [[RDNA4MTLBuffer alloc] initWithDevice:_device heap:self piece:&piece length:length options:options];
+}
+
+- (void)usedTo:(uint64_t)end
+{
+	std::lock_guard<std::mutex> hold(_lock);
+	if (end > _taken)
+		gHeapTaken += end - _taken, _taken = end;
 }
 
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor
@@ -17483,10 +17527,21 @@ struct HeapChunk { rdna4_buffer_t buf; void *cpu; uint64_t base; bool vram = fal
 
 - (id<MTLTexture>)newTextureWithDescriptor:(MTLTextureDescriptor *)descriptor offset:(NSUInteger)offset
 {
-	rdna4Error([NSString stringWithFormat:@"a texture of format %lu, %lux%lu, at %lu of a heap: only buffers are placed so far",
-	                                      (unsigned long)descriptor.pixelFormat, (unsigned long)descriptor.width, (unsigned long)descriptor.height,
-	                                      (unsigned long)offset], 0);
-	return nil;
+	const MTLSizeAndAlign needs = [_device heapTextureSizeAndAlignWithDescriptor:descriptor];
+	if (!_whole || !needs.size || offset % needs.align || offset > _size || needs.size > _size - offset || descriptor.storageMode != _storage) {
+		rdna4Error([NSString stringWithFormat:@"a texture of format %lu, %lux%lu, %lu bytes aligned to %lu, storage %lu, at %lu of a heap of %lu bytes, "
+		                                      @"type %ld, storage %lu", (unsigned long)descriptor.pixelFormat, (unsigned long)descriptor.width,
+		                                      (unsigned long)descriptor.height, (unsigned long)needs.size, (unsigned long)needs.align,
+		                                      (unsigned long)descriptor.storageMode, (unsigned long)offset, (unsigned long)_size, (long)self.type,
+		                                      (unsigned long)_storage], 0);
+		return nil;
+	}
+	const rdna4_buffer_t *const all = _whole.runtimeBuffer;
+	const HeapPlace place = { self, offset, { _whole.vram ? all->handle : 0, all->gpu + offset, _size - offset } };
+	RDNA4MTLTexture *t = [_device newTextureWithDescriptor:descriptor place:&place];
+	if (t)
+		[self usedTo:offset + needs.size];
+	return t;
 }
 
 RDNA4_ANSWER_MISSING
@@ -17515,9 +17570,11 @@ RDNA4_ANSWER_MISSING
 
 - (MTLSizeAndAlign)heapTextureSizeAndAlignWithDescriptor:(MTLTextureDescriptor *)d
 {
-	const TextureFormat *bc = bcFormat(d.pixelFormat), *fm = bc ?: colourFormat(d.pixelFormat);
-	const NSUInteger block = bc ? 4 : 1, row = (unitsOf(d.width, block) * (fm ? fm->bpp : 4) + 255) & ~(NSUInteger)255;
-	return (MTLSizeAndAlign){ .size = row * unitsOf(d.height, block) * MAX(d.depth, (NSUInteger)1) * MAX(d.arrayLength, (NSUInteger)1) * 2, .align = 256 };
+	// one made without memory says what it takes; tiles start on 64 KiB. Size 0: no such texture.
+	const HeapPlace nowhere = { nil, 0, { 1, 0, UINT64_MAX } };
+	RDNA4MTLTexture *t = [self newTextureWithDescriptor:d place:&nowhere];
+	const NSUInteger align = t.isDepth || t.tiled || t.samples > 1 ? 65536 : 4096;
+	return (MTLSizeAndAlign){ .size = (t.allocatedSize + align - 1) & ~(align - 1), .align = align };
 }
 
 - (MTLSizeAndAlign)heapBufferSizeAndAlignWithLength:(NSUInteger)length options:(MTLResourceOptions)options

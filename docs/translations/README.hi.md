@@ -131,8 +131,8 @@ AIR के रूप में आते हैं और एक हेल्प
 - **रे ट्रेसिंग**: ऐक्सेलरेशन स्ट्रक्चर (primitive और instance) और शेडर में ray query — MetalQuake की
   रे-ट्रेस्ड शैडो।
 - 3D गेम: MetalQuake 4K डिस्प्ले पर HDR में, लगभग 150 फ़्रेम प्रति सेकंड।
-- mesh और object शेडर, CPU से एन्कोड किए गए इनडायरेक्ट कमांड बफ़र, occlusion query, raster order group, बफ़र के लिए placement
-  heap, BC-कंप्रेस्ड टेक्सचर और GPU टाइमस्टैम्प।
+- mesh और object शेडर, CPU से एन्कोड किए गए इनडायरेक्ट कमांड बफ़र, occlusion query, raster order group, placement heap,
+  BC-कंप्रेस्ड टेक्सचर और GPU टाइमस्टैम्प।
 - Safari और Chrome में WebGL (Safari की सैंडबॉक्स्ड GPU प्रोसेस को बंडल लोड करने की अनुमति `rdna4-webkitgpu` देता है, जो
   डिफ़ॉल्ट रूप से चालू है)।
 - `tools/metal/m1/mtlprobe.m` इसकी जाँच करता है (`mtlprobe all`)।
@@ -573,9 +573,9 @@ BSD-2-Clause-Patent; रिपॉज़िटरी का बाक़ी ह�
 
 ### ग्राफ़िक्स, कंप्यूट और वीडियो
 
-- Metal में tessellation नहीं है। ये भी मना किए जाते हैं: शेडर से इनडायरेक्ट कमांड बफ़र में एन्कोड किए गए कमांड, placement heap
-  में टेक्सचर, multisampled डेप्थ की कॉपी, और mesh शेडर में vertex amplification। object शेडर या इनडायरेक्ट grid के साथ
-  हर mesh ड्रॉ पर CPU को कार्ड का इंतज़ार करना पड़ता है।
+- Metal में tessellation नहीं है। ये भी मना किए जाते हैं: शेडर से इनडायरेक्ट कमांड बफ़र में एन्कोड किए गए कमांड,
+  multisampled डेप्थ की कॉपी, और mesh शेडर में vertex amplification। object शेडर या इनडायरेक्ट grid के साथ हर mesh ड्रॉ पर
+  CPU को कार्ड का इंतज़ार करना पड़ता है।
 - पैरावर्चुअल मोड (`rdna4-accel=0 rdna4-pvgpu=1`) में रे ट्रेसिंग, Metal heap, आर्ग्युमेंट बफ़र या इनडायरेक्ट कमांड बफ़र नहीं हैं,
   और प्रति स्टेज अधिकतम 16 टेक्सचर हैं, इसलिए Chrome का WebGL नहीं चलता। नेटिव ड्राइवर (डिफ़ॉल्ट) में ये सब हैं।
 - कार्ड पर OpenGL के लिए Tahoe 26.6.2 का रेंडरर चाहिए; Tahoe के दूसरे संस्करणों पर OpenGL सॉफ़्टवेयर में चलता है।

@@ -132,8 +132,8 @@ Apple e são traduzidos para gfx1201 por um auxiliar (`tools/metal/m3/air2amdgpu
 - **Ray tracing**: estruturas de aceleração (de primitivas e de instâncias) e ray queries em shaders — as sombras com ray tracing do
   MetalQuake.
 - Jogos 3D: MetalQuake em HDR em uma tela 4K a cerca de 150 quadros por segundo.
-- Mesh shaders e object shaders, indirect command buffers codificados pela CPU, occlusion queries, raster order groups, placement
-  heaps para buffers, texturas comprimidas em BC e timestamps da GPU.
+- Mesh shaders e object shaders, indirect command buffers codificados pela CPU, occlusion queries, raster order groups,
+  placement heaps, texturas comprimidas em BC e timestamps da GPU.
 - WebGL no Safari e no Chrome (o processo de GPU em sandbox do Safari tem permissão para carregar o bundle graças a `rdna4-webkitgpu`, ativado por
   padrão).
 - `tools/metal/m1/mtlprobe.m` o verifica (`mtlprobe all`).
@@ -575,9 +575,9 @@ GPU paravirtual estão em `docs/m0-pvgpu.md` e `docs/m1-stream.md`, as do driver
 
 ### Gráficos, computação e vídeo
 
-- O Metal não tem tesselação. Também são recusados: comandos que um shader codifica em um indirect command buffer, texturas em
-  placement heaps, cópias de profundidade com multisampling e vertex amplification em mesh shaders. Com um object
-  shader ou um grid indireto, cada desenho de mesh faz a CPU esperar pela placa.
+- O Metal não tem tesselação. Também são recusados: comandos que um shader codifica em um indirect command buffer, cópias de
+  profundidade com multisampling e vertex amplification em mesh shaders. Com um object shader ou um grid indireto, cada
+  desenho de mesh faz a CPU esperar pela placa.
 - No modo paravirtual (`rdna4-accel=0 rdna4-pvgpu=1`) não há ray tracing, Metal heaps, argument buffers nem indirect command
   buffers, e há no máximo 16 texturas por estágio, por isso o WebGL do Chrome não roda. O driver nativo (o padrão) tem tudo isso.
 - O OpenGL na placa precisa do renderizador do Tahoe 26.6.2; em outras versões do Tahoe, o OpenGL roda em software.
