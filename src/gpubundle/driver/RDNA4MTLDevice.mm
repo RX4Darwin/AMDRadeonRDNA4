@@ -18965,7 +18965,9 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 - (uint64_t)maxVisibilityQueryOffset { return 262136ull; }
 - (uint64_t)metalAssertionsEnabled { return 0ull; }
 - (uint64_t)minConstantBufferAlignmentBytes { return 256ull; }
-- (MTLReadWriteTextureTier)readWriteTextureSupport { return MTLReadWriteTextureTier1; }
+// (a typed image load reads every format of the tier)
+- (MTLReadWriteTextureTier)readWriteTextureSupport { return MTLReadWriteTextureTier2; }
+- (BOOL)deviceSupportsFeatureSet:(NSUInteger)set { return set == 10002; }   // macOS_ReadWriteTextureTier2; the others go by the families
 - (uint64_t)sharedMemorySize { return 5726625792ull; }
 - (uint64_t)singleFPConfig { return 0ull; }
 - (uint64_t)supportPriorityBand { return 0ull; }
