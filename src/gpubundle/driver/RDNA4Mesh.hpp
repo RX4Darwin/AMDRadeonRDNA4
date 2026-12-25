@@ -444,7 +444,7 @@ static NSMutableArray<RDNA4MTLBuffer *> *gMeshArenas;   // (gMeshArenaLock) unus
 		[self mesh:MTLSizeMake(1, 1, 1) threads:objectSize indirect:indirect offset:offset objectSize:objectSize meshSize:meshSize];
 }
 
-// The two stages' bindings, as a compute encoder's (textures and samplers 0-15).
+// The two stages' bindings, as a compute encoder's (textures 0-127, samplers 0-15).
 #define RDNA4_MESH_STAGE(Stage, stage)                                                                                                     \
 	-(void)set##Stage##Bytes : (const void *)b length : (NSUInteger)n atIndex : (NSUInteger)i                                           \
 	{                                                                                                                                  \

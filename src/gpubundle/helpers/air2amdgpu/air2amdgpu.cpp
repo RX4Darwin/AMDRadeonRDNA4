@@ -5876,6 +5876,9 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 	std::map<unsigned, Arg> roles;
 	int maxLocation = -1;
 	uint32_t written = 0, constOnly = 0, notConstOnly = 0, texturesWritten = 0, groupBuffers = 0;
+	const int maxTextures = getenv("RDNA4_DRAW_SCRATCH") ? RDNA4_MTLC_MAX_TEXTURES : 16;   // (the native driver's tables, the paravirtual host's)
+	int textures = 0;              // its highest texture index + 1
+	bool textureHandles = false;   // it reads RDNA4_MTLC_KERNEL_TEXTURE_HANDLES
 	for (const MDOperand &op : args->operands()) {
 		const auto *a = cast<MDNode>(op);
 		const unsigned index = static_cast<unsigned>(mdInt(a, 0));
@@ -5920,10 +5923,12 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 					location = static_cast<int>(mdInt(a, k + 1));
 				writes |= mdString(a, k) == "air.read_write" || mdString(a, k) == "air.write";
 			}
-			if (location < 0 || location > 15)
-				return "argument " + std::to_string(index) + ": " + kind + " only at indices 0-15 so far";
+			const int most = kind == "air.texture" ? maxTextures : 16;
+			if (location < 0 || location >= most)
+				return "argument " + std::to_string(index) + ": " + kind + " only at indices 0-" + std::to_string(most - 1) + " so far";
 			roles[index] = {kind == "air.texture" ? Texture : Sampler, location};
-			texturesWritten |= kind == "air.texture" && writes ? 1u << location : 0;
+			texturesWritten |= kind == "air.texture" && writes && location < 16 ? 1u << location : 0;
+			textures = std::max(textures, kind == "air.texture" ? location + 1 : 0);
 		} else if (kind == "air.thread_position_in_grid") {
 			roles[index] = {PosInGrid, -1};
 		} else if (kind == "air.thread_position_in_threadgroup") {
@@ -6074,7 +6079,7 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 			continue;
 		}
 		// A constant buffer (AIR's address space 2) becomes AMDGPU constant memory (address space 4) in legalize().
-		const unsigned slot = static_cast<unsigned>(a.location);   // a texture's or sampler's index (0-15)
+		const unsigned slot = static_cast<unsigned>(a.location);   // a texture's index, or a sampler's (0-15)
 		// An array of textures or samplers (array<texture2d, n>: AIR passes a pointer to n handles, byval) as such an array, made here as
 		// translateShader's resource() does: with the first T#'s address in its place, vkQuake's lightmap kernel (three textures) read the
 		// T#'s bytes as handles and the compute queue hung on the garbage descriptors, the desktop flashing until a reboot (2026-11-18).
@@ -6082,8 +6087,17 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 		if (array) {
 			const uint64_t stride = a.role == Texture ? 32 : 16;
 			const uint64_t at = (a.role == Texture ? RDNA4_MTLC_TABLE_TEXTURES : RDNA4_MTLC_TABLE_SAMPLERS) + stride * slot;
-			if (slot + array->getNumElements() > 16)
-				return "argument " + std::to_string(i) + ": an array of " + std::to_string(array->getNumElements()) + " past index 15";
+			if (slot + array->getNumElements() > (a.role == Texture ? static_cast<unsigned>(maxTextures) : 16u))
+				return "argument " + std::to_string(i) + ": an array of " + std::to_string(array->getNumElements()) + " past index " +
+				       std::to_string(a.role == Texture ? maxTextures - 1 : 15);
+			if (a.role == Texture && slot + array->getNumElements() > 16) {   // where its handles are, not a copy of up to 128 in scratch
+				air->removeParamAttr(i, Attribute::ByVal);
+				Value *first = b.CreateIntToPtr(b.CreateAdd(table, b.getInt64(RDNA4_MTLC_KERNEL_TEXTURE_HANDLES + 8 * slot)), PointerType::get(ctx, 4));
+				callArgs.push_back(b.CreateAddrSpaceCast(first, air->getArg(i)->getType()));
+				textures = std::max(textures, static_cast<int>(slot + array->getNumElements()));
+				textureHandles = true;
+				continue;
+			}
 			IRBuilder<> entry(&kernel->getEntryBlock(), kernel->getEntryBlock().getFirstInsertionPt());
 			AllocaInst *handles = entry.CreateAlloca(array);
 			for (unsigned e = 0; e < array->getNumElements(); e++)
@@ -6093,7 +6107,7 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 			continue;
 		}
 		Value *v = a.role == Buffer      ? b.CreateAddrSpaceCast(kernel->getArg(static_cast<unsigned>(a.location)), air->getArg(i)->getType())
-		         : a.role == Texture     ? b.CreateIntToPtr(b.CreateAdd(table, b.getInt64(RDNA4_MTLC_TABLE_TEXTURES + 32 * slot)), air->getArg(i)->getType())
+		         : a.role == Texture     ? b.CreateIntToPtr(b.CreateAdd(table, b.getInt64(RDNA4_MTLC_KERNEL_TEXTURE_AT(slot))), air->getArg(i)->getType())
 		         : a.role == Sampler     ? b.CreateIntToPtr(b.CreateAdd(table, b.getInt64(RDNA4_MTLC_TABLE_SAMPLERS + 16 * slot)), air->getArg(i)->getType())
 		         : a.role == PosInGrid   ? asType(b, air->getArg(i)->getType(), pos)
 		         : a.role == PosInGroup  ? asType(b, air->getArg(i)->getType(), item)
@@ -6176,6 +6190,10 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 		return "ld.lld failed: " + linkErrors;
 	gLldSpent |= !linked.canRunAgain;
 	out.hsaco = (*elf)->getBuffer().str();
+	if (textures > 16) {
+		const uint32_t note[2] = {RDNA4_MTLC_KERNEL_TEXTURES, static_cast<uint32_t>(textures) | (textureHandles ? 1u << 31 : 0)};
+		out.hsaco.append(reinterpret_cast<const char *>(note), sizeof(note));
+	}
 	if (meshNote[0])
 		out.hsaco.append(reinterpret_cast<const char *>(meshNote), sizeof(meshNote));
 	const uint32_t trailer[2] = {RDNA4_MTLC_WRITTEN, anywhere ? ~0u : written};
