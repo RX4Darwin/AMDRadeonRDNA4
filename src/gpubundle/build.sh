@@ -13,7 +13,7 @@
 #       Resources/fsr3.metallib           AMD FSR 3.1's upscaler for MetalFX's temporal scaler (tools/gen/build-fsr3.sh)
 # Everything stays inside /Library/GPUBundles: WindowServer's sandbox maps libraries from there but not from /Library/Frameworks
 # ("file system sandbox blocked mmap()", 2026-11-22: no desktop with the driver linked against a framework there).
-# Also the test functions Build/native/probe.metallib (Xcode's Metal toolchain). Signed ad hoc.
+# Also the test functions Build/native/probe.metallib. Signed ad hoc. The Command Line Tools are enough (tools/metal/metalc.m).
 set -eu
 cd "$(dirname "$0")/../.."
 make -s userspace
@@ -82,11 +82,26 @@ if [ -f "$dir/bin/libVkLayer_MESA_anti_lag.dylib" ]; then
 		lib/Mesa/src/vulkan/anti-lag-layer/VkLayer_MESA_anti_lag.json.in > "$c/Resources/VkLayer_MESA_anti_lag.json"
 fi
 
-xcrun -sdk macosx metal -c src/gpubundle/metal/rdna4.metal -o Build/native/rdna4.air
-xcrun -sdk macosx metallib Build/native/rdna4.air -o "$c/Resources/rdna4.metallib"
+# Apple's metal compiler comes with Xcode, not with the Command Line Tools: without it the compiler macOS has for apps makes the
+# shader files (tools/metal/metalc.m), for this macOS and later ones.
+metalc=
+if ! xcrun -sdk macosx metal --version > /dev/null 2>&1; then
+	metalc=Build/native/metalc
+	xcrun -sdk macosx clang -O2 -fobjc-arc -undefined dynamic_lookup tools/metal/metalc.m -framework Foundation -framework Metal -o "$metalc"
+fi
+metallib() {   # <in.metal> <out.metallib>
+	if [ -n "$metalc" ]; then
+		"$metalc" "$1" "$2"
+	else
+		air=Build/native/$(basename "$1" .metal).air
+		xcrun -sdk macosx metal -c "$1" -o "$air"
+		xcrun -sdk macosx metallib "$air" -o "$2"
+	fi
+}
+metallib src/gpubundle/metal/rdna4.metal "$c/Resources/rdna4.metallib"
 # FSR 3.1's passes for the MetalFX temporal scaler (needs glslang and spirv-cross; without them the scaler is left out: nil)
 if command -v glslangValidator > /dev/null && command -v spirv-cross > /dev/null; then
-	sh tools/gen/build-fsr3.sh "$c/Resources/fsr3.metallib"
+	METALC=$metalc sh tools/gen/build-fsr3.sh "$c/Resources/fsr3.metallib"
 else
 	echo "build.sh: glslangValidator or spirv-cross missing (brew install glslang spirv-cross): fsr3.metallib left out" >&2
 fi
@@ -95,6 +110,5 @@ for f in "$c/Frameworks/"* "$c/Helpers/"* "$c/PlugIns/"*; do
 	[ -e "$f" ] && codesign -s - -f "$f" > /dev/null 2>&1
 done
 codesign -s - -f "$out" > /dev/null
-xcrun -sdk macosx metal -c test/native/probe.metal -o Build/native/probe.air
-xcrun -sdk macosx metallib Build/native/probe.air -o Build/native/probe.metallib
+metallib test/native/probe.metal Build/native/probe.metallib
 echo "built $out ($version) and Build/native/probe.metallib"
