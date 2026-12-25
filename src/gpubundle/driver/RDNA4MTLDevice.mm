@@ -9242,8 +9242,11 @@ static IndirectCommand ofRecord(const uint32_t *r, BOOL inheritsBuffers)
 }
 - (void)resetWithRange:(NSRange)range
 {
-	for (NSUInteger i = range.location; i < _commands.size() && i - range.location < range.length; i++)
+	for (NSUInteger i = range.location; i < _commands.size() && i - range.location < range.length; i++) {
+		if (_records)   // (a command only a shader encoded: never asked for here)
+			memset([self record:i], 0, 4 * RDNA4_MTLC_ICB_CLEARED);
 		[[self used:i] reset];
+	}
 }
 - (void)blitReset:(NSRange)range
 {
