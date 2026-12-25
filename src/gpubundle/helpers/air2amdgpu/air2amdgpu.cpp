@@ -3606,6 +3606,79 @@ static std::string endSelfCalls(Function *root) {
 	return "";
 }
 
+// A local array that only ever holds constants, all stored before any is read, as a constant table, which a kernel reads from its code
+// object (tablesInMemory). PyTorch's igamma has a float[25][25] of coefficients: Metal's compiler stores its 625 numbers one by one, each
+// lane made them anew in scratch, and every inlined call had an array of its own. Only arrays read at an index known at run time and of
+// more than 32 words, the most a vector of registers holds: smaller ones AMDGPU can keep in registers.
+static void constantArrays(Function &f) {
+	const DataLayout &dl = f.getParent()->getDataLayout();
+	SmallVector<AllocaInst *, 4> arrays;
+	for (Instruction &i : f.getEntryBlock())
+		if (auto *a = dyn_cast<AllocaInst>(&i); a && a->isStaticAlloca() && a->getAllocationSize(dl) && a->getAllocationSize(dl)->getFixedValue() > 128)
+			arrays.push_back(a);
+	if (arrays.empty())
+		return;
+	DominatorTree dt(f);
+	for (AllocaInst *a : arrays) {
+		SmallVector<std::pair<Instruction *, int64_t>, 8> pointers{{a, 0}};   // and their offsets (-1: known at run time)
+		SmallVector<std::pair<StoreInst *, int64_t>, 64> stores;
+		SmallVector<LoadInst *, 8> loads;
+		SmallVector<Instruction *, 4> marks;   // the array's lifetime
+		SmallVector<uint8_t, 0> bytes(a->getAllocationSize(dl)->getFixedValue());
+		bool plain = true, indexed = false;
+		for (unsigned n = 0; n < pointers.size() && plain; n++) {
+			auto [p, offset] = pointers[n];
+			for (User *u : p->users()) {
+				auto *g = dyn_cast<GetElementPtrInst>(u);
+				auto *l = dyn_cast<LoadInst>(u);
+				auto *s = dyn_cast<StoreInst>(u);
+				if (isa<BitCastInst>(u) && u->getType()->isPointerTy()) {   // (to the same type: AIR has them)
+					pointers.push_back({cast<Instruction>(u), offset});
+				} else if (g && g->getType()->isPointerTy()) {
+					APInt by(dl.getIndexTypeSizeInBits(g->getType()), 0);
+					const bool fixed = offset >= 0 && g->accumulateConstantOffset(dl, by) && !by.isNegative();
+					indexed |= !fixed;
+					pointers.push_back({g, fixed ? offset + by.getSExtValue() : -1});
+				} else if (l && l->isSimple()) {
+					loads.push_back(l);
+				} else if (s && s->isSimple() && s->getPointerOperand() == p && offset >= 0 && (stores.empty() || s->getParent() == stores[0].first->getParent()) &&
+				           (isa<ConstantFP>(s->getValueOperand()) || isa<ConstantInt>(s->getValueOperand())) &&
+				           offset + dl.getTypeStoreSize(s->getValueOperand()->getType()).getFixedValue() <= bytes.size()) {
+					stores.push_back({s, offset});
+				} else if (isa<LifetimeIntrinsic>(u)) {
+					marks.push_back(cast<Instruction>(u));
+				} else {
+					plain = false;
+				}
+			}
+		}
+		if (!plain || !indexed || stores.empty())
+			continue;
+		llvm::sort(stores, [](const auto &x, const auto &y) { return x.first->comesBefore(y.first); });
+		if (!all_of(loads, [&](LoadInst *l) { return dt.dominates(stores.back().first, l); }))
+			continue;
+		for (auto [s, offset] : stores) {
+			auto *number = dyn_cast<ConstantFP>(s->getValueOperand());
+			const APInt bits = number ? number->getValueAPF().bitcastToAPInt() : cast<ConstantInt>(s->getValueOperand())->getValue();
+			for (unsigned k = 0; k < dl.getTypeStoreSize(s->getValueOperand()->getType()).getFixedValue(); k++)
+				bytes[offset + k] = static_cast<uint8_t>(bits.lshr(8 * k).zextOrTrunc(8).getZExtValue());
+			s->eraseFromParent();
+		}
+		for (Instruction *i : marks)
+			i->eraseFromParent();
+		Constant *numbers = ConstantDataArray::get(f.getContext(), ArrayRef<uint8_t>(bytes));
+		auto *table = new GlobalVariable(*f.getParent(), numbers->getType(), true, GlobalValue::InternalLinkage, numbers, a->getName() + ".table", nullptr,
+		                                 GlobalValue::NotThreadLocal, 4);
+		table->setAlignment(a->getAlign());
+		for (auto [p, offset] : drop_begin(pointers))
+			p->mutateType(table->getType());
+		a->mutateType(table->getType());
+		a->replaceAllUsesWith(table);
+		a->mutateType(PointerType::get(f.getContext(), dl.getAllocaAddrSpace()));
+		a->eraseFromParent();
+	}
+}
+
 // A fragment shader's writes to device memory made by the pixels it covers only, not by the helper lanes that fill up their quads: LLVM leaves
 // whole-quad mode for texture and buffer-resource writes but not for these (Mesa's nir_lower_helper_writes), so a pixel on an edge shared by
 // two triangles counted twice as soon as the shader used an interpolated value. An atomic gives a helper lane zero. (Not a flat pointer: it is
@@ -3768,6 +3841,10 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 			}
 	if (std::string why = endSelfCalls(air); !why.empty())
 		return why;
+	if (!pal)
+		for (Function &f : m)
+			if (!f.isDeclaration())
+				constantArrays(f);
 	// Threadgroup variables have no initial value in Metal, but AIR can carry one (vkQuake's SPIRV-Cross light_mask: zeros), which
 	// AMDGPU refuses for LDS: dropped.
 	for (GlobalVariable &g : m.globals())
