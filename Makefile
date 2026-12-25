@@ -5,6 +5,7 @@
 #   make CONFIG=DEBUG     the same without optimisation and with DEBUG defined
 #   make VMTEST=1         the VM smoke-test variant (see below)
 #   make PVGPU=0          without the paravirtual GPU and what the native accelerator shares with it (see below)
+#   make package GADGET=0 the installer without the menu bar app, which needs Xcode (see below)
 #   make test             the host tests (no GPU needed)
 #   make clean            remove what this Makefile builds; `make distclean` removes Build/
 #   make product-dir      print the directory the products of this configuration go to
@@ -55,6 +56,12 @@ VMTEST       ?= 0
 # merely in the kext, Restart and Shut Down from the Apple menu once froze the machine (2026-10-14, cause inside macOS unknown);
 # every release and the rig have run PVGPU=1 builds since. To re-test with the paravirtual GPU off, then remove this flag.
 PVGPU        ?= 1
+
+# GADGET=0: `make package` neither builds the menu bar app nor puts it into the installer. The app needs Xcode (xcstringstool, actool);
+# the rest of the package is made with the Command Line Tools alone.
+GADGET       ?= 1
+GADGET_0     =
+GADGET_1     = gadget
 
 ARCH         = x86_64
 DEPLOY       = 11.0
@@ -273,9 +280,9 @@ metal-driver:
 	sh src/gpubundle/build.sh
 
 # One installer for the driver bundle and its daemons (tools/package/package.sh): AMDRadeonRDNA4-<version>.pkg in the product dir. Needs
-# the translator (make metal-helper) and RADV (make mesa) built first; the kext is not in it.
-package: metal-driver gadget
-	sh tools/package/package.sh $(PRODUCT_DIR) $(VERSION)
+# the translator (make metal-helper) and RADV (make mesa) built first; the kext is not in it. GADGET=0 leaves the menu bar app out.
+package: metal-driver $(GADGET_$(GADGET))
+	sh tools/package/package.sh $(PRODUCT_DIR) $(VERSION) $(GADGET)
 
 # The Metal kernel translator's run-time helper for the rig (M3, docs/m1-stream.md s.5b); builds LLVM for x86_64 the first time.
 metal-helper:

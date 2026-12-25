@@ -1,5 +1,5 @@
 #!/bin/sh
-# package.sh <product dir> <version>: AMDRadeonRDNA4-<version>.pkg in the product dir (`make package`; docs/packaging-plan.md), from the
+# package.sh <product dir> <version> [1|0]: AMDRadeonRDNA4-<version>.pkg in the product dir (`make package`; docs/packaging-plan.md), from the
 # driver bundle `make metal-driver` built. Three components, one installer:
 #   core    (required)  /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle; the LaunchDaemons org.rdna4.air2amdgpu (the shader translator
 #                       for WindowServer, whose sandbox cannot start it), org.rdna4.iop (CoreDisplay's setup each boot) and org.rdna4.fan
@@ -8,19 +8,26 @@
 #   logd    (chosen)    the LaunchDaemon org.rdna4.logd: each boot's kernel log in /var/log/rdna4
 #   vulkan  (chosen)    RADV's manifest in /usr/local/share/vulkan/icd.d, where Khronos's Vulkan loader looks, and Mesa's Anti-Lag
 #                       layer's in implicit_layer.d
-#   gadget  (chosen)    /Applications/RDNA4Gadget.app, the menu bar app (`make gadget`)
+#   gadget  (chosen)    /Applications/RDNA4Gadget.app, the menu bar app (`make gadget`); left out by a third argument of 0
+#                       (`make package GADGET=0`), for a Mac without Xcode, which the app needs
 # The scripts stop and remove what the per-component install.sh scripts of 0.3 put in place first. Unsigned (packaging-plan.md:
 # no Developer ID while the driver needs AMFI relaxed). The kext is not in it: OpenCore injects it (README, Installing).
 set -eu
 dir=${1:?usage: package.sh <product dir> <version>}
 version=${2:?usage: package.sh <product dir> <version>}
+case ${3:-1} in   # (the Makefile's GADGET)
+	1) gadget=gadget ;;
+	0) gadget= ;;
+	*) echo "package.sh: GADGET is 1, or 0 for a package without the menu bar app, not $3" >&2; exit 1 ;;
+esac
 bundle=AMDRadeonRDNA4MTLDriver.bundle
 installed=/Library/GPUBundles/$bundle
 helpers=$installed/Contents/Helpers
 id=com.rx4darwin.AMDRadeonRDNA4
 [ -f "$dir/$bundle/Contents/MacOS/AMDRadeonRDNA4MTLDriver" ] || { echo "no $dir/$bundle: make metal-driver" >&2; exit 1; }
 [ -x "$dir/$bundle/Contents/Helpers/air2amdgpu" ] || { echo "the bundle has no translator: make metal-helper, then make metal-driver" >&2; exit 1; }
-[ -x "$dir/RDNA4Gadget.app/Contents/MacOS/RDNA4Gadget" ] || { echo "no $dir/RDNA4Gadget.app: make gadget" >&2; exit 1; }
+# (build.sh signs the app last: one that a failed build left behind does not verify)
+[ -z "$gadget" ] || codesign --verify "$dir/RDNA4Gadget.app" 2> /dev/null || { echo "no finished $dir/RDNA4Gadget.app: make gadget" >&2; exit 1; }
 
 w=$dir/pkg
 rm -rf "$w"
@@ -90,12 +97,14 @@ if [ -f "$dir/$bundle/Contents/Resources/VkLayer_MESA_anti_lag.json" ]; then   #
 fi
 
 # gadget
+if [ -n "$gadget" ]; then
 r=$w/gadget-root
 mkdir -p "$r/Applications"
 cp -R "$dir/RDNA4Gadget.app" "$r/Applications/"
 # in /Applications even where another copy of it is (pkgbuild makes an app relocatable: the installer would update that one instead)
 pkgbuild --analyze --root "$r" "$w/gadget-components.plist" > /dev/null
 plutil -replace 0.BundleIsRelocatable -bool NO "$w/gadget-components.plist"
+fi
 
 # scripts: preinstall stops and removes the old pieces and this component's daemons, postinstall starts them
 script() {
@@ -122,7 +131,7 @@ rm -rf "/Applications/RDNA4 Gadget.app"'   # (its name before 0.5.0)
 
 # (pkgutil lists ._ entries: the files' com.apple.provenance attribute, which macOS sets again at once; the installer writes them back
 # as attributes, not as files)
-for c in core logd vulkan gadget; do
+for c in core logd vulkan $gadget; do
 	scripts= components=
 	[ -d "$w/$c-scripts" ] && scripts="--scripts $w/$c-scripts"
 	[ -f "$w/$c-components.plist" ] && components="--component-plist $w/$c-components.plist"
@@ -161,5 +170,9 @@ cat > "$w/distribution.xml" <<EOF
 	<pkg-ref id="$id.gadget" version="$version">gadget.pkg</pkg-ref>
 </installer-gui-script>
 EOF
+if [ -z "$gadget" ]; then   # (without the app: its line, its choice and its package go)
+	sed -e '/<line choice="gadget"\/>/d' -e '/<choice id="gadget"/,/<\/choice>/d' -e '/gadget\.pkg/d' "$w/distribution.xml" > "$w/d.xml"
+	mv "$w/d.xml" "$w/distribution.xml"
+fi
 productbuild --quiet --distribution "$w/distribution.xml" --package-path "$w" "$dir/AMDRadeonRDNA4-$version.pkg"
 echo "Built $dir/AMDRadeonRDNA4-$version.pkg"
