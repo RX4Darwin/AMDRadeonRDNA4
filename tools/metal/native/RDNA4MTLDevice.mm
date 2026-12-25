@@ -3778,6 +3778,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	const NSUInteger s = slices.location;
 	const BOOL threeD = t->_type == MTLTextureType3D && type == MTLTextureType3D && !s;
 	const BOOL plane = t->_type == MTLTextureType3D && type == MTLTextureType2D && levels.length <= 1 && s < MAX(t->_depth >> l, (NSUInteger)1);
+	const BOOL rows = t->_type == MTLTextureType1DArray;   // (its slices are rows)
 	const BOOL layered = t->_slices && (type == MTLTextureTypeCube || type == MTLTextureTypeCubeArray || type == MTLTextureType2DArray);
 	const BOOL converted = format != t->_format && (xr::is((uint32_t)format) || xr::is((uint32_t)t->_format));   // (its memory is not its bytes)
 	// A BC texture as one of its blocks' size, RG32Uint or RGBA16Uint of BC1 (a kernel writing blocks): a block a texel, sizes rounded up.
@@ -3788,7 +3789,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	BOOL blocksFit = !bcFormat(format) || t.block > 1;
 	for (NSUInteger k = l; k < l + shown && block > 1 && (shown > 1 || layered || threeD); k++)
 		blocksFit = blocksFit && [t wide:k] == MAX(wide >> (t->_chainFirst + k), (NSUInteger)1) && [t high:k] == MAX(high >> (t->_chainFirst + k), (NSUInteger)1);
-	if (t->_isDepth || !t->_fm || !_fm || converted || _fm->bpp != t->_fm->bpp || !blocksFit || l >= have || (s && !plane && (t->_slices ? s >= t->_slices : YES)) ||
+	if (t->_isDepth || !t->_fm || !_fm || converted || _fm->bpp != t->_fm->bpp || !blocksFit || l >= have || (s && !plane && s >= (rows ? t->_layers : t->_slices)) ||
 	    (t->_type == MTLTextureType3D && !threeD && !plane)) {
 		rdna4Error([NSString stringWithFormat:@"a view of format %lu, type %lu, levels %lu+%lu, slices %lu+%lu of a texture of format %lu: only colour "
 		                                      @"textures, the same size a pixel, an array's slices or a 3D texture's levels, so far",
@@ -3815,7 +3816,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	_plane = t->_plane;
 	_surfaceRows = l ? NULL : t->_surfaceRows;   // a level of a shadowed texture: ponytail, level 0 only is kept current
 	_surfaceRowBytes = t->_surfaceRowBytes;
-	const NSUInteger base = t->_levelOffset[l] + s * t->_levelSlice[l];   // (_levelSlice is 0 but for arrays, cubes and 3D textures)
+	const NSUInteger base = t->_levelOffset[l] + s * (rows ? t->_rowBytes : t->_levelSlice[l]);   // (_levelSlice is 0 but for arrays, cubes and 3D textures)
 	_offset = t->_offset + base;
 	_rowBytes = t->_levelRow[l] ?: t->_rowBytes;
 	_width = unitsOf(MAX(t->_width >> l, (NSUInteger)1), block);   // (a BC view's stay texels)
@@ -3825,12 +3826,12 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	_type = threeD ? MTLTextureType3D : layered ? type : t->_samples > 1 ? t->_type : type == MTLTextureType1DArray || type == MTLTextureType1D ? type : MTLTextureType2D;
 	_slices = layered ? MIN(slices.length ?: (t->_slices - s), t->_slices - s) : 0;
 	_layers = layered ? (_type == MTLTextureTypeCube || _type == MTLTextureTypeCubeArray ? MAX(_slices / 6, (NSUInteger)1) : _slices)
-	                  : (t->_type == MTLTextureType1DArray ? t->_layers : 1);
+	                  : (rows && _type == MTLTextureType1DArray ? MIN(slices.length ?: t->_layers - s, t->_layers - s) : 1);
 	_slicePitch = threeD || layered ? t->_levelSlice[l] : 0;
 	_depth = threeD ? MAX(t->_depth >> l, (NSUInteger)1) : 1;
 	_levels = MIN(levels.length ?: 1, have - l);
 	for (NSUInteger k = 0; k < _levels; k++) {
-		_levelOffset[k] = t->_levelOffset[l + k] + s * t->_levelSlice[l + k] - base;
+		_levelOffset[k] = t->_levelOffset[l + k] + s * (rows ? t->_rowBytes : t->_levelSlice[l + k]) - base;
 		_levelRow[k] = t->_levelRow[l + k] ?: t->_rowBytes;
 		_levelSlice[k] = threeD || layered ? t->_levelSlice[l + k] : 0;
 	}
@@ -11972,7 +11973,7 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 		NSError *why = (fromSurface ? nil : colourOnly(from)) ?: colourOnly(to);
 		if (why)
 			return why;
-		const BOOL from1DArray = from.textureType == MTLTextureType1DArray;
+		const BOOL from1DArray = from.textureType == MTLTextureType1DArray && ![(RDNA4MTLTexture *)from vramTarget];   // (in the card's memory: a view of its row)
 		RDNA4MTLTexture *f = from1DArray ? (!fromLevel && fromSlice < from.arrayLength ? (RDNA4MTLTexture *)from : nil)
 		                                 : [(RDNA4MTLTexture *)from image:fromLevel slice:fromSlice];
 		const BOOL toTarget = [(RDNA4MTLTexture *)to vramTarget];
