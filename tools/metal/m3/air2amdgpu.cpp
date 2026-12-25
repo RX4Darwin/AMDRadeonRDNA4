@@ -1712,13 +1712,16 @@ static std::string legalize(Function &k) {
 		const bool drawStage = (k.getCallingConv() == CallingConv::AMDGPU_PS || k.getCallingConv() == CallingConv::AMDGPU_GS) && gLevelTables;
 		// Textures 16-30 (their T#s from RDNA4_MTLC_TABLE_TEXTURES_HIGH of the table): their levels at RDNA4_MTLC_LEVEL_FIRST_HIGH, a
 		// fragment shader's level 7 of them as level 6 (include/rdna4mtlc.h RDNA4_MTLC_LEVEL_SLOT). Which range: the T#'s place in the table.
+		// A word of the fragment stage's table
+		auto fragmentWord = [&](uint64_t offset, Type *type) -> Value * {
+			Value *table = b.CreateOr(b.CreateZExt(k.getArg(gTableArg), b.getInt64Ty()), b.CreateShl(b.CreateZExt(k.getArg(gTableArg + 1), b.getInt64Ty()), 32));
+			return b.CreateAlignedLoad(type, b.CreateIntToPtr(b.CreateAdd(table, b.getInt64(offset)), PointerType::get(k.getContext(), 4)), Align(4));
+		};
 		// The samples of the pass's targets, from the fragment stage's table (the PV host leaves them out: 1)
 		auto passSamples = [&]() -> Value * {
 			if (k.getCallingConv() != CallingConv::AMDGPU_PS)
 				return b.getInt32(1);
-			Value *table = b.CreateOr(b.CreateZExt(k.getArg(gTableArg), b.getInt64Ty()), b.CreateShl(b.CreateZExt(k.getArg(gTableArg + 1), b.getInt64Ty()), 32));
-			Value *at = b.CreateIntToPtr(b.CreateAdd(table, b.getInt64(RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE)), PointerType::get(k.getContext(), 4));
-			return b.CreateBinaryIntrinsic(Intrinsic::umax, b.CreateLShr(b.CreateAlignedLoad(b.getInt32Ty(), at, Align(4)), 8), b.getInt32(1));
+			return b.CreateBinaryIntrinsic(Intrinsic::umax, b.CreateLShr(fragmentWord(RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE, b.getInt32Ty()), 8), b.getInt32(1));
 		};
 		auto levelDescriptor = [&](Value *texture, Value *level) {
 			k.addFnAttr("rdna4-levels");
@@ -2372,15 +2375,15 @@ static std::string legalize(Function &k) {
 			r = wrapTexel(texel);   // {texel, i8 0}
 		} else if (name == "fence_texture_2d") {   // the thread's texture writes seen by its reads after: their memory, in order
 			b.CreateFence(AtomicOrdering::AcquireRelease, ctx.getOrInsertSyncScopeID("agent"));
-		} else if (name.starts_with("get_sample_position.")) {   // the positions the host programs (kLocs, Metal's own); one sample: the centre
-			static const float at[30] = {.5f, .5f, .75f, .75f, .25f, .25f, .375f, .125f, .875f, .375f, .125f, .625f, .625f, .875f,   // of 1, 2, 4 samples
-			                             .5625f, .3125f, .4375f, .6875f, .8125f, .5625f, .3125f, .1875f,   // of 8
-			                             .1875f, .8125f, .0625f, .4375f, .6875f, .9375f, .9375f, .0625f};
-			Value *all = ConstantDataVector::get(k.getContext(), ArrayRef<float>(at));
-			Value *last = b.CreateSub(passSamples(), b.getInt32(1)), *index = b.CreateAdd(last, b.CreateAnd(c->getArgOperand(0), last));
+		} else if (name.starts_with("get_sample_position.")) {   // the pass's, as the rasteriser has them (RDNA4_MTLC_TABLE_SAMPLE_POSITIONS)
+			Value *all = k.getCallingConv() == CallingConv::AMDGPU_PS ? fragmentWord(RDNA4_MTLC_TABLE_SAMPLE_POSITIONS, b.getInt64Ty()) : b.getInt64(0);
+			Value *sample = b.CreateShl(b.CreateAnd(c->getArgOperand(0), 7), 3);
+			Value *xy = b.CreateTrunc(b.CreateLShr(all, b.CreateZExt(sample, b.getInt64Ty())), b.getInt32Ty());
 			r = PoisonValue::get(c->getType());
-			for (unsigned axis = 0; axis < 2; axis++)
-				r = b.CreateInsertElement(r, b.CreateExtractElement(all, b.CreateAdd(b.CreateShl(index, 1), b.getInt32(axis))), axis);
+			for (unsigned axis = 0; axis < 2; axis++) {
+				Value *at = b.CreateXor(b.CreateAnd(b.CreateLShr(xy, 4 * axis), 15), 8);   // + 8: from the pixel's corner
+				r = b.CreateInsertElement(r, b.CreateFMul(b.CreateUIToFP(at, b.getFloatTy()), ConstantFP::get(b.getFloatTy(), 1.0 / 16)), axis);
+			}
 		} else if (name.starts_with("simdgroup_matrix_8x8_init_filled.")) {   // (every element the same: also those of a lane's 64 that are not its own)
 			r = b.CreateVectorSplat(cast<FixedVectorType>(c->getType())->getElementCount(), c->getArgOperand(0));
 		} else if (name.starts_with("simdgroup_matrix_8x8_init_diag.")) {   // a lane's own two elements (matrixMultiplyAccumulate): row and columns

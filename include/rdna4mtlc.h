@@ -87,6 +87,9 @@ enum { kMtlcNext = 0, kMtlcDeliver = 1 };
  * base instance, u32 0}. The draw's vertices are patch << RDNA4_MTLC_PATCH_POINT_BITS | point (65 x 65 at most). */
 #define RDNA4_MTLC_TABLE_PATCHES (0xd18u - 0x400u)
 #define RDNA4_MTLC_PATCH_POINT_BITS 13
+/* The fragment stage's u64 sample positions, for get_sample_position: a byte a sample, signed 4-bit x and y in 1/16 pixel from the centre
+ * (PA_SC_AA_SAMPLE_LOCS_PIXEL_*_0 and _1). 0xd28 of the state page. The PV host leaves it 0: the centre. */
+#define RDNA4_MTLC_TABLE_SAMPLE_POSITIONS (0xd28u - 0x800u)
 /* An indirect command buffer that shaders encode into (Metal's command_buffer): its handle is the address of a header, the u32 count of its
  * commands first, and a record a command after it. A command's record, as u32 (the 64-bit ones two of them): what a shader or the CPU has
  * set of it, everything else 0. Reset clears the first RDNA4_MTLC_ICB_CLEARED, the masks of what is set past them included. */

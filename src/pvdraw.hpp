@@ -412,6 +412,39 @@ static inline void tiledImage(uint32_t *t, uint64_t gpu, uint32_t format, uint32
 	t[4] = (slices - 1) & 0x3fff;
 }
 
+// What a draw is told of a pixel's sample positions: PA_SC_AA_SAMPLE_LOCS_PIXEL_*_0 and _1 (samples 0-3, 4-7: signed 4-bit x and y, in 1/16
+// pixel from the centre), PA_SC_CENTROID_PRIORITY_0 and _1 (both the same) and PA_SC_SAMPLE_PROPERTIES.MAX_SAMPLE_DIST.
+struct SampleRegs {
+	uint32_t locs[2], centroid, maxDist;
+};
+
+// Of `count` (2, 4 or 8) positions, each -8 .. 7. The centroid order is the samples by their distance from the centre, of equal ones the
+// first (radv_compute_centroid_priority); the largest offset as radv_emit_msaa_state takes it.
+static inline SampleRegs sampleRegs(const int8_t (*at)[2], uint32_t count) {
+	SampleRegs r = {};
+	uint32_t far[8] = {}, order[8] = {};
+	for (uint32_t i = 0; i < count; i++) {
+		const int32_t x = at[i][0], y = at[i][1];
+		const uint32_t ax = static_cast<uint32_t>(x < 0 ? -x : x), ay = static_cast<uint32_t>(y < 0 ? -y : y), m = ax > ay ? ax : ay;
+		r.locs[i / 4] |= (static_cast<uint32_t>(x & 15) | static_cast<uint32_t>(y & 15) << 4) << 8 * (i % 4);
+		r.maxDist = m > r.maxDist ? m : r.maxDist;
+		far[i] = ax * ax + ay * ay;
+		uint32_t k = i;
+		for (; k && far[order[k - 1]] > far[i]; k--)
+			order[k] = order[k - 1];
+		order[k] = i;
+	}
+	for (uint32_t i = 0; i < 8; i++)
+		r.centroid |= order[i & (count - 1)] << 4 * i;
+	return r;
+}
+
+// By log2 of the samples: Metal's default positions (getDefaultSamplePositions:count:), RADV's constants for them
+static constexpr SampleRegs kDefaultSamples[4] = {{},
+                                                  {{0x0000cc44u, 0}, 0x10101010u, 4},
+                                                  {{0x622ae6aeu, 0}, 0x32103210u, 6},
+                                                  {{0xbd153fd1u, 0x9773f95bu}, 0x76543210u, 7}};
+
 // A linear 3D image's T#, as linearImage: its slices `depth` deep, the hardware's own pitches: rows the row's bytes aligned to 128, slices
 // `height` rows of them aligned to 256 (rdna4-mtltex3d, 2026-11-04).
 static inline void linearVolume(uint32_t *t, uint64_t gpu, uint32_t format, uint32_t sel, uint32_t w, uint32_t h, uint32_t depth) {
