@@ -29,6 +29,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Multisampled depth and stencil are resolved.** The driver told programs it could and then left the texture they asked for empty, with no
   error. Every filter works (the first sample, the nearest, the farthest; a stencil by its depth's sample), into any level and slice.
   `test/depth-resolve-probe.m`: 0 of 108 cases wrong (108 before).
+- **Multisampled textures are copied.** A blit encoder's copy between two multisampled colour, depth or stencil textures was refused, or for
+  depth left out without an error. `test/samples-copy-probe.m`: 108 of 108 cases wrong before, 0 now.
 - **Shaders can encode indirect command buffers.** A renderer that picks its draws on the card (`render_command` and `compute_command` in a
   kernel) got no pipeline for that kernel. Draws, indexed draws and dispatches now work, with pipelines, buffers, threadgroup memory and, on
   macOS 26, state of their own, over what the CPU encoded or on their own, and reset, copied and executed in the same command buffer. The CPU

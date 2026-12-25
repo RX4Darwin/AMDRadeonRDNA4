@@ -4123,6 +4123,13 @@ static uint64_t tiledBytes(uint64_t width, uint64_t height, uint32_t bpp)
 	return (width + w - 1) / w * ((height + h - 1) / h) << 16;
 }
 
+// The bytes of a multisampled colour image: whole 128x128-pixel blocks (samples of under 4 bytes together: a 64 KiB block is wider, up to 256)
+static uint64_t samplesBytes(uint64_t width, uint64_t height, uint32_t bpp, uint32_t samples)
+{
+	const uint64_t align = bpp * samples < 4 ? 255 : 127;
+	return ((width + align) & ~align) * ((height + align) & ~align) * bpp * samples;
+}
+
 - (void)placedAt:(const HeapPlace *)place
 {
 	if (place)
@@ -4201,9 +4208,7 @@ static uint64_t tiledBytes(uint64_t width, uint64_t height, uint32_t bpp)
 	if (msaa) {   // 64KB_2D in whole 128x128 blocks (msaaSurface's), the colour block's pitch its width; drawn, cleared and resolved on the card
 		_samples = (uint32_t)d.sampleCount;
 		_rowBytes = d.width * _fm->bpp;
-		// (fragments of under 4 bytes: a 64 KiB block is wider than 128 pixels, up to 256)
-		const NSUInteger align = _fm->bpp * _samples < 4 ? 255 : 127;
-		const uint64_t msaaBytes = (uint64_t)((d.width + align) & ~align) * ((d.height + align) & ~align) * _fm->bpp * _samples;
+		const uint64_t msaaBytes = samplesBytes(d.width, d.height, _fm->bpp, _samples);
 		const kern_return_t kr = textureVram(device, place, msaaBytes, &_vram);
 		if (kr) {
 			rdna4Error([NSString stringWithFormat:@"a %lux%lu %ux MSAA texture (%llu bytes)", (unsigned long)d.width, (unsigned long)d.height, _samples, msaaBytes], kr);
@@ -11117,7 +11122,7 @@ static NSUInteger imageCount(id<MTLTexture> t)
 }
 
 // A texture whose images (a 3D texture's: each level, all its planes) the whole-texture and the slice-and-level copies go through one by
-// one: not depth (a pair of those is copiesDepth's) or multisampled (those are left as they were).
+// one: not depth (a pair of those is copiesDepth's) or multisampled (copySamples).
 static BOOL copiesImages(id<MTLTexture> t)
 {
 	if (![(id)t isKindOfClass:[RDNA4MTLTexture class]])
@@ -11153,6 +11158,32 @@ static BOOL copyDepthImage(RDNA4MTLCommandBuffer *cb, RDNA4MTLTexture *from, NSU
 			cardRowCopy(cb, stencil ? f.stencilGpu : f.depthGpu, bytes, stencil ? t.stencilGpu : t.depthGpu, bytes, bytes, 1);
 		else
 			tileCopy(cb, f, t, stencil);
+	}
+	return YES;
+}
+
+// Multisampled images, whole ones only (as Metal has it): the card's bytes, laid out alike in two of one size, format and sample count.
+// NO: not multisampled
+static BOOL copySamples(RDNA4MTLCommandBuffer *cb, id<MTLTexture> from, MTLOrigin o, MTLSize size, id<MTLTexture> to, MTLOrigin at)
+{
+	if (from.sampleCount <= 1 && to.sampleCount <= 1)
+		return NO;
+	RDNA4MTLTexture *f = [(id)from isKindOfClass:[RDNA4MTLTexture class]] ? (RDNA4MTLTexture *)from : nil;
+	RDNA4MTLTexture *t = [(id)to isKindOfClass:[RDNA4MTLTexture class]] ? (RDNA4MTLTexture *)to : nil;
+	if (!f || !t || f.samples != t.samples || f.isDepth != t.isDepth || f.width != t.width || f.height != t.height || o.x || o.y || o.z || at.x || at.y || at.z ||
+	    size.width != f.width || size.height != f.height || (f.isDepth ? f.pixelFormat != t.pixelFormat : f.bpp != t.bpp)) {
+		NSString *what = [NSString stringWithFormat:@"a copy of %lux%lu pixels between textures of %lu and %lu samples, formats %lu and %lu, %lux%lu and %lux%lu",
+		                  (unsigned long)size.width, (unsigned long)size.height, (unsigned long)from.sampleCount, (unsigned long)to.sampleCount,
+		                  (unsigned long)from.pixelFormat, (unsigned long)to.pixelFormat, (unsigned long)from.width, (unsigned long)from.height,
+		                  (unsigned long)to.width, (unsigned long)to.height];
+		[cb recordDraw:^NSError * { return rdna4Error(what, 0); }];
+	} else if (f.isDepth) {
+		copyDepthImage(cb, f, 0, 0, t, 0, 0);
+	} else {
+		[cb hold:f];
+		[cb hold:t];
+		const uint64_t bytes = samplesBytes(f.width, f.height, f.bpp, f.samples);
+		cardRowCopy(cb, f.gpuBase, bytes, t.gpuBase, bytes, bytes, 1);
 	}
 	return YES;
 }
@@ -11690,6 +11721,8 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 	[self flushPendingSyncs];
 	[_commandBuffer uses:from];
 	[_commandBuffer writesTo:to];
+	if (copySamples(_commandBuffer, from, fromOrigin, size, to, toOrigin))
+		return;
 	if (copiesDepth(from, to)) {   // a region of each: the depth, the stencil or both
 		RDNA4MTLTexture *f = (RDNA4MTLTexture *)from, *t = (RDNA4MTLTexture *)to;
 		for (int stencil = 0; stencil < 2 && size.width && size.height && size.depth; stencil++) {
@@ -11915,7 +11948,8 @@ static RDNA4MTLTexture *hostRowsOnCard(id<MTLTexture> t)
 			if (depth && copyDepthImage(_commandBuffer, (RDNA4MTLTexture *)from, fromSlice + s, fromLevel + l, (RDNA4MTLTexture *)to,
 			                            toSlice + s, toLevel + l))
 				continue;
-			if (!canCopyImage(from, fromSlice + s, fromLevel + l, to, toSlice + s, toLevel + l, size.width)) {
+			if (from.sampleCount == 1 && to.sampleCount == 1 &&   // (else copySamples)
+			    !canCopyImage(from, fromSlice + s, fromLevel + l, to, toSlice + s, toLevel + l, size.width)) {
 				RTRACE(20, @"a texture copy left out: level %lu slice %lu, format %lu type %lu to format %lu type %lu, %lu texels a row",
 				       (unsigned long)(fromLevel + l), (unsigned long)(fromSlice + s), (unsigned long)from.pixelFormat,
 				       (unsigned long)from.textureType, (unsigned long)to.pixelFormat, (unsigned long)to.textureType,
