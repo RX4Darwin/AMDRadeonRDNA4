@@ -81,6 +81,12 @@ enum { kMtlcNext = 0, kMtlcDeliver = 1 };
 /* The vertex stage's u32 viewport + 1 of a draw run once for each viewport of setViewports:count: (its RGFX header's bit 29: the shader writes
  * [[viewport_array_index]]): as the layer, a primitive of another viewport is put outside the view; 0 draws them all. 0xd10 of the state page. */
 #define RDNA4_MTLC_TABLE_VIEWPORT (0xd10u - 0x400u)
+/* The vertex stage's u64 address of a drawPatches' block, for a post-tessellation function (its RGFX blob's "TESS" record). 0xd18 of the state
+ * page. The block: {u64 address of the control points' indices, u32 their bytes (0: none), u32 control points a patch, u64 address of the
+ * points, u64 address of the patches}; a point is {float u, v}, a patch {u32 its first point, u32 patch_id, u32 its instance, less the draw's
+ * base instance, u32 0}. The draw's vertices are patch << RDNA4_MTLC_PATCH_POINT_BITS | point (65 x 65 at most). */
+#define RDNA4_MTLC_TABLE_PATCHES (0xd18u - 0x400u)
+#define RDNA4_MTLC_PATCH_POINT_BITS 13
 /* An indirect command buffer that shaders encode into (Metal's command_buffer): its handle is the address of a header, the u32 count of its
  * commands first, and a record a command after it. A command's record, as u32 (the 64-bit ones two of them): what a shader or the CPU has
  * set of it, everything else 0. Reset clears the first RDNA4_MTLC_ICB_CLEARED, the masks of what is set past them included. */

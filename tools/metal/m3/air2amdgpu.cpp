@@ -3838,6 +3838,13 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	bool writesTexture = false, readsFramebuffer = false;
 	uint32_t fragmentWrites[RDNA4_MTLC_MAX_TEXTURES / 32] = {};
 	const bool samples = getenv("RDNA4_DRAW_SCRATCH") != nullptr;   // the host is the native driver, which sets a draw up for what follows
+	// a post-tessellation function: its patch, {"air.patch", "quad" or "triangle", ...}; a vertex is one of a patch's (RDNA4_MTLC_TABLE_PATCHES)
+	const auto *patch = vertex && md->getNumOperands() > 3 ? dyn_cast<MDNode>(md->getOperand(3)) : nullptr;
+	if (patch && (patch->getNumOperands() < 2 || mdString(patch, 0) != "air.patch"))
+		patch = nullptr;
+	if (patch && !samples)
+		return "tessellation is not supported here";
+	const MDNode *controlPoints = nullptr;   // its patch_control_point input: the function that reads one, and what of it
 	bool perSample = false;      // fragment: [[sample_id]] or a value at the sample: run once a sample (record "PSFL")
 	uint32_t texturesRead = 0;   // bit n: texture n is an argument the shader uses (the blob's "TXRD" record)
 	bool ordered = false;   // it has raster order groups: overlapping fragments take turns (the wait before callAir below)
@@ -3857,7 +3864,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		ordered |= !vertex && !unused && rasterOrdered(a);
 		if (vertex && kind == "air.vertex_id")
 			from[index] = 0;
-		else if (vertex && kind == "air.vertex_input" && !unused) {   // [[stage_in]]: fetched as the pipeline's vertex descriptor says
+		else if (vertex && (kind == "air.vertex_input" || kind == "air.patch_input") && !unused) {   // [[stage_in]]: fetched as the pipeline's vertex descriptor says
 			int location = -1;
 			for (unsigned k = 2; k + 1 < a->getNumOperands(); k++)
 				if (mdString(a, k) == "air.location_index")
@@ -3868,6 +3875,14 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		}
 		else if (vertex && kind == "air.instance_id")
 			from[index] = 1;
+		else if (patch && kind == "air.patch_id")
+			from[index] = 9;
+		else if (patch && kind == "air.position_in_patch" && !unused)
+			from[index] = 10;
+		else if (patch && kind == "air.patch_control_point_input" && !unused && a->getNumOperands() > 3) {
+			from[index] = 11;
+			controlPoints = a;
+		}
 		else if (vertex && kind == "air.base_instance")   // ANGLE's vertex shaders (WebGL) read it
 			from[index] = 2;
 		else if (vertex && kind == "air.base_vertex")   // the draw's base vertex (vertexStart without indices): the first vertex, s10
@@ -4228,7 +4243,11 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		return r;
 	};
 	std::vector<Value *> inValues;   // fragment: input n's value as four floats' bits
-	auto table = [&]() {   // the stage's table address, from its two user SGPRs
+	Value *tableIs = nullptr, *patchIs = nullptr;   // the table's address and the patch, in a function other than the entry
+	Value *uv = nullptr, *ofInstance = nullptr;     // (tessellated) the vertex's place in its patch, the instance past the draw's first
+	auto table = [&]() -> Value * {   // the stage's table address, from its two user SGPRs
+		if (tableIs)
+			return tableIs;
 		return b.CreateOr(b.CreateZExt(f->getArg(kTable), b.getInt64Ty()), b.CreateShl(b.CreateZExt(f->getArg(kTable + 1), b.getInt64Ty()), 32));
 	};
 	// buffer n's place in the stage's table (28-30 past both tables: RDNA4_MTLC_HIGH_BUFFERS, from the vertex table at +0x400 of the state
@@ -4259,13 +4278,14 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	// Vertex input `location` of vertex `vid` (instance: InstanceID + base instance) as the AIR argument's type t: its record in the table
 	// (RDNA4_MTLC_TABLE_ATTRIBUTES) gives the buffer, offset, stride, step and the format as a kind and a component count. Each component is
 	// read from the dword holding it (offsets and strides are multiples of 4); components past the format's are (0, 0, 0, 1).
-	auto attribute = [&](unsigned location, Value *vid, Value *instance, Type *t) -> Value * {
+	// Of a tessellated patch: step 3 by the patch, 4 by the control point `point`.
+	auto attribute = [&](unsigned location, Value *vid, Value *instance, Type *t, Value *point = nullptr) -> Value * {
 		Value *at = b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(RDNA4_MTLC_TABLE_ATTRIBUTES + 16 * location)), PointerType::get(ctx, 4));
 		Value *rec = b.CreateAlignedLoad(FixedVectorType::get(i32, 4), at, Align(16));
 		Value *offset = b.CreateExtractElement(rec, uint64_t(0)), *stride = b.CreateExtractElement(rec, 1), *info = b.CreateExtractElement(rec, 2);
 		Value *rate = b.CreateExtractElement(rec, 3);
 		Value *slot = b.CreateAnd(info, 31), *kind = b.CreateAnd(b.CreateLShr(info, 8), 15), *count = b.CreateAnd(b.CreateLShr(info, 12), 7);
-		Value *bgra = b.CreateICmpNE(b.CreateAnd(info, 1u << 15), b.getInt32(0)), *step = b.CreateAnd(b.CreateLShr(info, 16), 3);
+		Value *bgra = b.CreateICmpNE(b.CreateAnd(info, 1u << 15), b.getInt32(0)), *step = b.CreateAnd(b.CreateLShr(info, 16), 7);
 		// the buffer's address: indices 0-7 at +8 n, 8-27 at RDNA4_MTLC_TABLE_MORE_BUFFERS, 28-30 at RDNA4_MTLC_HIGH_BUFFERS (MoltenVK binds
 		// vertex buffers from 30 down)
 		Value *slotAt = b.CreateSelect(b.CreateICmpULT(slot, b.getInt32(8)), b.CreateShl(slot, 3),
@@ -4279,6 +4299,10 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		                                    b.CreateUDiv(instance, b.CreateSelect(b.CreateICmpEQ(rate, b.getInt32(0)), b.getInt32(1), rate)));
 		Value *element = b.CreateSelect(b.CreateICmpEQ(step, b.getInt32(1)), vid, b.CreateSelect(b.CreateICmpEQ(step, b.getInt32(2)), perInstance,
 		                                                                                         b.getInt32(0)));
+		if (patchIs)
+			element = b.CreateSelect(b.CreateICmpEQ(step, b.getInt32(3)), patchIs, element);
+		if (point)
+			element = b.CreateSelect(b.CreateICmpEQ(step, b.getInt32(4)), point, element);
 		Value *start = b.CreateAdd(base, b.CreateZExt(b.CreateAdd(b.CreateMul(element, stride), offset), b.getInt64Ty()));
 		// An attribute without a record (not in the descriptor, or of a format not handled) or whose buffer is not bound reads the
 		// table, which is always mapped, and gets the defaults: an unbound buffer's address is 0, and a load from there faults the GPU.
@@ -4361,14 +4385,70 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		Value *slot = b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(at)), PointerType::get(ctx, 4));
 		return b.CreateIntToPtr(b.CreateAlignedLoad(b.getInt64Ty(), slot, Align(8)), air->getArg(k)->getType());
 	};
+	// The patches' block (RDNA4_MTLC_TABLE_PATCHES): the word, address or words at `at` in it
+	auto ofPatches = [&](uint64_t at, Type *t) -> Value * {
+		auto load = [&](Value *address, Type *type) { return b.CreateAlignedLoad(type, b.CreateIntToPtr(address, PointerType::get(ctx, 4)), Align(4)); };
+		return load(b.CreateAdd(load(b.CreateAdd(table(), b.getInt64(RDNA4_MTLC_TABLE_PATCHES)), b.getInt64Ty()), b.getInt64(at)), t);
+	};
+	// The body of the function by which the shader reads control point n of its patch, both told where the table is and which patch it is
+	auto defineControlPoints = [&]() -> std::string {
+		const auto *named = dyn_cast<MDNode>(controlPoints->getOperand(2));
+		Function *read = named && named->getNumOperands() > 1 ? mdconst::dyn_extract<Function>(named->getOperand(1)) : nullptr;
+		if (!read || read->arg_size() != 2)
+			return "control points read in a way not known here";
+		read->setSection("");
+		read->setLinkage(GlobalValue::InternalLinkage);
+		read->removeFnAttr(Attribute::NoInline);
+		read->addFnAttr(Attribute::AlwaysInline);
+		IRBuilder<>::InsertPointGuard back(b);
+		b.SetInsertPoint(BasicBlock::Create(ctx, "", read));
+		tableIs = b.CreateLoad(b.getInt64Ty(), read->getArg(1));
+		patchIs = b.CreateLoad(i32, b.CreateConstInBoundsGEP1_32(b.getInt8Ty(), read->getArg(1), 8));
+		Value *address = ofPatches(0, b.getInt64Ty()), *bytes = ofPatches(8, i32);
+		Value *n = b.CreateAdd(b.CreateMul(patchIs, ofPatches(12, i32)), b.CreateZExtOrTrunc(read->getArg(0), i32));
+		Value *plain = b.CreateICmpEQ(bytes, b.getInt32(0));   // no index buffer (the table read in its place)
+		Value *at = b.CreateSelect(plain, table(), b.CreateAdd(address, b.CreateZExt(b.CreateMul(n, bytes), b.getInt64Ty())));
+		Value *word = b.CreateAlignedLoad(i32, b.CreateIntToPtr(b.CreateAnd(at, ~3ull), PointerType::get(ctx, 1)), Align(4));
+		Value *half = b.CreateAnd(b.CreateLShr(word, b.CreateShl(b.CreateTrunc(b.CreateAnd(at, 3), i32), 3)), 0xffff);
+		n = b.CreateSelect(plain, n, b.CreateSelect(b.CreateICmpEQ(bytes, b.getInt32(2)), half, word));
+		auto *members = dyn_cast<StructType>(read->getReturnType());
+		Value *all = PoisonValue::get(read->getReturnType());
+		for (unsigned k = 0; k < (members ? members->getNumElements() : 1); k++) {
+			const auto *member = 3 + k < controlPoints->getNumOperands() ? dyn_cast<MDNode>(controlPoints->getOperand(3 + k)) : nullptr;
+			const int64_t location = member && member->getNumOperands() > 1 && mdString(member, 0) == "air.location_index" ? mdInt(member, 1) : -1;
+			if (location < 0 || location >= static_cast<int64_t>(RDNA4_MTLC_MAX_ATTRIBUTES))
+				return "a control point's member " + std::to_string(k) + ": only attributes 0-15 so far";
+			Value *v = attribute(static_cast<unsigned>(location), b.getInt32(0), b.getInt32(0), members ? members->getElementType(k) : read->getReturnType(), n);
+			all = members ? b.CreateInsertValue(all, v, k) : v;
+		}
+		b.CreateRet(all);
+		tableIs = patchIs = nullptr;
+		return "";
+	};
+	auto patchHandle = [&]() -> Value * {   // what the shader hands that function: {the table, the patch}
+		IRBuilder<> entry(&f->getEntryBlock(), f->getEntryBlock().getFirstInsertionPt());
+		AllocaInst *a = entry.CreateAlloca(StructType::get(b.getInt64Ty(), i32));
+		b.CreateStore(table(), a);
+		b.CreateStore(patchIs, b.CreateConstInBoundsGEP1_32(b.getInt8Ty(), a, 8));
+		return a;
+	};
+	auto patchPlace = [&](Type *t) -> Value * {   // [[position_in_patch]]: u, v and a triangle's w
+		Value *u = b.CreateExtractElement(uv, uint64_t(0)), *v = b.CreateExtractElement(uv, 1), *r = b.CreateInsertElement(PoisonValue::get(t), u, uint64_t(0));
+		r = b.CreateInsertElement(r, v, 1);
+		return components(t) > 2 ? b.CreateInsertElement(r, b.CreateFSub(b.CreateFSub(ConstantFP::get(f32, 1.0), u), v), 2) : r;
+	};
+	auto instanceId = [&]() -> Value * {   // with the base instance
+		Value *i = b.CreateAdd(f->getArg(kInstanceId), f->getArg(kBaseInstance));
+		return ofInstance ? b.CreateAdd(i, ofInstance) : i;
+	};
 	auto callAir = [&](Value *vid) {
 		SmallVector<Value *, 4> args;
 		for (unsigned k = 0; k < air->arg_size(); k++)
 			args.push_back(from[k] >= 1000 ? throughHandles(k, static_cast<unsigned>(from[k] - 1000))
-			               : from[k] >= 500 ? attribute(static_cast<unsigned>(from[k] - 500), vid, b.CreateAdd(f->getArg(kInstanceId), f->getArg(kBaseInstance)),
+			               : from[k] >= 500 ? attribute(static_cast<unsigned>(from[k] - 500), vid, instanceId(),
 			                                          air->getArg(k)->getType())
 			               : from[k] == 0 ? b.CreateZExtOrTrunc(vid, air->getArg(k)->getType())   // uint or ushort
-			               : from[k] == 1 ? b.CreateZExtOrTrunc(b.CreateAdd(f->getArg(kInstanceId), f->getArg(kBaseInstance)), air->getArg(k)->getType())   // with the base instance
+			               : from[k] == 1 ? b.CreateZExtOrTrunc(instanceId(), air->getArg(k)->getType())
 			               : from[k] == 2 ? b.CreateZExtOrTrunc(f->getArg(kBaseInstance), air->getArg(k)->getType())
 			               : from[k] == 7 ? b.CreateZExtOrTrunc(f->getArg(kFirstVertex), air->getArg(k)->getType())
 			               : from[k] >= 400 ? fromVec4(inValues[static_cast<unsigned>(from[k] - 400)], air->getArg(k)->getType())
@@ -4378,6 +4458,9 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			               : from[k] == 6 && !samples ? Constant::getNullValue(air->getArg(k)->getType())
 			               : from[k] == 6 ? b.CreateZExtOrTrunc(b.CreateAnd(b.CreateLShr(f->getArg(kAncillary), 8), 15), air->getArg(k)->getType())
 			               : from[k] == 8 ? b.CreateZExtOrTrunc(f->getArg(kCoverage), air->getArg(k)->getType())
+			               : from[k] == 9 ? b.CreateZExtOrTrunc(patchIs, air->getArg(k)->getType())
+			               : from[k] == 10 ? patchPlace(air->getArg(k)->getType())
+			               : from[k] == 11 ? patchHandle()
 			               : from[k] >= 300 ? resource(k, RDNA4_MTLC_TABLE_SAMPLERS + 16 * static_cast<unsigned>(from[k] - 300), 16)
 			               : from[k] >= 200 ? resource(k, RDNA4_MTLC_TEXTURE_AT(static_cast<unsigned>(from[k] - 200)), 32)
 			               : from[k] >= 100 ? buffer(static_cast<unsigned>(from[k] - 100), air->getArg(k)->getType())
@@ -4421,7 +4504,21 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		BasicBlock *done = BasicBlock::Create(ctx, "done", f);
 		b.CreateCondBr(b.CreateICmpULT(lane, vertices), pos, afterPos);
 		b.SetInsertPoint(pos);
-		Value *r = callAir(b.CreateAdd(f->getArg(kVertexId), f->getArg(kFirstVertex)));
+		Value *vid = b.CreateAdd(f->getArg(kVertexId), f->getArg(kFirstVertex));
+		if (controlPoints)
+			if (const std::string why = defineControlPoints(); !why.empty())
+				return why;
+		if (patch) {   // which patch of the draw's and which point of it: {the patch's first point, the patch, the instance}, {u, v}
+			auto at = [&](uint64_t list, Value *n, uint64_t bytes, Type *t) {
+				Value *address = b.CreateAdd(ofPatches(list, b.getInt64Ty()), b.CreateMul(b.CreateZExt(n, b.getInt64Ty()), b.getInt64(bytes)));
+				return b.CreateAlignedLoad(t, b.CreateIntToPtr(address, PointerType::get(ctx, 1)), Align(4));
+			};
+			Value *record = at(24, b.CreateLShr(vid, RDNA4_MTLC_PATCH_POINT_BITS), 16, FixedVectorType::get(i32, 4));
+			Value *point = b.CreateAnd(vid, (1u << RDNA4_MTLC_PATCH_POINT_BITS) - 1);
+			patchIs = b.CreateExtractElement(record, 1), ofInstance = b.CreateExtractElement(record, 2);
+			uv = at(16, b.CreateAdd(b.CreateExtractElement(record, uint64_t(0)), point), 8, FixedVectorType::get(f32, 2));
+		}
+		Value *r = callAir(vid);
 		Value *p = r->getType()->isStructTy() ? b.CreateExtractValue(r, static_cast<unsigned>(position)) : r;
 		for (const auto &[member, slot] : {std::pair<int, uint32_t>{layerMember, RDNA4_MTLC_TABLE_LAYER}, {viewportMember, RDNA4_MTLC_TABLE_VIEWPORT}}) {
 			if (member < 0)
@@ -4727,6 +4824,11 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	if (scratch) {
 		const uint32_t scrt[2] = {0x54524353 /* "SCRT" */, static_cast<uint32_t>(scratch)};
 		out.hsaco.append(reinterpret_cast<const char *>(scrt), sizeof(scrt));
+	}
+	if (patch) {   // {"TESS", the corners of its patches | the control points it says they have << 8 (0: it does not say)}
+		const uint32_t tess[2] = {0x53534554 /* "TESS" */, (mdString(patch, 1) == "quad" ? 4u : 3u) |
+		                          (patch->getNumOperands() > 3 ? static_cast<uint32_t>(mdInt(patch, 3)) << 8 : 0)};
+		out.hsaco.append(reinterpret_cast<const char *>(tess), sizeof(tess));
 	}
 	if (!vertex) {   // bit 0: its code is for waves of 64 pixels; 1: it never discards one, nor writes memory; 2: run for each sample; 3: exports a sample mask
 		const bool keeps = !ordered && !f->hasFnAttribute("rdna4-kills") && !written && !writesTexture && maskMember < 0;

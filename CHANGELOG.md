@@ -41,6 +41,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
   it writes covers exactly those samples (it used to be all or none), one it reads is what the primitive covers, `get_num_samples` and
   `get_sample_position` answer for the pass, centroid values stay inside the primitive, and alpha to coverage gives as many samples as the
   alpha says rather than all from one half on. `test/per-sample-probe.m`: 0 of 35 cases wrong, before 22; the same on Apple's GPU.
+- **Tessellation.** Pipelines with a post-tessellation vertex function were refused and `supportsTessellation` said no. Triangle and quad
+  patches now draw, with all four partition modes, patch and control point index buffers, factors a patch, an instance or both, scaled and
+  capped, and indirect patch draws. The CPU cuts the patches when the draw runs, with Microsoft's reference tessellator from Mesa, and
+  waits for the card first if it is still writing the factors. Patches in indirect command buffers stay refused.
+  `test/tessellation-probe.mm`: 0 of 36 cases wrong (34 before), the same as on an Apple M5.
 - **Textures can be placed in heaps.** A program that lays out its own memory in a placement heap got no texture there, only buffers. Every
   kind works now (render targets, mip levels, arrays, cubes, volumes, BC, depth, multisampled), in private and shared heaps, and textures that
   overlap share their memory. `heapTextureSizeAndAlignWithDescriptor:` gives the exact size; it was a guess, too small for some.

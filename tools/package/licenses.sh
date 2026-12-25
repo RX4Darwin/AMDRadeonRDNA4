@@ -23,6 +23,9 @@ bundle)
 	d=$b/Contents/Resources/Licenses
 	mkdir -p "$d"
 	put LICENSE "$d/LICENSE"
+	t=lib/Mesa/src/gallium/auxiliary/tessellator/tessellator.cpp   # compiled into the driver
+	sed '/\*\//q' $t | sed -e '1d;$d' -e 's/^    //' > "$d/Microsoft-tessellator"
+	grep -q "Copyright (c) Microsoft" "$d/Microsoft-tessellator" || die "no MIT notice in $t"
 	if [ -e "$b/Contents/Frameworks/libvulkan_radeon.dylib" ]; then
 		m=Build/radv-build/mesa
 		put "$m/docs/license.rst" "$d/Mesa-license.rst"

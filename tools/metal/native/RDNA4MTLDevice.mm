@@ -229,6 +229,7 @@ static void statReport(void)
 
 #include "pvdraw.hpp"
 #include "RDNA4XR.h"
+#include "RDNA4Patches.h"
 #include "pm4.hpp"
 #include "gfx12tri.h"
 #include "gfx12tricol.h"
@@ -6462,9 +6463,9 @@ enum { kMaxBufferIndex = 31, kTableBuffers = 31 };   // a stage's table holds bu
 // is used} (older translations have none: all used), and {"POSM", u32 attribute, u32 buffer} for a vertex shader whose position is that buffer's
 // float4x4 times that attribute, {"MRTS", u32 attachment bits} for a fragment shader that exports each to its own target, {"ARGR", u32 bytes,
 // the arguments as text} (reflection), {"SCRT", u32 its bytes of scratch a lane} for a shader that uses scratch (older translations
-// have none: drawn as if it fits the ring), and last {"ROGS", u32 the code's dword} for a fragment shader with raster order groups.
+// have none: drawn as if it fits the ring), {"TESS", corners | control points << 8} for a post-tessellation one, and last {"ROGS", u32 the code's dword} for a fragment shader with raster order groups.
 enum { kRgfxMagic = 0x58464752u, kHead = 8, kTxrd = 0x44525854u, kTxwr = 0x52575854u, kPosm = 0x4d534f50u, kScrt = 0x54524353u,
-       kMrts = 0x5354524du, kArgr = 0x52475241u, kRogs = 0x53474f52u, kPsfl = 0x4c465350u };
+       kMrts = 0x5354524du, kArgr = 0x52475241u, kRogs = 0x53474f52u, kPsfl = 0x4c465350u, kTess = 0x53534554u };
 
 @interface RDNA4MTLRenderPipeline : NSObject <MTLRenderPipelineState>
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLRenderPipelineDescriptor *)descriptor error:(NSError **)error;
@@ -6492,6 +6493,7 @@ enum { kRgfxMagic = 0x58464752u, kHead = 8, kTxrd = 0x44525854u, kTxwr = 0x52575
 @property (readonly, direct) BOOL keepsPixels;           // the fragment code never discards a pixel nor writes memory (the same record)
 @property (readonly, direct) BOOL perSample;             // the fragment code runs once for each sample ([[sample_id]], values at the sample; its record)
 @property (readonly, direct) BOOL masksSamples;          // it exports [[sample_mask]] (its record)
+@property (readonly, direct) const patches::Kind *tessellation;   // of a post-tessellation vertex function's patches (corners 0: it has an ordinary one)
 @property (readonly, direct) uint32_t halfExports;      // bit n: the code's colour export n is four halves, not floats (pvdraw.hpp colourExport)
 @property (readonly, direct) BOOL alphaToCoverage;      // alphaToCoverageEnabled (one sample: RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE)
 @property (readonly, direct) uint64_t code;             // GPU address of the VS
@@ -6542,6 +6544,7 @@ typedef struct {
 	uint32_t depthOnly;                 // the pass has no colour attachment: drawn into a stand-in (standInFor:), colour not written
 	uint32_t provokingLast;             // flat inputs from a primitive's last vertex, not its first (setProvokingVertexMode:)
 	uint32_t textureMask[2];            // per stage, bit n: textures[stage][n] holds a T# (the others are not zeroed: DrawStep)
+	uint64_t patches;                   // a drawPatches' block (RDNA4_MTLC_TABLE_PATCHES), 0: vertices as they are
 	uint64_t visibility;                // a counting draw's record (kVisibilityRecord bytes), 0: not counted
 } RDNA4Draw;
 
@@ -7434,6 +7437,7 @@ static void heldIdle(RDNA4MTLDevice *device)
 	uint32_t _textures[2], _posm[2];   // _posm: 0 or 1 + the attribute, the buffer
 	uint32_t _scratchBytes;
 	BOOL _rasterOrdered, _wave64, _keepsPixels, _perSample, _masksSamples;
+	patches::Kind _tessellation;
 	uint32_t _waitAt;                  // the dword of the fragment code that is its s_wait_event
 	NSString *_arguments[2];           // (argumentsOf:)
 }
@@ -7666,6 +7670,15 @@ static BOOL integerFormat(MTLPixelFormat f)
 		}
 		if (next && (const uint8_t *)(next + 2) <= end && next[0] == kScrt)
 			_scratchBytes = MAX(_scratchBytes, next[1]), next += 2;
+		if (!k && next && (const uint8_t *)(next + 2) <= end && next[0] == kTess) {
+			const MTLTessellationControlPointIndexType type = desc.tessellationControlPointIndexType;
+			_tessellation = { .corners = next[1] & 0xff, .points = next[1] >> 8, .partition = (uint32_t)desc.tessellationPartitionMode,
+				              .step = (uint32_t)desc.tessellationFactorStepFunction,
+				              .indexBytes = type == MTLTessellationControlPointIndexTypeUInt16 ? 2u : type == MTLTessellationControlPointIndexTypeUInt32 ? 4u : 0u,
+				              .most = (float)MIN(desc.maxTessellationFactor, (NSUInteger)64), .scaled = (bool)desc.tessellationFactorScaleEnabled,
+				              .counterClockwise = desc.tessellationOutputWindingOrder == MTLWindingCounterClockwise };
+			next += 2;
+		}
 		if (k && next && (const uint8_t *)(next + 2) <= end && next[0] == kPsfl) {
 			_wave64 = next[1] & 1, _keepsPixels = next[1] >> 1 & 1, _perSample = next[1] >> 2 & 1, _masksSamples = next[1] >> 3 & 1;
 			next += 2;
@@ -7756,6 +7769,7 @@ static BOOL integerFormat(MTLPixelFormat f)
 - (BOOL)keepsPixels { return _keepsPixels; }
 - (BOOL)perSample { return _perSample; }
 - (BOOL)masksSamples { return _masksSamples; }
+- (const patches::Kind *)tessellation { return &_tessellation; }
 - (const uint32_t *)vs { return _words[0]; }
 - (const uint32_t *)ps { return _words[1]; }
 - (const uint32_t *)inputCntl { return _cntl; }
@@ -9441,6 +9455,69 @@ struct DrawStep {
 	}
 };
 
+// A drawPatches as recorded
+struct PatchDraw {
+	NSUInteger points, start, count, instances, base;
+	id<MTLBuffer> factors, indices, controls, indirect;   // the last three may be nil
+	NSUInteger factorsAt, stride, indicesAt, controlsAt, indirectAt;
+	float scale;
+};
+
+// (work queue) The triangles of `p` into `d`, their memory kept by `cb`; d->count 0: nothing to draw
+static NSError *cutPatches(RDNA4MTLDevice *device, RDNA4MTLCommandBuffer *cb, PatchDraw p, const patches::Kind &kind, RDNA4Draw *d)
+{
+	d->count = 0;
+	if (p.indirect) {
+		uint32_t a[4];   // MTLDrawPatchIndirectArguments
+		if (NSError *why = readIndirect(device, p.indirect, p.indirectAt, a, sizeof a, @"an indirect draw's patches"))
+			return why;
+		p.count = a[0], p.instances = a[1], p.start = a[2], p.base = a[3];
+	}
+	const uint32_t bytes = 2 * kind.factors();
+	// instances of their own factors are cut each, the others drawn as instances of one
+	const NSUInteger times = kind.perInstance() ? p.instances : 1;
+	if (!p.count || !p.instances)
+		return nil;
+	if (p.count > UINT32_MAX || times > UINT32_MAX / p.count || (p.count * times) >> (32 - RDNA4_MTLC_PATCH_POINT_BITS))
+		return rdna4Error([NSString stringWithFormat:@"%lu patches in a draw: more than it can have", (unsigned long)(p.count * times)], 0);
+	std::vector<uint32_t> ids(p.indices ? p.count : 0);
+	if (p.indices)
+		if (NSError *why = readIndirect(device, p.indices, p.indicesAt + 4 * p.start, ids.data(), 4 * p.count, @"patch indices"))
+			return why;
+	patches::Cutter cutter(kind, p.scale);
+	const NSUInteger each = kind.perPatch() ? p.count : 1;
+	std::vector<__fp16> halves(each * kind.factors());
+	for (NSUInteger i = 0; i < times; i++) {
+		const NSUInteger at = p.factorsAt + (kind.perInstance() ? (p.base + i) * p.stride : 0) + (kind.perPatch() ? p.start * bytes : 0);
+		if (NSError *why = readIndirect(device, p.factors, at, halves.data(), each * bytes, @"tessellation factors"))
+			return why;
+		for (NSUInteger k = 0; k < p.count; k++)
+			if (!cutter.add(&halves[kind.perPatch() ? k * kind.factors() : 0], p.indices ? ids[k] : (uint32_t)(p.start + k), (uint32_t)i))
+				return rdna4Error(@"more patches than a draw can have", 0);
+	}
+	const patches::Made &made = cutter.made;
+	if (made.indices.empty())
+		return nil;
+	const NSUInteger pointBytes = made.points.size() * 4, recordBytes = made.records.size() * 16, indexBytes = made.indices.size() * 4;
+	const NSUInteger recordsAt = 32, pointsAt = recordsAt + recordBytes, indicesAt = pointsAt + pointBytes;
+	id<MTLBuffer> block = [device newBufferWithLength:indicesAt + indexBytes options:MTLResourceStorageModeShared];
+	uint8_t *cpu = (uint8_t *)cpuOf(block);
+	if (!cpu)
+		return rdna4Error([NSString stringWithFormat:@"no memory for the triangles of %lu patches", (unsigned long)p.count], 0);
+	[cb hold:block];
+	const uint64_t gpu = block.gpuAddress;
+	const struct { uint64_t controls; uint32_t bytes, points; uint64_t at, records; } head = {
+		p.controls ? p.controls.gpuAddress + p.controlsAt : 0, p.controls ? kind.indexBytes : 0, (uint32_t)p.points, gpu + pointsAt, gpu + recordsAt };
+	static_assert(sizeof head == 32, "the patches' block as include/rdna4mtlc.h has it");
+	memcpy(cpu, &head, sizeof head);
+	memcpy(cpu + recordsAt, made.records.data(), recordBytes);
+	memcpy(cpu + pointsAt, made.points.data(), pointBytes);
+	memcpy(cpu + indicesAt, made.indices.data(), indexBytes);
+	d->patches = gpu, d->indexGpu = gpu + indicesAt, d->indexBytes = 4, d->start = 0, d->baseInstance = (uint32_t)p.base;
+	d->count = d->indexRoom = (uint32_t)made.indices.size(), d->instances = kind.perInstance() ? 1 : (uint32_t)p.instances;
+	return nil;
+}
+
 // A counting draw's records, one for each run of it (a layered one's layers), and where its samples are added (no records: an offset set)
 struct VisibleDraws {
 	id<MTLBuffer> records;
@@ -9610,9 +9687,13 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	NSUInteger _visibleOffset, _recordsUsed;
 	id<MTLBuffer> _records;      // the counting draws' records, the last chunk of them
 	std::vector<VisibleDraws> _counted;
+	id<MTLBuffer> _factors;      // setTessellationFactorBuffer:offset:instanceStride:
+	NSUInteger _factorsAt, _factorStride;
 	__unsafe_unretained id<MTLBuffer> _bound[2][kTableBuffers];   // (these and the textures kept by the command buffer: hold:)
 	id<MTLBuffer> _indirect;   // (record:, while an indirect draw is recorded) where its arguments are, at _indirectOffset
 	NSUInteger _indirectOffset;
+	const PatchDraw *_patches;   // (record:, while a drawPatches is recorded) its patches
+	float _factorScale;          // setTessellationFactorScale:, less 1 (so 0 at first)
 	uint64_t _indexAddress;   // (record:, while a shader's indexed draw is recorded) its indices, in a buffer not known here
 	__unsafe_unretained id<MTLTexture> _textures[2][kMaxTextures];
 	id<MTLSamplerState> _samplers[2][kStageTextures];
@@ -10007,6 +10088,49 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	[self record:type start:0 count:0 instances:1 baseInstance:0 indices:nil offset:0 type:MTLIndexTypeUInt16];
 	_indirect = nil;
 }
+// Patches: cut into triangles when the draw runs (cutPatches)
+- (void)patches:(const PatchDraw &)patches
+{
+	for (id<MTLBuffer> b : { patches.factors, patches.indices, patches.controls, patches.indirect })
+		if (b)
+			[_commandBuffer uses:b], [_commandBuffer hold:b];
+	_patches = &patches;
+	[self record:MTLPrimitiveTypeTriangle start:0 count:0 instances:patches.instances baseInstance:patches.base indices:nil offset:0 type:MTLIndexTypeUInt32];
+	_patches = nullptr;
+}
+- (void)setTessellationFactorBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset instanceStride:(NSUInteger)stride
+{
+	_factors = buffer, _factorsAt = offset, _factorStride = stride;
+}
+- (void)setTessellationFactorScale:(float)scale { _factorScale = scale - 1; }
+- (void)drawPatches:(NSUInteger)points patchStart:(NSUInteger)start patchCount:(NSUInteger)count patchIndexBuffer:(id<MTLBuffer>)indices
+    patchIndexBufferOffset:(NSUInteger)offset instanceCount:(NSUInteger)instances baseInstance:(NSUInteger)base
+{
+	[self drawIndexedPatches:points patchStart:start patchCount:count patchIndexBuffer:indices patchIndexBufferOffset:offset
+	 controlPointIndexBuffer:(id<MTLBuffer> _Nonnull)nil controlPointIndexBufferOffset:0 instanceCount:instances baseInstance:base];
+}
+- (void)drawIndexedPatches:(NSUInteger)points patchStart:(NSUInteger)start patchCount:(NSUInteger)count patchIndexBuffer:(id<MTLBuffer>)indices
+           patchIndexBufferOffset:(NSUInteger)offset controlPointIndexBuffer:(id<MTLBuffer>)controls controlPointIndexBufferOffset:(NSUInteger)controlsAt
+                    instanceCount:(NSUInteger)instances baseInstance:(NSUInteger)base
+{
+	[self patches:{ .points = points, .start = start, .count = count, .instances = instances, .base = base, .factors = _factors, .indices = indices,
+		            .controls = controls, .factorsAt = _factorsAt, .stride = _factorStride, .indicesAt = offset, .controlsAt = controlsAt,
+		            .scale = _factorScale + 1 }];
+}
+- (void)drawPatches:(NSUInteger)points patchIndexBuffer:(id<MTLBuffer>)indices patchIndexBufferOffset:(NSUInteger)offset
+          indirectBuffer:(id<MTLBuffer>)indirect indirectBufferOffset:(NSUInteger)indirectAt
+{
+	[self drawIndexedPatches:points patchIndexBuffer:indices patchIndexBufferOffset:offset controlPointIndexBuffer:(id<MTLBuffer> _Nonnull)nil controlPointIndexBufferOffset:0
+	          indirectBuffer:indirect indirectBufferOffset:indirectAt];
+}
+- (void)drawIndexedPatches:(NSUInteger)points patchIndexBuffer:(id<MTLBuffer>)indices patchIndexBufferOffset:(NSUInteger)offset
+      controlPointIndexBuffer:(id<MTLBuffer>)controls controlPointIndexBufferOffset:(NSUInteger)controlsAt indirectBuffer:(id<MTLBuffer>)indirect
+         indirectBufferOffset:(NSUInteger)indirectAt
+{
+	[self patches:{ .points = points, .instances = 1, .factors = _factors, .indices = indices, .controls = controls, .indirect = indirect,
+		            .factorsAt = _factorsAt, .stride = _factorStride, .indicesAt = offset, .controlsAt = controlsAt, .indirectAt = indirectAt,
+		            .scale = _factorScale + 1 }];
+}
 - (void)setDepthStoreAction:(MTLStoreAction)action { _depthStore = action; }   // (its resolve only: depth is kept on the card either way)
 - (void)setStencilStoreAction:(MTLStoreAction)action { _stencilStore = action; }
 - (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before { }   // draws in order
@@ -10287,6 +10411,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 		const DrawStatTime timed { kStatRecordUs };
 		id<MTLBuffer> indirect = _indirect;   // an indirect draw's arguments: read when it runs (written on the card by then, below)
 		const NSUInteger indirectOffset = _indirectOffset;
+		const std::shared_ptr<const PatchDraw> patches = _patches ? std::make_shared<const PatchDraw>(*_patches) : nullptr;
 		[_commandBuffer uses:indexBuffer];
 		[_commandBuffer uses:indirect];
 
@@ -10539,6 +10664,17 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 			// its speed (2026-12-24). RDNA4_CARDARGS=0: the CPU waits and reads.
 			static const BOOL cardArgs = !getenv("RDNA4_CARDARGS") || atoi(getenv("RDNA4_CARDARGS"));
 			const NSUInteger argsBytes = dd.indexGpu ? 20 : 16;
+			if (pipeline && !pipeline.broken && !pipeline.tessellation->corners != !patches)
+				return rdna4Error([NSString stringWithFormat:@"%@: %s", pipeline.names, patches ? "patches drawn with an ordinary vertex function"
+				                                                                              : "a post-tessellation vertex function drawn without patches"], 0);
+			if (patches && pipeline && !pipeline.broken) {
+				if (!patches->factors)
+					return rdna4Error(@"patches drawn without a tessellation factor buffer", 0);
+				if (NSError *why = cutPatches(device, cb, *patches, *pipeline.tessellation, &dd))
+					return why;
+				if (!dd.count)
+					return nil;
+			}
 			if (cardArgs && indirect && indirectOffset % 4 == 0 && indirectOffset + argsBytes <= indirect.length &&
 			    [device indexMemoryBusy:indirect.gpuAddress + indirectOffset bytes:argsBytes]) {
 				dd.argsGpu = indirect.gpuAddress + indirectOffset;
@@ -16636,6 +16772,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	((uint32_t *)misc)[(0x800 + RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE) / 4] = (p.alphaToCoverage && !logSamples) | 1u << logSamples << 8;
 	((uint32_t *)misc)[(0x400 + RDNA4_MTLC_TABLE_LAYER) / 4] = d->layer;
 	((uint32_t *)misc)[(0x400 + RDNA4_MTLC_TABLE_VIEWPORT) / 4] = d->viewportIndex;
+	misc[(0x400 + RDNA4_MTLC_TABLE_PATCHES) / 8] = d->patches;
 	// the target as an image, for shaders that read it (framebuffer fetch: RDNA4_MTLC_TABLE_FRAMEBUFFER). ponytail: a pixel the same draw
 	// covers twice reads its first write, not the value from before the draw (the PV host's reads a staged copy).
 	[t descriptor:(uint32_t *)((uint8_t *)misc + 0x800 + RDNA4_MTLC_TABLE_FRAMEBUFFER)];
@@ -17230,7 +17367,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 - (BOOL)supportsFragmentOnlyEncoders { return NO; }
 - (BOOL)supportsIABHashForTools { return NO; }
 - (BOOL)supportsIndirectDrawAndDispatch { return YES; }
-- (BOOL)supportsIndirectTessellation { return NO; }
+- (BOOL)supportsIndirectTessellation { return YES; }
 - (BOOL)supportsIndirectTextures { return YES; }
 - (BOOL)supportsIndirectWritableTextures { return YES; }
 - (BOOL)supportsInvariantVertexPosition { return NO; }
@@ -17266,7 +17403,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 - (BOOL)supportsSharedStorageHeapResources { return NO; }
 - (BOOL)supportsSharedStorageTextures { return NO; }
 - (BOOL)supportsSharedTextureHandles { return NO; }
-- (BOOL)supportsTessellation { return NO; }   // (drawPatches draws nothing: an app that asks takes its other path)
+- (BOOL)supportsTessellation { return YES; }
 - (BOOL)supportsTextureCubeArray { return YES; }
 - (BOOL)supportsTextureOutOfBoundsReads { return YES; }
 - (BOOL)supportsViewportAndScissorArray { return YES; }
