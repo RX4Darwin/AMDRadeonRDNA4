@@ -4730,7 +4730,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 					writesThroughPointer |= v->getType()->isPointerTy() && v->getType()->getPointerAddressSpace() == 1;
 		}
 	// A fragment function's colour: float or half, scalar or up to four, alone or as the struct member that is colour attachment 0, or the
-	// one other attachment it writes (below). The host draws into one attachment: other attachments' values are dropped (CoreAnimation's mask
+	// first other attachment it writes (below). The host draws into one attachment: other attachments' values are dropped (CoreAnimation's mask
 	// blit writes the same value to two).
 	unsigned colourMember = 0;
 	auto colourType = [&](Type *t) {
@@ -4747,9 +4747,10 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	bool noColour = !vertex && air->getReturnType()->isVoidTy();
 	int position = -1, maskMember = -1;
 	bool colourZero = false;
-	// Its colour attachment: 0 when it writes that one (the others' values are dropped), else the one other it writes (CoreGraphics' path
-	// coverage and a CoreAnimation mask write a half2 to attachment 1 only, Tahoe 26.6.2): the host draws into that attachment's texture.
-	int attachment = -1, other = -1, otherIndex = 0;
+	// Its colour attachment: 0 when it writes that one, else the lowest other it writes (CoreGraphics' path coverage and a CoreAnimation
+	// mask write a half2 to attachment 1 only, Tahoe 26.6.2; MoltenVK's and Apple's OpenGL renderer's clears write the targets they clear):
+	// the host draws into that attachment's texture, and into those of the others one after another (`writes`).
+	int attachment = -1;
 	unsigned others = 0;
 	int memberOf[8] = {-1, -1, -1, -1, -1, -1, -1, -1};   // the struct member of each colour attachment it writes
 	// Dual-source blending: [[color(0), index(1)]], the blend's second source (Sublime Text's subpixel text through AppleMetalOpenGLRenderer
@@ -4798,8 +4799,6 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		} else if (!vertex && kind == "air.render_target" && mdInt(o, 1) > 0 && mdInt(o, 1) < 8) {
 			others++;
 			memberOf[mdInt(o, 1)] = static_cast<int>(k);
-			other = static_cast<int>(k);
-			otherIndex = static_cast<int>(mdInt(o, 1));
 		} else if (!vertex && kind == "air.depth") {
 			// [[depth(any)]] (vkQuake's gl_FragDepth through MoltenVK): exported to MRTZ before the colour, header bit 19 (the host sets
 			// SPI_SHADER_Z_FORMAT 32_R and DB_SHADER_CONTROL's Z_EXPORT_ENABLE, late Z)
@@ -4888,10 +4887,12 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			}
 	// No colour output at all, only [[sample_mask]] and/or [[depth]] (a stencil pass, Cursor's; issue 51): no colour export, as void
 	noColour |= !vertex && attachment < 0 && others == 0 && dualMember < 0;
-	if (!vertex && !noColour && attachment < 0 && others == 1) {
-		colourMember = static_cast<unsigned>(other);
+	if (!vertex && !noColour && attachment < 0 && others) {
+		attachment = 1;
+		while (memberOf[attachment] < 0)
+			attachment++;
+		colourMember = static_cast<unsigned>(memberOf[attachment]);
 		colourZero = colourType(air->getReturnType());
-		attachment = otherIndex;
 	}
 	// Several attachments of colour types (RenderBox's paint shaders on Tahoe write a colour and a coverage; the pipeline may mask either
 	// off): each exported as the host says (RDNA4_MTLC_TABLE_ATTACHMENT), into that attachment's texture; header bits 20-27.
@@ -4923,7 +4924,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			what += " " + mdString(o, 0) + (o->getNumOperands() > 1 && isa<ConstantAsMetadata>(o->getOperand(1)) ? "(" + std::to_string(mdInt(o, 1)) + ")" : "");
 		}
 
-		return "fragment output: colour attachment 0 missing, or not up to four floats or halves; it returns " + ts.str() + ", outputs:" + what;
+		return "fragment output: colour attachment " + std::to_string(std::max(attachment, 0)) + " is not up to four floats, halves or integers of 16 or 32 bits; it returns " + ts.str() + ", outputs:" + what;
 	}
 	// A vertex function that returns nothing only writes memory (Metal has its pipeline's rasterization off): its primitives are put outside
 	// the view.

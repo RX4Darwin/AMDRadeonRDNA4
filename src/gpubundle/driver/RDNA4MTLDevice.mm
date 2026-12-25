@@ -11479,7 +11479,7 @@ static NSError *countOnCpu(RDNA4MTLDevice *device, id<MTLBuffer> results, const 
 			d.stencilRef = _stencilRef;
 			[_commandBuffer hold:_stencil];
 		}
-		// The attachment it goes into, as the PV host's runDraw: the one other than 0 the fragment shader writes (its header's bits 28-30), or of
+		// The attachment it goes into, as the PV host's runDraw: the first the fragment shader writes (its header's bits 28-30), or of
 		// several it writes (bits 20-27) the first the pipeline writes (its mask) and the pass has a texture for.
 		__unsafe_unretained RDNA4MTLRenderPipeline *pipeline = _pipeline;   // (unretained: see the compute encoder's)
 		const uint32_t attr = pipeline ? pipelinePs[7] : 0, writes = attr >> 20 & 0xff;
@@ -11534,6 +11534,10 @@ static NSError *countOnCpu(RDNA4MTLDevice *device, id<MTLBuffer> results, const 
 			d.depthOnly = 1;
 			[_commandBuffer hold:target];
 		}
+		// None of the attachments it writes has a texture, but others of the pass do: as into one of those, colour not written
+		for (uint32_t k = 0; pipeline && !target && k < 8; k++)
+			if ((target = _targets[k]))
+				d.depthOnly = 1;
 		d.visibility = [self visibilityRecords:MAX(layers, (NSUInteger)1) * MAX(viewports.size(), (size_t)1)];
 		memcpy(d.covered, d.scissor, sizeof d.covered);
 		if (d.visibility) {
