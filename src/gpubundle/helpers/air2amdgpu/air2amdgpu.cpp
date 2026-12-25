@@ -23,6 +23,7 @@
 // read-modify-writes, textures and samplers (2D: read, write, sample at level 0), and the math and integer functions of legalize() below.
 // Anything else is reported and refused.
 #include "lld/Common/Driver.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/Analysis/ConstantFolding.h"
 #include "llvm/Analysis/ScalarEvolution.h"
 #include "llvm/Analysis/ScalarEvolutionExpressions.h"
@@ -35,6 +36,7 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/PatternMatch.h"
+#include "llvm/IR/Dominators.h"
 #include "llvm/IR/ReplaceConstant.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/ADT/MapVector.h"
@@ -70,6 +72,7 @@
 #include "llvm/Transforms/Scalar/SROA.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
 #include "llvm/Transforms/Utils/Cloning.h"
+#include "llvm/Transforms/Utils/Local.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include "gemmlib.h"   // kGemmlib: gemmlib.c, the same way
@@ -3516,6 +3519,93 @@ static bool waveOf32(const Function &k) {
 	return false;
 }
 
+// The compiler does not know how deep a function that calls itself goes, and every call is inlined. PyTorch's bessel_j1(x) does it once:
+// below 0 it is -bessel_j1(-x). The call gets a copy of the function without the branches its argument cannot take: those the comparisons
+// with constants on the way to the call decide, of the argument or of what it is the negative of. A copy that would still call the
+// function: refused, with its name.
+static std::string endSelfCalls(Function *root) {
+	SetVector<Function *> reached;
+	SmallVector<CallInst *, 4> calls;
+	reached.insert(root);
+	for (unsigned n = 0; n < reached.size(); n++)
+		for (Instruction &i : instructions(*reached[n]))
+			if (auto *c = dyn_cast<CallInst>(&i); c && c->getCalledFunction() && !c->getCalledFunction()->isDeclaration()) {
+				reached.insert(c->getCalledFunction());
+				if (c->getCalledFunction() == reached[n])
+					calls.push_back(c);
+			}
+	// The block's end as a branch on a comparison of `v` with a constant (no denormal: a kernel may take those for 0).
+	auto branchOn = [](BasicBlock &bb, const Value *v) -> const FCmpInst * {
+		Value *condition;
+		BasicBlock *yes, *no;
+		if (!match(bb.getTerminator(), m_Br(m_Value(condition), yes, no)) || yes == no)
+			return nullptr;
+		auto *cmp = dyn_cast<FCmpInst>(condition);
+		auto *k = cmp && cmp->getOperand(0) == v ? dyn_cast<ConstantFP>(cmp->getOperand(1)) : nullptr;
+		return k && !k->getValueAPF().isDenormal() ? cmp : nullptr;
+	};
+	auto outcome = [](const FCmpInst *cmp, const APFloat &v) {
+		return FCmpInst::compare(v, cast<ConstantFP>(cmp->getOperand(1))->getValueAPF(), cmp->getPredicate());
+	};
+	for (CallInst *c : calls) {
+		Function *f = c->getFunction();
+		DominatorTree dt(*f);
+		ValueToValueMapTy copies;
+		Function *copy = CloneFunction(f, copies);
+		for (Argument &a : f->args()) {
+			Value *from = c->getArgOperand(a.getArgNo());
+			const bool negative = match(from, m_FNeg(m_Value(from)));
+			if (!a.getType()->isFloatingPointTy())
+				continue;
+			SmallVector<std::pair<const FCmpInst *, bool>, 4> known;   // of `from`, on the way to the call
+			SmallVector<BasicBlock *, 8> open;                         // of the argument
+			// The outcomes change only at the constants: them, their neighbours, the infinities and NaN tried stand for every value.
+			const fltSemantics &type = a.getType()->getFltSemantics();
+			SmallVector<APFloat, 32> tries{APFloat::getInf(type), APFloat::getInf(type, true), APFloat::getNaN(type)};
+			auto tryAround = [&](const FCmpInst *cmp) {
+				APFloat at = cast<ConstantFP>(cmp->getOperand(1))->getValueAPF();
+				for (unsigned sign : {0u, 1u}) {
+					APFloat below = at, above = at;
+					below.next(true), above.next(false);
+					tries.append({at, below, above});
+					at.changeSign();
+				}
+			};
+			for (BasicBlock &bb : *f) {
+				if (const FCmpInst *cmp = branchOn(bb, &a)) {
+					open.push_back(&bb);
+					tryAround(cmp);
+				}
+				if (const FCmpInst *cmp = branchOn(bb, from)) {
+					for (unsigned way : {0u, 1u})
+						if (dt.dominates(BasicBlockEdge(&bb, bb.getTerminator()->getSuccessor(way)), c->getParent()))
+							known.push_back({cmp, !way});
+					tryAround(cmp);
+				}
+			}
+			erase_if(tries, [&](const APFloat &v) {
+				return any_of(known, [&](const auto &k) { return outcome(k.first, v) != k.second || (v.isNaN() && k.first->hasNoNaNs()); });
+			});
+			for (BasicBlock *bb : open) {
+				const FCmpInst *cmp = branchOn(*bb, &a);
+				auto goes = [&](const APFloat &v) { return outcome(cmp, negative ? neg(v) : v); };
+				if (const bool always = all_of(tries, goes); always || none_of(tries, goes)) {
+					auto *in = cast<BasicBlock>(copies[bb]);
+					in->getTerminator()->setOperand(0, ConstantInt::getBool(f->getContext(), always));
+					ConstantFoldTerminator(in);
+				}
+			}
+		}
+		removeUnreachableBlocks(*copy);
+		if (any_of(instructions(*copy), [&](Instruction &i) { return isa<CallInst>(i) && cast<CallInst>(i).getCalledFunction() == f; })) {
+			copy->eraseFromParent();
+			return f->getName().str() + " calls itself, which is not supported yet";
+		}
+		c->setCalledFunction(copy);
+	}
+	return "";
+}
+
 // A fragment shader's writes to device memory made by the pixels it covers only, not by the helper lanes that fill up their quads: LLVM leaves
 // whole-quad mode for texture and buffer-resource writes but not for these (Mesa's nir_lower_helper_writes), so a pixel on an edge shared by
 // two triangles counted twice as soon as the shader used an interpolated value. An atomic gives a helper lane zero. (Not a flat pointer: it is
@@ -3676,6 +3766,8 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 				k->replaceAllUsesWith(PoisonValue::get(k->getType()));
 				k->eraseFromParent();
 			}
+	if (std::string why = endSelfCalls(air); !why.empty())
+		return why;
 	// Threadgroup variables have no initial value in Metal, but AIR can carry one (vkQuake's SPIRV-Cross light_mask: zeros), which
 	// AMDGPU refuses for LDS: dropped.
 	for (GlobalVariable &g : m.globals())
