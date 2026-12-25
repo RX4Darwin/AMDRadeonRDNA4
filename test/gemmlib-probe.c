@@ -1,7 +1,7 @@
 // gemmlib-probe <k.hsaco> [quick]: gemmlib.c's kernels (gemmlib-kernels.c) as MLX calls them: products of small whole numbers checked
 // exactly at many sizes and strides, nothing written past a row's end; then their speed (not with `quick`). Exit 1 when one is wrong.
 //
-//   clang -arch x86_64 -mmacosx-version-min=13.0 -O2 -mf16c -Iinclude -Iuserspace/rdna4-run test/gemmlib-probe.c userspace/rdna4-run/librdna4.c
+//   clang -arch x86_64 -mmacosx-version-min=13.0 -O2 -mf16c -Isrc/kext/include -Isrc/gpubundle/include test/gemmlib-probe.c src/gpubundle/lib/librdna4.c
 //         -framework IOKit -framework CoreFoundation -o gemmlib-probe
 #include "librdna4.h"
 #include <stdio.h>

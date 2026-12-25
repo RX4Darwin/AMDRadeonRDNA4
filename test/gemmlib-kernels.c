@@ -1,6 +1,6 @@
-// gemmlib-kernels: tools/metal/m3/gemmlib.c's functions as kernels of their own, with MLX's arguments, for gemmlib-probe.c.
+// gemmlib-kernels: src/gpubundle/mlx/gemmlib.c's functions as kernels of their own, with MLX's arguments, for gemmlib-probe.c.
 //
-//   clang -x c -target amdgcn-amd-amdhsa -mcpu=gfx1201 -mcumode -O3 -nogpulib -Itools/metal/m3 -c test/gemmlib-kernels.c -o k.o
+//   clang -x c -target amdgcn-amd-amdhsa -mcpu=gfx1201 -mcumode -O3 -nogpulib -Isrc/gpubundle/mlx -c test/gemmlib-kernels.c -o k.o
 //   ld.lld -shared k.o -o k.hsaco
 #define ENTRY static inline __attribute__((always_inline)) void
 #include "gemmlib.c"

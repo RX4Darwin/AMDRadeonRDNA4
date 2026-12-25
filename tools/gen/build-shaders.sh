@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Build the GPU test kernels in src/shaders/ for gfx1201 with upstream LLVM's
+# Build the GPU test kernels in src/kext/shaders/ for gfx1201 with upstream LLVM's
 # AMDGPU backend and emit them as C arrays the kext embeds:
-#   src/shaders/<name>.s   -> src/<name>_kernel.h   raw machine code (llvm-mc)
-#   src/shaders/<name>.cl  -> src/<name>_codeobj.h  a whole code object (clang + ld.lld)
+#   src/kext/shaders/<name>.s   -> src/kext/shaders/<name>_kernel.h   raw machine code (llvm-mc)
+#   src/kext/shaders/<name>.cl  -> src/kext/shaders/<name>_codeobj.h  a whole code object (clang + ld.lld)
 # The generated headers are committed, so building the kext needs no LLVM.
 #
 #   tools/gen/build-shaders.sh [name.cl ...]   (names given: only those OpenCL kernels, the others' headers left as they are)
@@ -15,16 +15,16 @@ LLD=${LLD:-$LLVM/bin/ld.lld}   # (Homebrew keeps it apart: LLD=$(brew --prefix l
 mkdir -p Build/shaders
 
 # Raw machine code from assembly (not when kernels are named).
-[ $# -gt 0 ] && set -- $(printf 'src/shaders/%s ' "$@")
-for src in $([ $# -gt 0 ] || echo src/shaders/*.s); do
+[ $# -gt 0 ] && set -- $(printf 'src/kext/shaders/%s ' "$@")
+for src in $([ $# -gt 0 ] || echo src/kext/shaders/*.s); do
 	name=$(basename "$src" .s)
 	attr=
-	case "$name" in *64) attr=-mattr=+wavefrontsize64 ;; esac   # src/shaders/*64.s are wave64 (ngg64.s)
+	case "$name" in *64) attr=-mattr=+wavefrontsize64 ;; esac   # src/kext/shaders/*64.s are wave64 (ngg64.s)
 	"$LLVM/bin/llvm-mc" -triple=amdgcn-amd-amdhsa -mcpu=gfx1201 $attr -filetype=obj \
 		-o "Build/shaders/$name.o" "$src"
 	"$LLVM/bin/llvm-objcopy" -O binary --only-section=.text "Build/shaders/$name.o" \
 		"Build/shaders/$name.bin"
-	python3 - "$name" "Build/shaders/$name.bin" "src/${name}_kernel.h" "$src" <<'PY'
+	python3 - "$name" "Build/shaders/$name.bin" "src/kext/shaders/${name}_kernel.h" "$src" <<'PY'
 import sys
 name, binf, out, src = sys.argv[1:]
 code = open(binf, 'rb').read()
@@ -43,12 +43,12 @@ PY
 done
 
 # Whole code objects from OpenCL C, for the kext's code-object loader.
-for src in ${@:-src/shaders/*.cl}; do
+for src in ${@:-src/kext/shaders/*.cl}; do
 	name=$(basename "$src" .cl)
 	"$LLVM/bin/clang" -target amdgcn-amd-amdhsa -mcpu=gfx1201 -x cl -cl-std=CL2.0 -O2 \
 		-nogpulib -c "$src" -o "Build/shaders/$name.o"
 	"$LLD" -shared "Build/shaders/$name.o" -o "Build/shaders/$name.hsaco"
-	python3 - "$name" "Build/shaders/$name.hsaco" "src/${name}_codeobj.h" "$src" <<'PY'
+	python3 - "$name" "Build/shaders/$name.hsaco" "src/kext/shaders/${name}_codeobj.h" "$src" <<'PY'
 import sys
 name, elf, out, src = sys.argv[1:]
 data = open(elf, 'rb').read()

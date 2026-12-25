@@ -2,7 +2,7 @@
 """mkgolden.py <pipegen dp trace> <linux commit> > test/ref/dp_retime_linux.inc
 
 The register writes Linux makes when it retimes a DisplayPort stream (pipegen's "dp" scenario), as a table
-for test/atomdump.cpp to hold src/modeset.cpp's DisplayPort plan against. Waits, delays and marks are
+for test/atomdump.cpp to hold src/kext/display/modeset.cpp's DisplayPort plan against. Waits, delays and marks are
 dropped: the test compares what the registers hold afterwards."""
 import sys
 

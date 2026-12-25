@@ -50,7 +50,7 @@ may be shipped beside a program, or fetched by the user.
 
 They are Windows DLLs, so only Windows programs can load them: on macOS that means Wine.
 
-- **Vulkan: runs on the card.** `userspace/vulkan/fsr4probe.cpp` under Wine 11.23 (winevulkan onto our RADV) is offered
+- **Vulkan: runs on the card.** `test/vulkan/fsr4probe.cpp` under Wine 11.23 (winevulkan onto our RADV) is offered
   FSR 4.1.2, 3.1.6 and 2.3.4, and FSR 4.1.2 upscales 960x540 to 1920x1080 in 0.97 ms a frame (3.1.6: 0.41 ms). It needed
   the kext to put a video memory buffer the CPU writes into system memory when the CPU's 96 MiB window of VRAM cannot hold
   it, as amdgpu does (FSR 4's descriptor pool is 500 MiB). The probe's synthetic scene does not show a quality difference
@@ -63,7 +63,7 @@ They are Windows DLLs, so only Windows programs can load them: on macOS that mea
   through vkd3d-proton is offered "4.0.0 *" and upscales in 0.94 ms a frame. SDK 2.4.0's D3D12 DLLs get 3.1.6 at most:
   `amdxcffx64.dll` 4.0.0 refuses their requests (E_INVALIDARG), and newer builds come only with AMD's driver package.
   RDNA4 Gadget's Tweaks tab installs both DLLs into a chosen Wine prefix and sets `FSR4_UPGRADE=1` in its registry
-  (`userspace/gadget/Fsr4.swift`).
+  (`src/gadget/Fsr4.swift`).
 - **Measured on the card (2026-12-09).** `fsr4common.h`'s test: a camera panning over a checkered ground with thin poles,
   thinner wires and moving spheres, rendered one sample a pixel with exact depth and motion vectors, 960x540 -> 1920x1080;
   PSNR (sRGB) of frames 55 to 95 against a 4x4-supersampled render, then GPU time with the GPU kept busy (8 dispatches a

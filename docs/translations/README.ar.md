@@ -49,7 +49,7 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 | <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**تجريبية: يشغّلها مستخدمون فقط.** على RX 9060 XT 8 GB ‏(Tahoe 26.6.2، شاشتا HDMI، المشكلة #34) تكتمل التهيئة (bring-up) بأكملها ويجري WindowServer التركيب على البطاقة: Liquid Glass وMetal وHDMI بتردد 144 و240 Hz. وعلى RX 9060 XT 16 GB في جهاز فيه معالج رسوميات مدمج من Intel ‏(Tahoe 26.7.2، المشكلة #42) تكتمل التهيئة لكن WindowServer يتوقف بخطأ أثناء إعداد الشاشات (مفتوحة). وتشغّل بطاقة RX 9060 XT لدى مستخدم آخر شاشة MSI MP243X بتردد 75 و100 Hz عبر DisplayPort ‏(Tahoe 26.7.4، المشكلة #127). يحمل الـkext مجموعة البرامج الثابتة الخاصة بهذه البطاقة (PSP 14.0.2 وSMU 14.0.2 وSDMA 7.0.0 وGC 12.0.0)، ويختارها حسب إصدار GC الذي تبلّغ عنه البطاقة. القياسات على RX 9060 XT 16 GB تحت Linux: عناوين أساس المسجلات نفسها و`GB_ADDR_CONFIG` نفسه كما في RX 9070 XT، ومحركا تظليل (shader engines) و32 وحدة حوسبة، ومسارات العرض في VBIOS الخاص بها (منفذا DisplayPort ومنفذ HDMI واحد) حللتها اختبارات المضيف، وتدفقا المثلث والمثلث الملوّن من الـkext يُرسمان بشكل صحيح؛ كما يجتاز الـkext كل مراحل التهيئة في المحاكي باستخدام VBIOS هذه البطاقة وبرامجها الثابتة (طلب الدمج 17). لم يُشغَّل الـkext هنا على بطاقة Navi 44.</sub> |
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>مثل RX 9060 XT، دون اختبار؛ تُسمّى وتُحسب حالياً على أنها RX 9060 XT ‏(32 وحدة حوسبة).</sub> |
 
-كل ما يختلف بين البطاقات (حجم VRAM ومحركات التظليل ومسارات العرض وموقع مجمّع الحوسبة) يُقرأ من البطاقة ولا يُفترض (لا يحتوي `src/sku.hpp` إلا على الأسماء وأعداد وحدات الحوسبة). ويحمل kext واحد البرامج الثابتة للشريحتين عندما تكون المجموعتان في `lib/linux-firmware/amdgpu/` (يجلب `tools/build/fetch-firmware.sh` كلتيهما)؛ والبطاقة التي تنقص مجموعتها في البناء تتوقف عند مرحلة البرامج الثابتة برسالة تقول ذلك.
+كل ما يختلف بين البطاقات (حجم VRAM ومحركات التظليل ومسارات العرض وموقع مجمّع الحوسبة) يُقرأ من البطاقة ولا يُفترض (لا يحتوي `src/kext/amdgpu/sku.hpp` إلا على الأسماء وأعداد وحدات الحوسبة). ويحمل kext واحد البرامج الثابتة للشريحتين عندما تكون المجموعتان في `lib/linux-firmware/amdgpu/` (يجلب `tools/build/fetch-firmware.sh` كلتيهما)؛ والبطاقة التي تنقص مجموعتها في البناء تتوقف عند مرحلة البرامج الثابتة برسالة تقول ذلك.
 
 على RX 9060 XT تحت Linux، أدت قراءة مسجلات محرك العرض واحداً تلو الآخر (`tools/linux/linux-capture.sh`) إلى تجمّد الجهاز عند `ODM_MEM_PWR_CTRL2`؛ لا يقرأ الـkext هذا المسجل أبداً، والتفاصيل في `docs/emu-linux.md`.
 
@@ -87,7 +87,7 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 
 ### Metal
 
-لبرنامج التشغيل برنامج تشغيل Metal خاص به للبطاقة: إضافة Metal ‏(plug-in) باسم `AMDRadeonRDNA4MTLDriver.bundle` يحمّلها Metal.framework من Apple، وتعمل على المسرّع الخاص ببرنامج التشغيل وآلية إرسال الأوامر الخاصة به — Metal أصلياً، دون GPU افتراضي. يستخدمه WindowServer والتطبيقات افتراضياً (`src/trial.cpp`؛ `rdna4-accel`، `rdna4-nativews`). تصل المظللات (shaders) بصيغة AIR من Apple، ويترجمها برنامج مساعد إلى gfx1201 ‏(`tools/metal/m3/air2amdgpu.cpp`، LLVM).
+لبرنامج التشغيل برنامج تشغيل Metal خاص به للبطاقة: إضافة Metal ‏(plug-in) باسم `AMDRadeonRDNA4MTLDriver.bundle` يحمّلها Metal.framework من Apple، وتعمل على المسرّع الخاص ببرنامج التشغيل وآلية إرسال الأوامر الخاصة به — Metal أصلياً، دون GPU افتراضي. يستخدمه WindowServer والتطبيقات افتراضياً (`src/kext/common/trial.cpp`؛ `rdna4-accel`، `rdna4-nativews`). تصل المظللات (shaders) بصيغة AIR من Apple، ويترجمها برنامج مساعد إلى gfx1201 ‏(`src/gpubundle/helpers/air2amdgpu/air2amdgpu.cpp`، LLVM).
 
 - سطح المكتب: يجري WindowServer التركيب على البطاقة، ويعرض محرك العرض في البطاقة الناتج. نافذة تسجيل الدخول، وشريط Dock، وLiquid Glass بزجاجه الضبابي، ونوافذ التطبيقات، والخلفيات المتحركة.
 - الحوسبة (والإرسال غير المباشر (indirect dispatch) أيضاً) وعمليات النسخ الكتلي (blits)؛ وعمليات الرسم بكل أشكالها (المفهرسة، والمتعددة النسخ (instanced)، وغير المباشرة، وإعادة بدء البدائيات (primitive restart))، وواصفات الرؤوس (vertex descriptors) (بخطوات ديناميكية أيضاً)، وحتى ثمانية مرفقات لونية، والمزج (والمزج ثنائي المصدر أيضاً)، واختبارات العمق والاستنسل (stencil)، وأخذ العينات المتعددة 2x و4x و8x، وsRGB، والخامات (textures) بمستويات mip، وطرق عرض الخامات ومصفوفاتها، والخامات ثلاثية الأبعاد، وIOSurfaces.
@@ -97,7 +97,7 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 - دعم WebGL في Safari وChrome (يُسمح لعملية GPU المعزولة (sandboxed) في Safari بتحميل الحزمة بفضل `rdna4-webkitgpu`، المفعّل افتراضياً).
 - يتحقق منه `tools/metal/m1/mtlprobe.m` ‏(`mtlprobe all`).
 
-**وحدة GPU شبه الافتراضية من Apple** (الخيار الافتراضي قبل 0.4.0؛ والآن `rdna4-accel=0 rdna4-pvgpu=1`) باقية بديلاً: يشحن macOS برنامج تشغيل Metal لوحدة GPU شبه الافتراضية في آلاته الافتراضية (`AppleParavirtGPU`)، ومع `make PVGPU=1` يؤدي الـkext دور المضيف لها على البطاقة (`src/pvgpu.cpp`)، مشغّلاً تدفق أوامر Apple على RX 9070. لا يدعم هذا الوضع تتبع الأشعة ولا كتل ذاكرة Metal ‏(heaps) ولا مخازن الوسائط (argument buffers) ولا مخازن الأوامر غير المباشرة (indirect command buffers)، ويعطي المظللات 16 خامة كحد أقصى لكل مرحلة، لذا لا تعمل عليه بعض التطبيقات (WebGL في Chrome عبر Dawn).
+**وحدة GPU شبه الافتراضية من Apple** (الخيار الافتراضي قبل 0.4.0؛ والآن `rdna4-accel=0 rdna4-pvgpu=1`) باقية بديلاً: يشحن macOS برنامج تشغيل Metal لوحدة GPU شبه الافتراضية في آلاته الافتراضية (`AppleParavirtGPU`)، ومع `make PVGPU=1` يؤدي الـkext دور المضيف لها على البطاقة (`src/kext/pvgpu/pvgpu.cpp`)، مشغّلاً تدفق أوامر Apple على RX 9070. لا يدعم هذا الوضع تتبع الأشعة ولا كتل ذاكرة Metal ‏(heaps) ولا مخازن الوسائط (argument buffers) ولا مخازن الأوامر غير المباشرة (indirect command buffers)، ويعطي المظللات 16 خامة كحد أقصى لكل مرحلة، لذا لا تعمل عليه بعض التطبيقات (WebGL في Chrome عبر Dawn).
 
 ### OpenGL
 
@@ -105,8 +105,8 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 
 ### Vulkan
 
-- **عبر MoltenVK** فوق Metal: تعمل تطبيقات Vulkan وألعابه كما على أي Mac ‏(vkQuake بدقة 3840x2160، نحو 82 إطاراً في الثانية). يدعم جهاز Metal الخاص ببرنامج التشغيل مخازن وسائط Metal ‏(argument buffers)، لذا يعمل MoltenVK عليه دون تعديل؛ أما على برنامج التشغيل شبه الافتراضي من Apple (الذي يفتقر إليها) فيعطّلها `userspace/moltenvk/install.sh` (مرة واحدة لكل مستخدم).
-- برنامج **RADV**، وهو برنامج تشغيل Vulkan من Mesa، مبني لنظام macOS ‏(`make mesa`، `userspace/vulkan/`): Vulkan على البطاقة دون Metal، في نوافذ (`VK_EXT_metal_surface`)، حتى ستة برامج في آن واحد. تجده البرامج التي تستخدم محمّل Khronos ‏(loader) عبر ملف التعريف (manifest) في حزمة برنامج التشغيل (انظر أدناه)؛ ويصنع `userspace/vulkan/radv-app.sh` من تطبيق مبني مقابل MoltenVK نسخة تعمل على RADV ‏(vkQuake بدقة 3840x2160، نحو 87 إطاراً في الثانية).
+- **عبر MoltenVK** فوق Metal: تعمل تطبيقات Vulkan وألعابه كما على أي Mac ‏(vkQuake بدقة 3840x2160، نحو 82 إطاراً في الثانية). يدعم جهاز Metal الخاص ببرنامج التشغيل مخازن وسائط Metal ‏(argument buffers)، لذا يعمل MoltenVK عليه دون تعديل؛ أما على برنامج التشغيل شبه الافتراضي من Apple (الذي يفتقر إليها) فيعطّلها `src/gpubundle/vulkan/moltenvk/install.sh` (مرة واحدة لكل مستخدم).
+- برنامج **RADV**، وهو برنامج تشغيل Vulkan من Mesa، مبني لنظام macOS ‏(`make mesa`، `src/gpubundle/vulkan/`): Vulkan على البطاقة دون Metal، في نوافذ (`VK_EXT_metal_surface`)، حتى ستة برامج في آن واحد. تجده البرامج التي تستخدم محمّل Khronos ‏(loader) عبر ملف التعريف (manifest) في حزمة برنامج التشغيل (انظر أدناه)؛ ويصنع `src/gpubundle/vulkan/radv-app.sh` من تطبيق مبني مقابل MoltenVK نسخة تعمل على RADV ‏(vkQuake بدقة 3840x2160، نحو 87 إطاراً في الثانية).
 
 ### الفيديو
 
@@ -153,7 +153,7 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 
 </div>
 
-تطبيق في شريط القائمة للبطاقة وبرنامج التشغيل. يضع المثبّت `RDNA4Gadget.app` في /Applications؛ ويبنيه `make gadget` من `userspace/gadget`. يحتاج إلى macOS 13 أو أحدث.
+تطبيق في شريط القائمة للبطاقة وبرنامج التشغيل. يضع المثبّت `RDNA4Gadget.app` في /Applications؛ ويبنيه `make gadget` من `src/gadget`. يحتاج إلى macOS 13 أو أحدث.
 
 - **القراءات**: درجة حرارة البطاقة، وقدرتها إن أردت، في شريط القائمة. وبنقرة تظهر حرارة النقطة الأسخن (hotspot)، وترددا الـGPU والذاكرة، والحمل، والمروحة، وذاكرة الفيديو المستخدمة، مع رسمين بيانيين لدرجة الحرارة والقدرة في آخر دقيقتين.
 - تبويب **Driver**: الإصدار المثبّت بجانب أحدث إصدار منشور، مع إشعار عند صدور إصدار جديد. ومنه يُثبَّت برنامج التشغيل ويُحدَّث ويُزال: يوضع الـkext في قسم EFI الذي أقلع منه OpenCore، ويُحتفظ بملف `config.plist` القديم للرجوع إليه. ولا تُعرض البناءات الاختبارية إلا إذا طلبتها.
@@ -263,9 +263,9 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 
 يبقى كل شيء داخل الحزمة: لا تسمح البيئة المعزولة (sandbox) لـ WindowServer بربط مكتبات من `/Library/Frameworks`. ولا يحمّل Metal حزمة من `/Library/GPUBundles` إلا مع تعطيل حماية نظام الملفات في SIP (البت 1 في `csr-active-config`). ويجب أن يأتي الـkext والحزمة من الإصدار نفسه (غيّر 0.4.0 اسم الحزمة من `AMDRadeonRDNA4Metal.bundle`).
 
-لأغراض التطوير، يستبدل `sudo tools/metal/native/install.sh <bundle>` حزمة برنامج التشغيل وحدها بأخرى من بناء محلي.
+لأغراض التطوير، يستبدل `sudo src/gpubundle/install.sh <bundle>` حزمة برنامج التشغيل وحدها بأخرى من بناء محلي.
 
-لا حاجة إلى معاملات إقلاع: الإعدادات الافتراضية لبرنامج التشغيل (`src/trial.cpp`) هي سطح المكتب المسرَّع، وWindowServer وMetal على المسرّع الخاص ببرنامج التشغيل. ولاستخدام وحدة GPU شبه الافتراضية من Apple على البطاقة بدلاً من ذلك (سطح المكتب قبل 0.4.0)، اضبط `rdna4-accel=0 rdna4-pvgpu=1`.
+لا حاجة إلى معاملات إقلاع: الإعدادات الافتراضية لبرنامج التشغيل (`src/kext/common/trial.cpp`) هي سطح المكتب المسرَّع، وWindowServer وMetal على المسرّع الخاص ببرنامج التشغيل. ولاستخدام وحدة GPU شبه الافتراضية من Apple على البطاقة بدلاً من ذلك (سطح المكتب قبل 0.4.0)، اضبط `rdna4-accel=0 rdna4-pvgpu=1`.
 
 ## معاملات الإقلاع
 
@@ -328,12 +328,12 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 
 على بطاقة لا يوجد لها برنامج تشغيل في macOS، يشغّل macOS مخزن الإطارات الخاص بالبرنامج الثابت باستخدام `IONDRVFramebuffer` العام من Apple وبرنامج NDRV الخاص بالإقلاع، الذي لا يعرف إلا وضعاً واحداً ولا يعرف شيئاً عن الشاشة. وكل طلب يوجهه برنامج التشغيل هذا إلى NDRV الخاص به يمر عبر `IONDRVFramebuffer::doDriverIO`.
 
-1. **الاعتراض (Hook)** ‏(`src/plugin.cpp`): يعيد Lilu توجيه `doDriverIO`؛ فيجيب الـkext عن مخازن الإطارات على بطاقة Navi 48، وتجيب شيفرة Apple عن كل ما عداها. (لا يمكن تحميل kext مستقل من نوع `IOFramebuffer`: فإطار عمله يقع في مجموعة نواة النظام (system kernel collection)، بينما يحقن OpenCore في مجموعة الإقلاع، ويغلق Tahoe المجلد `/Library/Extensions` أمام امتدادات النواة الموقّعة توقيعاً مخصصاً.)
-2. **الجهاز (Device)** ‏(`src/device.cpp`): مسجلات BAR5، وVBIOS، واكتشاف IP، ومسار العرض الذي أضاءه البرنامج الثابت، وبيانات EDID للشاشات، وجدول الأوضاع.
-3. **الإجابات** (`src/ndrv.cpp`): يُجاب عن الأوضاع والتوقيتات وحالة الاتصال وEDID وطاقة العرض من حالة الـkext؛ وتحتفظ شيفرة Apple بجانب IOFramebuffer (تخزين الأوضاع مؤقتاً، ووحدة التحكم النصية (console)، وإدارة الطاقة).
-4. **الشاشات**: تذهب عمليات تبديل الأوضاع، ومسارات العرض الإضافية، وتدريب الوصلة، والسكون إلى محرك العرض، ومعظمها عبر أوامر متحكم العرض الدقيق (DMUB)، كما يفعل `amdgpu` ‏(`src/modeset.cpp`، `src/pipe2.cpp`، `src/dptrain.cpp`).
-5. **الحوسبة** (`src/compute.cpp`، `src/runtime.cpp`): يحمّل PSP البرامج الثابتة، ثم تبدأ SMU ومحركات الرسوميات والحوسبة ومحركات النسخ وجداول صفحات GPU.
-6. **مسار Metal** ‏(`make PVGPU=1`): افتراضياً ينشر الـkext مسرّعه الخاص (`src/rdna4accel.cpp`، `src/ioaccel_thunks.S`) ويسمّي حزمة برنامج تشغيل Metal الخاصة به لـ Metal، فيعمل عليه WindowServer والتطبيقات، مع إرسال تدفق الأوامر عبر بيئة تشغيل الـkext ‏(`src/n48nkext.cpp`) وترجمة المظللات من AIR بواسطة `air2amdgpu`. ومع `rdna4-accel=0 rdna4-pvgpu=1` يؤدي الـkext بدلاً من ذلك دور المضيف لـ `AppleParavirtGPU` من Apple ‏(`src/pvgpu.cpp`)، مشغّلاً تدفق أوامره على البطاقة. وفي الحالتين يعرض محرك العرض في البطاقة الشاشات (`src/pvscanout.hpp`).
+1. **الاعتراض (Hook)** ‏(`src/kext/common/plugin.cpp`): يعيد Lilu توجيه `doDriverIO`؛ فيجيب الـkext عن مخازن الإطارات على بطاقة Navi 48، وتجيب شيفرة Apple عن كل ما عداها. (لا يمكن تحميل kext مستقل من نوع `IOFramebuffer`: فإطار عمله يقع في مجموعة نواة النظام (system kernel collection)، بينما يحقن OpenCore في مجموعة الإقلاع، ويغلق Tahoe المجلد `/Library/Extensions` أمام امتدادات النواة الموقّعة توقيعاً مخصصاً.)
+2. **الجهاز (Device)** ‏(`src/kext/display/device.cpp`): مسجلات BAR5، وVBIOS، واكتشاف IP، ومسار العرض الذي أضاءه البرنامج الثابت، وبيانات EDID للشاشات، وجدول الأوضاع.
+3. **الإجابات** (`src/kext/display/ndrv.cpp`): يُجاب عن الأوضاع والتوقيتات وحالة الاتصال وEDID وطاقة العرض من حالة الـkext؛ وتحتفظ شيفرة Apple بجانب IOFramebuffer (تخزين الأوضاع مؤقتاً، ووحدة التحكم النصية (console)، وإدارة الطاقة).
+4. **الشاشات**: تذهب عمليات تبديل الأوضاع، ومسارات العرض الإضافية، وتدريب الوصلة، والسكون إلى محرك العرض، ومعظمها عبر أوامر متحكم العرض الدقيق (DMUB)، كما يفعل `amdgpu` ‏(`src/kext/display/modeset.cpp`، `src/kext/display/pipe2/pipe2.cpp`، `src/kext/io/dp/dptrain.cpp`).
+5. **الحوسبة** (`src/kext/compute/compute.cpp`، `src/kext/compute/runtime.cpp`): يحمّل PSP البرامج الثابتة، ثم تبدأ SMU ومحركات الرسوميات والحوسبة ومحركات النسخ وجداول صفحات GPU.
+6. **مسار Metal** ‏(`make PVGPU=1`): افتراضياً ينشر الـkext مسرّعه الخاص (`src/kext/accel/rdna4accel.cpp`، `src/kext/accel/ioaccel_thunks.S`) ويسمّي حزمة برنامج تشغيل Metal الخاصة به لـ Metal، فيعمل عليه WindowServer والتطبيقات، مع إرسال تدفق الأوامر عبر بيئة تشغيل الـkext ‏(`src/kext/compute/n48nkext.cpp`) وترجمة المظللات من AIR بواسطة `air2amdgpu`. ومع `rdna4-accel=0 rdna4-pvgpu=1` يؤدي الـkext بدلاً من ذلك دور المضيف لـ `AppleParavirtGPU` من Apple ‏(`src/kext/pvgpu/pvgpu.cpp`)، مشغّلاً تدفق أوامره على البطاقة. وفي الحالتين يعرض محرك العرض في البطاقة الشاشات (`src/kext/pvgpu/pvscanout.hpp`).
 
 ما تجده كل طبقة يُنشر في السجل (registry) ‏(`AtomBIOS,*`، `Discovery,*`، `Pipe,*`، `Modes,Count`، `VRAM,TotalMB`، ...)، ويمكن رؤيته بالأمر `ioreg`.
 
@@ -349,7 +349,7 @@ sudo rdna4-run sensors                # درجة الحرارة، القدرة،
 sudo rdna4-run load k.hsaco my_kernel # تحميل كائن شيفرة، ووصف نواة
 ```
 
-من لغة C، عبر `userspace/rdna4-run/librdna4.h`:
+من لغة C، عبر `src/gpubundle/include/librdna4.h`:
 
 ```c
 rdna4_t gpu;              rdna4_open(&gpu);

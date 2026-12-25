@@ -41,7 +41,7 @@ allocated when first turned on) are harvested in ring order. With the timeline o
 are in the ring at once: 64 x 37 dwords fit the 2816 that `n48nkext.cpp` leaves the runtime's clients.
 
 Reading it: `sudo sysctl -b debug.rdna4_gputimeline_read > tl.bin` hands out the complete records since the last read (header + records,
-`src/gputimeline.hpp`); `tools/rig/gpu-timeline.py tl.bin [--trace tl.json]` prints, per process, the lock wait, the kext's submit time,
+`src/kext/compute/gputimeline.hpp`); `tools/rig/gpu-timeline.py tl.bin [--trace tl.json]` prints, per process, the lock wait, the kext's submit time,
 the time queued behind work already in the ring, the IB's own GPU time and the total, then who each process waited behind (others' GPU work
 while queued, others' lock holds while waiting for the lock) and the long lock holders by line. `--trace` writes a Chrome trace event file
 for https://ui.perfetto.dev: per process a CPU track, a GPU track and a lock track.
@@ -214,7 +214,7 @@ while a glass window is dragged, 15 s), per IB:
 
 1. **The lock**: runtime calls that do not touch the ring (imports, allocations, frees, the resolve wait) should not hold `rtLock` across
    slow work: a ring lock for emit, per-client state under its own lock.
-2. **Interrupts for fences**: the gfx ring's end-of-pipe interrupt through the IH ring (`src/ih.cpp`, now behind `rdna4-ih`) wakes waiters
+2. **Interrupts for fences**: the gfx ring's end-of-pipe interrupt through the IH ring (`src/kext/amdgpu/ih.cpp`, now behind `rdna4-ih`) wakes waiters
    instead of 1 ms polls.
 3. **Work off the gfx ring**: resolves, index-fix compute jobs, present copies and write-backs on compute queues (ME1, 8 HQDs) or SDMA, where
    they run beside the draws. Present copies and scaling: done (`rdna4-presentasync`, runs 2 and 3).

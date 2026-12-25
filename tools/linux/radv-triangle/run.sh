@@ -6,7 +6,7 @@
 # TRI_COLOR=1 draws the G4 colour triangle (tri_col.vert/.frag) and checks every pixel's colour
 # (docs/g4-colour.md); the output goes to $OUT/<variant>/ as usual.
 # Variants: default (RADV's choice), nonggc (NGG culling off = passthrough,
-# like src/shaders/ngg.s).
+# like src/kext/shaders/ngg.s).
 set -eu
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=${1:-$HERE/out-$(date +%Y%m%d-%H%M%S)}

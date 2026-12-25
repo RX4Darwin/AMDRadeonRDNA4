@@ -1,6 +1,6 @@
-// Host test of src/pvdraw.hpp: the fake paravirtual GPU's integer-only conversions, the blend state read from a render pipeline's descriptor
+// Host test of src/kext/pvgpu/pvdraw.hpp: the fake paravirtual GPU's integer-only conversions, the blend state read from a render pipeline's descriptor
 // and its registers, and a linear image's T# (docs/m1-stream.md section 5b).
-#include "../src/pvdraw.hpp"
+#include "../src/kext/pvgpu/pvdraw.hpp"
 
 #include <cmath>
 #include <cstdio>

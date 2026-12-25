@@ -1,7 +1,7 @@
 #!/bin/bash
 #
-# Regenerate src/pipe2_linux.inc: the register sequence that lights a second
-# display pipe (src/pipe2.hpp), taken from Linux's amdgpu display core by
+# Regenerate src/kext/display/pipe2/pipe2_linux.inc: the register sequence that lights a second
+# display pipe (src/kext/display/pipe2/pipe2.hpp), taken from Linux's amdgpu display core by
 # running it, not by reading it. Also the two references the host test holds
 # the driver's DisplayPort code against: test/ref/dp_retime_linux.inc (a mode
 # switch on a trained link) and test/ref/dp_train_linux.inc (link training).
@@ -11,10 +11,10 @@
 #
 # Without a configuration it writes the tables for this project's card: pipe 1
 # at CEA 1920x1080@60 (VIC 16) through DIG2 on link 2 (UNIPHY C, HPD3) into
-# src/pipe2_linux.inc, through DIG3 on link 3 (HPD4), the other HDMI
-# connector, into src/pipe2_linux_hpd4.inc, and for the DisplayPort connectors
+# src/kext/display/pipe2/pipe2_linux.inc, through DIG3 on link 3 (HPD4), the other HDMI
+# connector, into src/kext/display/pipe2/pipe2_linux_hpd4.inc, and for the DisplayPort connectors
 # through DIG0 on link 0 (HPD1) and DIG1 on link 1 (HPD2) into
-# src/pipe2_linux_dp1.inc and _dp2.inc. With one it writes only the first.
+# src/kext/display/pipe2/pipe2_linux_dp1.inc and _dp2.inc. With one it writes only the first.
 #
 # The Linux tree is lib/linux, a submodule at the commit the checked-in tables were made from (sparse, one commit deep,
 # "update = none" so that a recursive clone does not fetch all of Linux): tools/build/fetch-linux.sh sets it up.
@@ -85,24 +85,24 @@ for pass in 1 2; do
 done
 
 # "init": dcn401_init_hw on display hardware with nothing running (pipegen.c sequence_init), into
-# src/dcn_init_linux.inc (mkinit.py); nothing else is made.
+# src/kext/display/dcn_init_linux.inc (mkinit.py); nothing else is made.
 if [ "${1:-}" = init ]; then
 	"$B/pipegen" init > "$B/init.txt"
 	python3 "$here/mkinit.py" "$HDR" "$B/init.txt" "$(git -C "$L" rev-parse HEAD)" > "$B/dcn_init_linux.inc"
-	cp -f "$B/dcn_init_linux.inc" "$repo/src/dcn_init_linux.inc"
-	echo "wrote src/dcn_init_linux.inc"
+	cp -f "$B/dcn_init_linux.inc" "$repo/src/kext/display/dcn_init_linux.inc"
+	echo "wrote src/kext/display/dcn_init_linux.inc"
 	exit 0
 fi
 
 # "drr": variable refresh on, off and its per-flip trigger (pipegen.c sequence_drr) for each pipe, into
-# src/drr_linux.inc (mkdrr.py). Also part of the full run.
+# src/kext/display/drr_linux.inc (mkdrr.py). Also part of the full run.
 drr_table() {
 	for p in 0 1 2 3; do
 		"$B/pipegen" drr $p $p $p $((p + 1))  1920 48 32 80  1080 3 5 37  333070 1 0 0 > "$B/drr$p.txt"
 	done
 	python3 "$here/mkdrr.py" "$(git -C "$L" rev-parse HEAD)" "$B"/drr[0-3].txt > "$B/drr_linux.inc"
-	cp -f "$B/drr_linux.inc" "$repo/src/drr_linux.inc"
-	echo "wrote src/drr_linux.inc"
+	cp -f "$B/drr_linux.inc" "$repo/src/kext/display/drr_linux.inc"
+	echo "wrote src/kext/display/drr_linux.inc"
 }
 if [ "${1:-}" = drr ]; then
 	drr_table
@@ -111,14 +111,14 @@ fi
 
 # "audio": audio on a lit DisplayPort stream (pipegen.c sequence_audio) through each stream encoder DIG0-3 and its
 # Azalia endpoint (the Samsung's 2560x1440@144 and EDID audio; the kext puts in the monitor's own), into
-# src/audio_linux.inc (mkaudio.py; docs/audio-plan.md). PIPEGEN_AUDIO="<sink>": the reference test/ref/audio_*.txt.
+# src/kext/audio/audio_linux.inc (mkaudio.py; docs/audio-plan.md). PIPEGEN_AUDIO="<sink>": the reference test/ref/audio_*.txt.
 if [ "${1:-}" = audio ]; then
 	for d in 0 1 2 3; do
 		"$B/pipegen" audio $d $d $d $((d + 1))  2560 48 32 80  1440 3 5 95  604250 1 0 0 > "$B/audio$d.txt"
 	done
 	python3 "$here/mkaudio.py" "$(git -C "$L" rev-parse HEAD)" "$B"/audio[0-3].txt > "$B/audio_linux.inc"
-	cp -f "$B/audio_linux.inc" "$repo/src/audio_linux.inc"
-	echo "wrote src/audio_linux.inc"
+	cp -f "$B/audio_linux.inc" "$repo/src/kext/audio/audio_linux.inc"
+	echo "wrote src/kext/audio/audio_linux.inc"
 	exit 0
 fi
 
@@ -172,12 +172,12 @@ table() {
 	fi
 	MKINC_RGB=$rgb python3 "$here/mkinc.py" "$HDR" "$B/trace.txt" "$(git -C "$L" rev-parse HEAD)" "$B"/modes/*.txt \
 		> "$B/$out"
-	cp -f "$B/$out" "$repo/src/$out"
-	echo "wrote src/$out ($(grep -c "^	{ '" "$repo/src/$out") entries)"
+	cp -f "$B/$out" "$repo/src/kext/display/pipe2/$out"
+	echo "wrote src/kext/display/pipe2/$out ($(grep -c "^	{ '" "$repo/src/kext/display/pipe2/$out") entries)"
 }
 
 # Without a configuration: one table for each connector of this project's card (two HDMI, two DisplayPort, and the
-# DisplayPort ones again for an HDMI monitor behind a passive DP++ adapter), all for pipe 1 at CEA 1920x1080@60. src/pipe2.cpp picks the one for the connector the second display is on.
+# DisplayPort ones again for an HDMI monitor behind a passive DP++ adapter), all for pipe 1 at CEA 1920x1080@60. src/kext/display/pipe2/pipe2.cpp picks the one for the connector the second display is on.
 if [ $# -eq 0 ]; then
 	table pipe2_linux.inc       1 2 2 3  1920 88 44 148  1080 4 5 36  148500 1 1 16
 	table pipe2_linux_hpd4.inc  1 3 3 4  1920 88 44 148  1080 4 5 36  148500 1 1 16
@@ -195,7 +195,7 @@ if [ $# -eq 0 ]; then
 		table pipe2_linux_p${p}_dp2_tmds.inc   dpdual  $p 1 1 2  1920 88 44 148  1080 4 5 36  148500 1 1 16
 	done
 	# The HDMI connectors again, each pipe lit at CEA 3840x2160@60 (VIC 97): an HDMI 2.0 sink, scrambled, with
-	# DISPCLK raised (src/clk.cpp). The pipe is lit at its largest mode, so a 4K display needs its own table.
+	# DISPCLK raised (src/kext/display/clk.cpp). The pipe is lit at its largest mode, so a 4K display needs its own table.
 	for p in 1 2 3; do
 		table pipe2_linux_p${p}_hpd3_uhd.inc   $p 2 2 3  3840 176 88 296  2160 8 10 72  594000 1 1 97
 		table pipe2_linux_p${p}_hpd4_uhd.inc   $p 3 3 4  3840 176 88 296  2160 8 10 72  594000 1 1 97
@@ -212,7 +212,7 @@ if [ $# -eq 0 ]; then
 		table pipe2_linux_p${p}_dp2_uhd.inc   dplink a 0 0  $p 1 1 2  3840 48 32 80  2160 3 5 54  533250 1 0 0
 	done
 	# Pipe 0 itself on the first DisplayPort connector, at the timing the GOP lights the boot display with: what
-	# lights it again after the display hardware was started from nothing (src/dcninit.cpp, rdna4-dcninit).
+	# lights it again after the display hardware was started from nothing (src/kext/display/dcninit.cpp, rdna4-dcninit).
 	# Its own monitor's modes besides modes.txt (MODES_MORE): the boot display's mode switches use this table's.
 	MODES_MORE=modes-boot-dp.txt table pipe2_linux_p0_dp1_uhd.inc   dplink a 0 0  0 0 0 1  3840 48 32 80  2160 3 5 54  533250 1 0 0
 	# The card tests of DSC (rdna4-dscboot, docs/dsc-plan.md): pipe 0 lit again by the cold start for the rig's Samsung (its
@@ -233,14 +233,14 @@ fi
 
 drr_table
 
-# The reference for the host test of the DisplayPort mode switch (src/modeset.cpp): the same Linux code
+# The reference for the host test of the DisplayPort mode switch (src/kext/display/modeset.cpp): the same Linux code
 # retiming a lit DP stream on pipe 0 to 2560x1440@60 (CVT reduced blanking).
 "$B/pipegen" dp 0 0 0 1  2560 48 32 80  1440 3 5 33  241500 1 0 0 > "$B/dp-trace.txt"
 python3 "$here/mkgolden.py" "$B/dp-trace.txt" "$(git -C "$L" rev-parse HEAD)" > "$B/dp_retime_linux.inc"
 cp -f "$B/dp_retime_linux.inc" "$repo/test/ref/dp_retime_linux.inc"
 echo "wrote test/ref/dp_retime_linux.inc"
 
-# The reference for the host test of DisplayPort link training (src/dptrain.cpp, src/dpphy.cpp): Linux lighting
+# The reference for the host test of DisplayPort link training (src/kext/io/dp/dptrain.cpp, src/kext/io/dp/dpphy.cpp): Linux lighting
 # a DisplayPort stream on pipe 1, four lanes at HBR2, against simulated sinks ("kind:swing:pre", see pipegen.c)
 # that ask for different lane drive, through DIG0 on link 0 (HPD1); a:1:3 never equalises: Linux's four
 # attempts. The last run is through DIG1 on link 1 (HPD2), for the link encoder's register addresses.
@@ -257,7 +257,7 @@ python3 "$here/mktrain.py" "$(git -C "$L" rev-parse HEAD)" $runs > "$B/dp_train_
 cp -f "$B/dp_train_linux.inc" "$repo/test/ref/dp_train_linux.inc"
 echo "wrote test/ref/dp_train_linux.inc"
 
-# The reference for the host test of DSC (src/dsc.cpp, docs/dsc-plan.md step 3): Linux lighting a compressed DisplayPort
+# The reference for the host test of DSC (src/kext/display/dsc.cpp, docs/dsc-plan.md step 3): Linux lighting a compressed DisplayPort
 # stream on pipe 1 (DIG0, link 0, HPD1) for a sink with a DSC 1.2 decoder (kind d), on links from HBR3 x4 down to HBR3 x1.
 # mkdsc.py keeps the DSC engine's registers, the OPTC's bytes per pixel and slice width, and the PPS packets.
 runs=""

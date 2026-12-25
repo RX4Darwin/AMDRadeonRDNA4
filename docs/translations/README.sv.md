@@ -61,7 +61,7 @@ namnet.
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>Som RX 9060 XT, otestat; det benämns och räknas tills vidare som ett RX 9060 XT (32 beräkningsenheter).</sub> |
 
 Allt som skiljer korten åt (VRAM-storlek, shader engines, skärmvägar, compute-poolens placering) läses från kortet, det
-antas inte (`src/sku.hpp` innehåller bara namnen och antalet beräkningsenheter). En kext har med sig firmware för båda
+antas inte (`src/kext/amdgpu/sku.hpp` innehåller bara namnen och antalet beräkningsenheter). En kext har med sig firmware för båda
 kretsarna när båda uppsättningarna ligger i `lib/linux-firmware/amdgpu/` (`tools/build/fetch-firmware.sh` hämtar båda);
 ett kort vars uppsättning saknas i bygget stannar i firmwaresteget med ett meddelande som säger just det.
 
@@ -121,8 +121,8 @@ Lilu **1.7.1 eller senare** krävs på macOS 26 (äldre Lilu stänger av sig sj�
 
 Drivrutinen har en egen Metal-drivrutin för kortet: ett Metal-plugin (`AMDRadeonRDNA4MTLDriver.bundle`) som Apples
 Metal.framework laddar och som körs på drivrutinens egen accelerator och kommandoinlämning — Metal nativt, utan virtuell
-GPU. WindowServer och appar använder den som standard (`src/trial.cpp`; `rdna4-accel`, `rdna4-nativews`). Shaders kommer
-som Apples AIR och översätts till gfx1201 av ett hjälpprogram (`tools/metal/m3/air2amdgpu.cpp`, LLVM).
+GPU. WindowServer och appar använder den som standard (`src/kext/common/trial.cpp`; `rdna4-accel`, `rdna4-nativews`). Shaders kommer
+som Apples AIR och översätts till gfx1201 av ett hjälpprogram (`src/gpubundle/helpers/air2amdgpu/air2amdgpu.cpp`, LLVM).
 
 - Skrivbordet: WindowServer kompositerar på kortet, med scanout från kortets skärmmotor. Inloggningsfönstret, Dock,
   Liquid Glass med sitt suddiga glas, apparnas fönster, de animerade skrivbordsbakgrunderna.
@@ -141,7 +141,7 @@ som Apples AIR och översätts till gfx1201 av ett hjälpprogram (`tools/metal/m
 
 **Apples paravirtuella GPU** (standard före 0.4.0; nu `rdna4-accel=0 rdna4-pvgpu=1`) finns kvar som alternativ: macOS
 levereras med en Metal-drivrutin för den paravirtuella GPU:n i sina virtuella maskiner (`AppleParavirtGPU`), och med
-`make PVGPU=1` spelar kexten dess värd på kortet (`src/pvgpu.cpp`) och kör Apples kommandoström på RX 9070. Den har ingen
+`make PVGPU=1` spelar kexten dess värd på kortet (`src/kext/pvgpu/pvgpu.cpp`) och kör Apples kommandoström på RX 9070. Den har ingen
 ray tracing, inga Metal heaps, argument buffers eller indirect command buffers, och ger shaders högst 16 texturer per
 steg, så vissa appar (Chromes WebGL via Dawn) körs inte på den.
 
@@ -155,10 +155,10 @@ Bara med renderaren i Tahoe 26.6.2 (kexten patchar den när den laddas).
 
 - **Via MoltenVK** på Metal: Vulkan-appar och -spel körs som på vilken Mac som helst (vkQuake i 3840x2160, ungefär 82 bildrutor
   per sekund). Drivrutinens egen Metal-enhet har Metal argument buffers, så MoltenVK körs på den utan ändringar; på Apples
-  paravirtuella drivrutin (som saknar dem) stänger `userspace/moltenvk/install.sh` (en gång per användare) av dem.
-- **RADV**, Mesas Vulkan-drivrutin, byggd för macOS (`make mesa`, `userspace/vulkan/`): Vulkan på kortet utan Metal, i fönster
+  paravirtuella drivrutin (som saknar dem) stänger `src/gpubundle/vulkan/moltenvk/install.sh` (en gång per användare) av dem.
+- **RADV**, Mesas Vulkan-drivrutin, byggd för macOS (`make mesa`, `src/gpubundle/vulkan/`): Vulkan på kortet utan Metal, i fönster
   (`VK_EXT_metal_surface`), upp till sex program samtidigt. Program som använder Khronos loader hittar den via manifestet i
-  drivrutinsbundlen (se nedan); `userspace/vulkan/radv-app.sh` gör en kopia av en app byggd mot MoltenVK som körs på RADV (vkQuake
+  drivrutinsbundlen (se nedan); `src/gpubundle/vulkan/radv-app.sh` gör en kopia av en app byggd mot MoltenVK som körs på RADV (vkQuake
   i 3840x2160, ungefär 87 bildrutor per sekund).
 
 ### Video
@@ -236,7 +236,7 @@ har bara enskilda operationer testats, inte en hel modell som till exempel en sp
 </div>
 
 En menyradsapp för kortet och drivrutinen. Installationsprogrammet lägger `RDNA4Gadget.app` i /Applications; `make gadget`
-bygger den från `userspace/gadget`. Den kräver macOS 13 eller senare.
+bygger den från `src/gadget`. Den kräver macOS 13 eller senare.
 
 - **Mätvärden**: kortets temperatur, och dess effekt om du vill ha den, i menyraden. Ett klick visar hotspot-temperaturen,
   GPU- och minnesklockan, belastningen, fläkten och hur mycket videominne som används, med diagram över temperaturen och
@@ -387,9 +387,9 @@ Allt stannar inuti bundlen: WindowServers sandlåda låter den inte mappa biblio
 en bundle från `/Library/GPUBundles` bara med SIP:s filsystemskydd avstängt (`csr-active-config` bit 1). Kexten och bundlen
 måste komma från samma release (0.4.0 döpte om bundlen från `AMDRadeonRDNA4Metal.bundle`).
 
-För utveckling ersätter `sudo tools/metal/native/install.sh <bundle>` bara drivrutinsbundlen med en från ett bygge.
+För utveckling ersätter `sudo src/gpubundle/install.sh <bundle>` bara drivrutinsbundlen med en från ett bygge.
 
-Inga boot-args behövs: drivrutinens standardinställningar (`src/trial.cpp`) är det accelererade skrivbordet, WindowServer
+Inga boot-args behövs: drivrutinens standardinställningar (`src/kext/common/trial.cpp`) är det accelererade skrivbordet, WindowServer
 och Metal på drivrutinens egen accelerator. För Apples paravirtuella GPU på kortet i stället (skrivbordet före 0.4.0),
 sätt `rdna4-accel=0 rdna4-pvgpu=1`.
 
@@ -463,25 +463,25 @@ På ett kort utan macOS-drivrutin driver macOS firmwarens framebuffer med Apples
 boot-NDRV, som känner till ett enda läge och ingenting om bildskärmen. Varje anrop som den drivrutinen gör till sin NDRV
 går genom `IONDRVFramebuffer::doDriverIO`.
 
-1. **Hook** (`src/plugin.cpp`): Lilu dirigerar om `doDriverIO`; framebuffers på ett Navi 48-kort besvaras av kexten,
+1. **Hook** (`src/kext/common/plugin.cpp`): Lilu dirigerar om `doDriverIO`; framebuffers på ett Navi 48-kort besvaras av kexten,
    allt annat av Apples kod. (En fristående `IOFramebuffer`-kext kan inte laddas: dess ramverk ligger i systemets
    kernel collection, OpenCore injicerar i boot collection, och Tahoe stänger `/Library/Extensions` för ad hoc-signerade
    kextar.)
-2. **Enhet** (`src/device.cpp`): BAR5-register, VBIOS, IP discovery, den pipe som firmware tände, bildskärmarnas
+2. **Enhet** (`src/kext/display/device.cpp`): BAR5-register, VBIOS, IP discovery, den pipe som firmware tände, bildskärmarnas
    EDID, lägestabellen.
-3. **Svar** (`src/ndrv.cpp`): lägen, timings, anslutningsstatus, EDID och skärmens strömläge besvaras från kextens
+3. **Svar** (`src/kext/display/ndrv.cpp`): lägen, timings, anslutningsstatus, EDID och skärmens strömläge besvaras från kextens
    tillstånd; Apples kod behåller IOFramebuffer-sidan (lägescache, konsol, strömhantering).
 4. **Skärmar**: lägesbyten, extra pipes, länkträning och viloläge går till skärmmotorn, mestadels via skärmens
-   mikrokontrollers (DMUB) kommandon, så som `amdgpu` gör dem (`src/modeset.cpp`, `src/pipe2.cpp`,
-   `src/dptrain.cpp`).
-5. **Compute** (`src/compute.cpp`, `src/runtime.cpp`): PSP:n laddar firmware, sedan startas SMU:n, grafik- och
+   mikrokontrollers (DMUB) kommandon, så som `amdgpu` gör dem (`src/kext/display/modeset.cpp`, `src/kext/display/pipe2/pipe2.cpp`,
+   `src/kext/io/dp/dptrain.cpp`).
+5. **Compute** (`src/kext/compute/compute.cpp`, `src/kext/compute/runtime.cpp`): PSP:n laddar firmware, sedan startas SMU:n, grafik- och
    compute-motorerna, kopieringsmotorerna och GPU:ns sidtabeller.
-6. **Metal** (`make PVGPU=1`): som standard publicerar kexten sin egen accelerator (`src/rdna4accel.cpp`,
-   `src/ioaccel_thunks.S`) och anger sin Metal-drivrutinsbundle för Metal, och WindowServer och appar körs på den, med
-   kommandoströmmen inlämnad via kextens körmiljö (`src/n48nkext.cpp`) och shaders översatta från AIR av
+6. **Metal** (`make PVGPU=1`): som standard publicerar kexten sin egen accelerator (`src/kext/accel/rdna4accel.cpp`,
+   `src/kext/accel/ioaccel_thunks.S`) och anger sin Metal-drivrutinsbundle för Metal, och WindowServer och appar körs på den, med
+   kommandoströmmen inlämnad via kextens körmiljö (`src/kext/compute/n48nkext.cpp`) och shaders översatta från AIR av
    `air2amdgpu`. Med `rdna4-accel=0 rdna4-pvgpu=1` spelar kexten i stället värd åt Apples `AppleParavirtGPU`
-   (`src/pvgpu.cpp`) och kör dess kommandoström på kortet. I båda fallen sker skärmarnas scanout från kortets
-   skärmmotor (`src/pvscanout.hpp`).
+   (`src/kext/pvgpu/pvgpu.cpp`) och kör dess kommandoström på kortet. I båda fallen sker skärmarnas scanout från kortets
+   skärmmotor (`src/kext/pvgpu/pvscanout.hpp`).
 
 Vad varje lager har hittat publiceras i registret (`AtomBIOS,*`, `Discovery,*`, `Pipe,*`, `Modes,Count`,
 `VRAM,TotalMB`, ...), synligt med `ioreg`.
@@ -499,7 +499,7 @@ sudo rdna4-run sensors                # temperatur, effekt, klockfrekvenser
 sudo rdna4-run load k.hsaco my_kernel # ladda ett kodobjekt, beskriv en kernel
 ```
 
-Från C, `userspace/rdna4-run/librdna4.h`:
+Från C, `src/gpubundle/include/librdna4.h`:
 
 ```c
 rdna4_t gpu;              rdna4_open(&gpu);

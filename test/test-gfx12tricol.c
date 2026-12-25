@@ -1,4 +1,4 @@
-/* Host-only test of userspace/rdna4-run/gfx12tricol.h (no GPU): C11, gcc -std=c11 -Wall -Wextra -pedantic -I userspace/rdna4-run -I src test/test-gfx12tricol.c -lm
+/* Host-only test of src/kext/gfx/gfx12tricol.h (no GPU): C11, gcc -std=c11 -Wall -Wextra -pedantic -Isrc/kext/gfx -Isrc/kext/shaders test/test-gfx12tricol.c -lm
  * - the shaders are placed with the attribute ring's address in the three descriptor literals and no marker left over;
  * - the stream records with every relocation landing in a SET_*_REG / packet field, the dword count matches, bad addresses are refused;
  * - the PM4 stream walks cleanly (every header's length adds up to the dword count) and contains the G4 register deltas;
@@ -7,7 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "../userspace/rdna4-run/gfx12tricol.h"
+#include "../src/kext/gfx/gfx12tricol.h"
 
 static int failures;
 #define EXPECT(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)

@@ -317,10 +317,10 @@ sets in the IDR picture's access unit. `QueryAVDCommandStatus` only reports done
 "Gen7" to "Gen95" Intel name, or one containing "AMD") it dlopens a fixed driver, `/Library/GPUBundles/<name>` before
 `/System/Library/Extensions/<name>` with `<name>` = `AMDRadeonVADriver2.bundle/Contents/MacOS/AMDRadeonVADriver2` for AMD,
 and looks up `AVD_CreateAVDAccelerator`/`AVD_DestroyAVDAccelerator` there. The installer makes that path a link to our driver
-(`tools/metal/native/install.sh`, the package). VideoToolbox gives the plug-in a `MetalRegistryID`; it then takes only a named
+(`src/gpubundle/install.sh`, the package). VideoToolbox gives the plug-in a `MetalRegistryID`; it then takes only a named
 entry that is that Metal device's own accelerator (`-[MTLDevice acceleratorPort]` equal to the entry it found): a separate nub of
 the right name is found and refused ("Encoder failed for all vendors"), so our accelerator answers to
-`AMDRadeonX6000_AMDNavi21GraphicsAccelerator` in `compareName` and carries the keys itself (`src/rdna4accel.cpp`).
+`AMDRadeonX6000_AMDNavi21GraphicsAccelerator` in `compareName` and carries the keys itself (`src/kext/accel/rdna4accel.cpp`).
 
 Its per-picture data (sub-kind 0x1000; read on the card, and as AMD's `AVDHevcEncDataProcessor` reads it):
 

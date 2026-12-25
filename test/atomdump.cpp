@@ -3,7 +3,7 @@
 //  AMDRadeonRDNA4
 //
 //  Host-side harness for the kext's AtomBios parser. Compiles the exact same
-//  src/atombios.cpp the kext uses and runs it against a ROM dump, so the
+//  src/kext/atombios/atombios.cpp the kext uses and runs it against a ROM dump, so the
 //  parsing logic is verified on the developer machine without GPU hardware.
 //  The other host tests of the kext's engines have gathered here too; they
 //  need no ROM.
@@ -17,49 +17,49 @@
 //  `make test` can gate on it.
 //
 
-#include "../src/atombios.hpp"
-#include "../src/ipdiscovery.hpp"
-#include "../src/edid.hpp"
-#include "../src/otgtiming.hpp"
-#include "../src/modes.hpp"
-#include "../src/dmub.hpp"
-#include "../src/pipe.hpp"
-#include "../src/ndrv.hpp"
-#include "../src/drr.hpp"
-#include "../src/modeset.hpp"
-#include "../src/pipe2.hpp"
-#include "../src/dptrain.hpp"
-#include "../src/dpphy.hpp"
-#include "../src/hpo.hpp"
-#include "../src/dpdual.hpp"
-#include "../src/amdfw.hpp"
-#include "../src/fwset.hpp"
-#include "../src/sku.hpp"
-#include "../src/psp.hpp"
-#include "../src/hdcpta.hpp"
-#include "../src/sdma.hpp"
-#include "../src/ih.hpp"
-#include "../src/smu_metrics.h"
-#include "../src/pm4.hpp"
-#include "../src/codeobj.hpp"
-#include "../src/gpuheap.hpp"
-#include "../src/hostrefusals.hpp"
-#include "../src/flip.hpp"
-#include "../src/hdr.hpp"
-#include "../src/audio.hpp"
-#include "../src/gpuvm.hpp"
-#include "../src/vmid.hpp"
-#include "../src/ptpages.hpp"
-#include "../src/gpuvmtable.hpp"
-#include "../src/vmtree.hpp"
-#include "../src/n48n.hpp"
+#include "../src/kext/atombios/atombios.hpp"
+#include "../src/kext/amdgpu/ipdiscovery.hpp"
+#include "../src/kext/display/edid.hpp"
+#include "../src/kext/display/otgtiming.hpp"
+#include "../src/kext/display/modes.hpp"
+#include "../src/kext/dmub/dmub.hpp"
+#include "../src/kext/display/pipe.hpp"
+#include "../src/kext/display/ndrv.hpp"
+#include "../src/kext/display/drr.hpp"
+#include "../src/kext/display/modeset.hpp"
+#include "../src/kext/display/pipe2/pipe2.hpp"
+#include "../src/kext/io/dp/dptrain.hpp"
+#include "../src/kext/io/dp/dpphy.hpp"
+#include "../src/kext/io/dp/hpo.hpp"
+#include "../src/kext/io/hdmi/dpdual.hpp"
+#include "../src/kext/amdgpu/amdfw.hpp"
+#include "../src/kext/amdgpu/fwset.hpp"
+#include "../src/kext/amdgpu/sku.hpp"
+#include "../src/kext/amdgpu/psp.hpp"
+#include "../src/kext/amdgpu/hdcpta.hpp"
+#include "../src/kext/amdgpu/sdma.hpp"
+#include "../src/kext/amdgpu/ih.hpp"
+#include "../src/kext/amdgpu/smu_metrics.h"
+#include "../src/kext/gfx/pm4.hpp"
+#include "../src/kext/compute/codeobj.hpp"
+#include "../src/kext/gpuvm/gpuheap.hpp"
+#include "../src/kext/compute/hostrefusals.hpp"
+#include "../src/kext/display/flip.hpp"
+#include "../src/kext/display/hdr.hpp"
+#include "../src/kext/audio/audio.hpp"
+#include "../src/kext/gpuvm/gpuvm.hpp"
+#include "../src/kext/gpuvm/vmid.hpp"
+#include "../src/kext/gpuvm/ptpages.hpp"
+#include "../src/kext/gpuvm/gpuvmtable.hpp"
+#include "../src/kext/gpuvm/vmtree.hpp"
+#include "../src/kext/compute/n48n.hpp"
 #include "n48n-host/hostbackend.hpp"
-#include "../src/vadd_codeobj.h"
-#include "../src/bench_codeobj.h"
-#include "../src/gfxregs.hpp"
-#include "../src/linuxref.hpp"
-#include "../src/trial.hpp"
-#include "../src/dcninit.hpp"
+#include "../src/kext/shaders/vadd_codeobj.h"
+#include "../src/kext/shaders/bench_codeobj.h"
+#include "../src/kext/amdgpu/gfxregs.hpp"
+#include "../src/kext/amdgpu/linuxref.hpp"
+#include "../src/kext/common/trial.hpp"
+#include "../src/kext/display/dcninit.hpp"
 #include "rdna4compute.h"
 
 #include <cmath>
@@ -2581,7 +2581,7 @@ static int testPipe2Move(uint8_t from, uint8_t to) {
 	return failures;
 }
 
-// The kernel half of the Vulkan interface (src/n48n.cpp) and its page table (src/vmtree.cpp), over
+// The kernel half of the Vulkan interface (src/kext/compute/n48n.cpp) and its page table (src/kext/gpuvm/vmtree.cpp), over
 // ordinary memory: what each call accepts and refuses, and what a mapping leaves in the table, read
 // back with the walk the runtime's own tests use.
 static int testN48N() {
@@ -4130,7 +4130,7 @@ static int testNdrv() {
 		failures += check(!tr.control(Ndrv::cscSetDetailedTiming, &set, ret), "ndrv: slots without rdna4-vrr");
 	}
 
-	// Variable refresh as Linux programs it (src/drr_linux.inc), pipe 1 between 1125 and 3374 lines.
+	// Variable refresh as Linux programs it (src/kext/display/drr_linux.inc), pipe 1 between 1125 and 3374 lines.
 	{
 		ModeSet::Step st[8];
 		const size_t on = Drr::build(1, Drr::Phase::On, 1125, 3374, st, 8);
@@ -4253,7 +4253,7 @@ struct FakePsp {
 	}
 };
 
-// src/hdcpta.hpp against amdgpu's own layouts (modules/hdcp/hdcp_psp.h, MIT).
+// src/kext/amdgpu/hdcpta.hpp against amdgpu's own layouts (modules/hdcp/hdcp_psp.h, MIT).
 namespace LinuxHdcp {
 typedef uint8_t u8;
 typedef uint32_t u32;
@@ -4872,7 +4872,7 @@ static int testPm4Packets() {
 	return failures;
 }
 
-// The code-object loader against clang's own gfx1201 output (src/shaders/vadd.cl).
+// The code-object loader against clang's own gfx1201 output (src/kext/shaders/vadd.cl).
 static int testCodeObject() {
 	int failures = 0;
 	CodeObj::Kernel k;
@@ -5329,7 +5329,7 @@ static int testGpuVm() {
 	return failures;
 }
 
-// --- W13: the VMID pool (src/vmid.cpp) -----------------------------------------
+// --- W13: the VMID pool (src/kext/gpuvm/vmid.cpp) -----------------------------------------
 
 namespace {
 struct FakeFences {
@@ -5595,7 +5595,7 @@ static int testVmidPool() {
 	return f;
 }
 
-// --- W13 S6: demand-allocated page tables (src/ptpages.cpp) ---------------------------------
+// --- W13 S6: demand-allocated page tables (src/kext/gpuvm/ptpages.cpp) ---------------------------------
 
 namespace {
 struct FakeChunks {
@@ -5715,7 +5715,7 @@ static int testPtPages() {
 }
 
 // --- hub-task-340: differential test of the page-table writing ---------------------------------------------------------------
-// The pre-S8 code (test/ref/legacy-vmtable-ref.inc, verbatim from commit 0cfa416) against src/gpuvmtable.cpp, which the kext now runs for vmMap, vmMapHost
+// The pre-S8 code (test/ref/legacy-vmtable-ref.inc, verbatim from commit 0cfa416) against src/kext/gpuvm/gpuvmtable.cpp, which the kext now runs for vmMap, vmMapHost
 // and vmUnmap, on the contiguous 4 MiB image of modes 0 and 1: return values, the PT pages handed to vmTableSync, and the whole image byte for byte
 // (PDEs, PTE flags: IS_PTE bit 63, EXECUTABLE, SNOOPED/SYSTEM, FRAG, the W22 set/clear masks). A third image is built with the sparse accessor of
 // rdna4-vmshared=2 and compared logically (every PTE equal, PDE validity equal).
@@ -6036,7 +6036,7 @@ static int testVmTableDifferential() {
 		}
 	}
 	printf("vmtable differential: %u operations (%u maps ok, %u refused, %u host maps ok, %u refused, %u unmaps), "
-	       "pre-S8 code vs src/gpuvmtable.cpp (contiguous image of modes 0/1): identical\n", totOps, totOk, totBad, totHostOk, totHostBad, totUnmap);
+	       "pre-S8 code vs src/kext/gpuvm/gpuvmtable.cpp (contiguous image of modes 0/1): identical\n", totOps, totOk, totBad, totHostOk, totHostBad, totUnmap);
 	return failures + check(totOk > 200 && totBad > 50 && totHostOk > 100 && totHostBad > 10 && totUnmap > 100,
 	                        "vmtable differential: the histories cover successful and refused maps, host maps and unmaps");
 }
@@ -6893,7 +6893,7 @@ static int testDpDual() {
 	return failures;
 }
 
-// The cold display start-up (src/dcninit.cpp, Linux's dcn401_init_hw from pipegen): the table becomes steps of the
+// The cold display start-up (src/kext/display/dcninit.cpp, Linux's dcn401_init_hw from pipegen): the table becomes steps of the
 // display segments only, and run against registers that hold what was written (all 0 before, the waits met) it
 // leaves what Linux leaves: the IP request window closed again, every HUBP blanked, the watermark sets B
 // copied from A.

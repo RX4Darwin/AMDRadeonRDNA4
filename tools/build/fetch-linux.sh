@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Check out the parts of Linux this repository builds from: the submodule lib/linux (torvalds/linux, at the commit
 # the parent records), sparse, one commit deep and without other blobs. The kext compiles amdgpu's GFX 12 clear-state
-# tables from it (src/gfxring.cpp) and follows its VCN 5 bring-up (docs/vcn-plan.md); the generators in tools/gen/pipegen run its display code and DSC helpers on the
+# tables from it (src/kext/gfx/gfxring.cpp) and follows its VCN 5 bring-up (docs/vcn-plan.md); the generators in tools/gen/pipegen run its display code and DSC helpers on the
 # host. The submodule is "update = none", so a recursive clone does not fetch all of Linux.
 #
 #   tools/build/fetch-linux.sh

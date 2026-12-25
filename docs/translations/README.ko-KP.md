@@ -61,7 +61,7 @@ Navi 48로 위장하여 쓸수도 없다(그 명령흐름은 다른 구조의것
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>RX 9060 XT와 같으나 시험하지 않았다. 당분간은 RX 9060 XT(계산단위 32개)로 이름붙이고 계산한다.</sub> |
 
 카드마다 다른것(VRAM 용량, 쉐이더엔진, 현시경로, 계산용 기억기구역의 위치)은 가정하지 않고 카드에서 읽어들인다
-(`src/sku.hpp`에는 이름과 계산단위수만 있다). `lib/linux-firmware/amdgpu/`에 두 칩의 내장프로그람묶음이 다 있으면
+(`src/kext/amdgpu/sku.hpp`에는 이름과 계산단위수만 있다). `lib/linux-firmware/amdgpu/`에 두 칩의 내장프로그람묶음이 다 있으면
 하나의 kext가 둘다 포함한다(`tools/build/fetch-firmware.sh`가 둘다 내려받는다). 구축에 자기 내장프로그람묶음이 없는
 카드는 내장프로그람단계에서 그렇다는 통보를 내고 멈춘다.
 
@@ -118,8 +118,8 @@ macOS 26에서는 Lilu **1.7.1 또는 그 이상**이 필요하다(오래된 Lil
 
 구동프로그람은 카드를 위한 자체 Metal 구동프로그람을 가지고있다: Apple의 Metal.framework가 적재하는 Metal
 플러그인(`AMDRadeonRDNA4MTLDriver.bundle`)으로서 구동프로그람 자체의 가속기와 명령제출우에서 동작한다. 가상 GPU가
-없는 고유한 Metal이다. WindowServer와 응용프로그람들은 기정으로 그것을 리용한다(`src/trial.cpp`; `rdna4-accel`,
-`rdna4-nativews`). 쉐이더는 Apple의 AIR로 들어오며 보조프로그람(`tools/metal/m3/air2amdgpu.cpp`, LLVM)이 gfx1201용으로
+없는 고유한 Metal이다. WindowServer와 응용프로그람들은 기정으로 그것을 리용한다(`src/kext/common/trial.cpp`; `rdna4-accel`,
+`rdna4-nativews`). 쉐이더는 Apple의 AIR로 들어오며 보조프로그람(`src/gpubundle/helpers/air2amdgpu/air2amdgpu.cpp`, LLVM)이 gfx1201용으로
 번역한다.
 
 - 탁상화면: WindowServer가 카드에서 합성하고 카드의 현시엔진이 주사출력한다. 가입창, Dock, 흐린 유리효과를 가진
@@ -136,7 +136,7 @@ macOS 26에서는 Lilu **1.7.1 또는 그 이상**이 필요하다(오래된 Lil
 
 **Apple의 준가상 GPU**(0.4.0이전의 기정; 지금은 `rdna4-accel=0 rdna4-pvgpu=1`)는 대안으로 남겨두었다: macOS는 자기
 가상기계들의 준가상 GPU를 위한 Metal 구동프로그람(`AppleParavirtGPU`)을 포함하고있으며 `make PVGPU=1`로 구축하면
-kext가 카드에서 그 호스트역할을 하여(`src/pvgpu.cpp`) Apple의 명령흐름을 RX 9070에서 실행한다. 여기에는 광선추적,
+kext가 카드에서 그 호스트역할을 하여(`src/kext/pvgpu/pvgpu.cpp`) Apple의 명령흐름을 RX 9070에서 실행한다. 여기에는 광선추적,
 Metal 더미, 인수완충기, 간접명령완충기가 없으며 쉐이더에 단계당 최대 16개의 텍스쳐만 주므로 일부 응용프로그람
 (Dawn을 통한 Chrome의 WebGL)은 그우에서 동작하지 않는다.
 
@@ -149,10 +149,10 @@ Mixxx, Sublime Text. Tahoe 26.6.2의 묘화기에서만 된다(kext가 적재될
 ### Vulkan
 
 - Metal우의 **MoltenVK를 통하여**: Vulkan 응용프로그람과 유희는 여느 Mac에서처럼 동작한다(3840x2160에서 vkQuake, 초당 약 82프레임). 구동프로그람 자체의 Metal 장치에는 Metal
-  인수완충기가 있으므로 MoltenVK가 변경없이 그우에서 동작한다. Apple의 준가상 구동프로그람(그것이 없다)에서는 `userspace/moltenvk/install.sh`(리용자마다 한번)가 그것을 끈다.
-- Mesa의 Vulkan 구동프로그람인 **RADV**를 macOS용으로 구축(`make mesa`, `userspace/vulkan/`): Metal없이 카드에서의 Vulkan,
+  인수완충기가 있으므로 MoltenVK가 변경없이 그우에서 동작한다. Apple의 준가상 구동프로그람(그것이 없다)에서는 `src/gpubundle/vulkan/moltenvk/install.sh`(리용자마다 한번)가 그것을 끈다.
+- Mesa의 Vulkan 구동프로그람인 **RADV**를 macOS용으로 구축(`make mesa`, `src/gpubundle/vulkan/`): Metal없이 카드에서의 Vulkan,
   창안에서(`VK_EXT_metal_surface`), 동시에 6개 프로그람까지. Khronos의 적재기를 쓰는 프로그람들은 구동프로그람번들안의 명세화일(아래)을 통하여 그것을 찾는다.
-  `userspace/vulkan/radv-app.sh`는 MoltenVK를 대상으로 구축된 응용프로그람의 사본을 만들어 RADV에서 동작하게 한다(3840x2160에서 vkQuake, 초당 약 87프레임).
+  `src/gpubundle/vulkan/radv-app.sh`는 MoltenVK를 대상으로 구축된 응용프로그람의 사본을 만들어 RADV에서 동작하게 한다(3840x2160에서 vkQuake, 초당 약 87프레임).
 
 ### 비데오
 
@@ -225,7 +225,7 @@ Metal 장치에서 동작한다. `test/mlx-ops.cpp`가 검사하는 72개 연산
 </div>
 
 카드와 구동프로그람을 위한 차림표띠 응용프로그람이다. 설치프로그람이 `RDNA4Gadget.app`을 /Applications에 넣으며
-`make gadget`은 `userspace/gadget`에서 그것을 구축한다. macOS 13 또는 그 이상이 필요하다.
+`make gadget`은 `src/gadget`에서 그것을 구축한다. macOS 13 또는 그 이상이 필요하다.
 
 - **측정값**: 차림표띠에 카드의 온도를 보여주며 원하면 전력도 보여준다. 찰칵하면 열점(hotspot)온도, GPU와 기억기의
   클로크, 부하, 송풍기, 사용중인 비데오기억기가 최근 2분간의 온도 및 전력그라프와 함께 나타난다.
@@ -374,9 +374,9 @@ Lilu의것)만 남겨둔다. 그다음 같은 발행판의 kext와 설치묶음�
 SIP의 화일체계보호가 꺼져있을 때만(`csr-active-config` bit 1) `/Library/GPUBundles`에서 번들을 적재한다. kext와 번들은
 같은 발행판의것이여야 한다(0.4.0에서 번들이름이 `AMDRadeonRDNA4Metal.bundle`에서 바뀌였다).
 
-개발용으로는 `sudo tools/metal/native/install.sh <bundle>`이 구동프로그람번들만 구축결과의것으로 교체한다.
+개발용으로는 `sudo src/gpubundle/install.sh <bundle>`이 구동프로그람번들만 구축결과의것으로 교체한다.
 
-boot-args는 필요없다: 구동프로그람의 기정값(`src/trial.cpp`)은 가속탁상화면, 즉 구동프로그람 자체 가속기우의
+boot-args는 필요없다: 구동프로그람의 기정값(`src/kext/common/trial.cpp`)은 가속탁상화면, 즉 구동프로그람 자체 가속기우의
 WindowServer와 Metal이다. 그대신 카드에서 Apple의 준가상 GPU를 쓰려면(0.4.0이전의 탁상화면)
 `rdna4-accel=0 rdna4-pvgpu=1`을 설정한다.
 
@@ -450,24 +450,24 @@ macOS 구동프로그람이 없는 카드에서 macOS는 Apple의 일반 `IONDRV
 프레임완충기를 구동하는데 그것은 한가지 방식만 알고 모니터에 대해서는 아무것도 모른다. 그 구동프로그람이 NDRV에
 하는 모든 요청은 `IONDRVFramebuffer::doDriverIO`를 거친다.
 
-1. **갈구리**(`src/plugin.cpp`): Lilu가 `doDriverIO`의 경로를 바꾼다. Navi 48 카드의 프레임완충기에는 kext가
+1. **갈구리**(`src/kext/common/plugin.cpp`): Lilu가 `doDriverIO`의 경로를 바꾼다. Navi 48 카드의 프레임완충기에는 kext가
    대답하고 그밖의 모든것에는 Apple의 코드가 대답한다. (독립형 `IOFramebuffer` kext는 적재될수 없다: 그
    기본틀은 체계핵심부모음에 있고 OpenCore는 기동모음에 주입하며 Tahoe는 임시서명된 kext에
    `/Library/Extensions`를 닫는다.)
-2. **장치**(`src/device.cpp`): BAR5 등록기, VBIOS, IP 발견정보, 내장프로그람이 켠 관로, 모니터들의 EDID,
+2. **장치**(`src/kext/display/device.cpp`): BAR5 등록기, VBIOS, IP 발견정보, 내장프로그람이 켠 관로, 모니터들의 EDID,
    방식표.
-3. **대답**(`src/ndrv.cpp`): 방식, 시간설정, 련결상태, EDID, 현시전원은 kext의 상태로부터 대답한다. Apple의
+3. **대답**(`src/kext/display/ndrv.cpp`): 방식, 시간설정, 련결상태, EDID, 현시전원은 kext의 상태로부터 대답한다. Apple의
    코드는 IOFramebuffer쪽(방식캐쉬, 조종탁, 전력관리)을 맡는다.
 4. **현시장치**: 방식절환, 추가관로, 련결훈련, 휴면은 현시엔진으로 가는데 대부분 `amdgpu`가 하는것처럼
-   현시마이크로조종기(DMUB)의 명령을 통한다(`src/modeset.cpp`, `src/pipe2.cpp`, `src/dptrain.cpp`).
-5. **계산**(`src/compute.cpp`, `src/runtime.cpp`): PSP가 내장프로그람을 적재하고 그다음 SMU, 그라픽 및
+   현시마이크로조종기(DMUB)의 명령을 통한다(`src/kext/display/modeset.cpp`, `src/kext/display/pipe2/pipe2.cpp`, `src/kext/io/dp/dptrain.cpp`).
+5. **계산**(`src/kext/compute/compute.cpp`, `src/kext/compute/runtime.cpp`): PSP가 내장프로그람을 적재하고 그다음 SMU, 그라픽 및
    계산엔진, 복사엔진, GPU의 페지표들이 올라온다.
-6. **Metal**(`make PVGPU=1`): 기정으로 kext는 자체 가속기를 공개하고(`src/rdna4accel.cpp`,
-   `src/ioaccel_thunks.S`) 자기 Metal 구동프로그람번들의 이름을 Metal에 알려주며 WindowServer와 응용프로그람들이
-   그우에서 동작한다. 명령흐름은 kext의 실행환경(`src/n48nkext.cpp`)을 통하여 제출되고 쉐이더는 `air2amdgpu`가
+6. **Metal**(`make PVGPU=1`): 기정으로 kext는 자체 가속기를 공개하고(`src/kext/accel/rdna4accel.cpp`,
+   `src/kext/accel/ioaccel_thunks.S`) 자기 Metal 구동프로그람번들의 이름을 Metal에 알려주며 WindowServer와 응용프로그람들이
+   그우에서 동작한다. 명령흐름은 kext의 실행환경(`src/kext/compute/n48nkext.cpp`)을 통하여 제출되고 쉐이더는 `air2amdgpu`가
    AIR로부터 번역한다. `rdna4-accel=0 rdna4-pvgpu=1`이면 kext는 그대신 Apple의 `AppleParavirtGPU`의 호스트역할을
-   하여(`src/pvgpu.cpp`) 그 명령흐름을 카드에서 실행한다. 어느 경우에나 현시장치들은 카드의 현시엔진이
-   주사출력한다(`src/pvscanout.hpp`).
+   하여(`src/kext/pvgpu/pvgpu.cpp`) 그 명령흐름을 카드에서 실행한다. 어느 경우에나 현시장치들은 카드의 현시엔진이
+   주사출력한다(`src/kext/pvgpu/pvscanout.hpp`).
 
 각 층이 찾아낸것은 레지스트리(registry)에 공개되며(`AtomBIOS,*`, `Discovery,*`, `Pipe,*`, `Modes,Count`,
 `VRAM,TotalMB`, ...) `ioreg`로 볼수 있다.
@@ -485,7 +485,7 @@ sudo rdna4-run sensors                # temperature, power, clocks
 sudo rdna4-run load k.hsaco my_kernel # load a code object, describe a kernel
 ```
 
-C에서는 `userspace/rdna4-run/librdna4.h`를 리용한다:
+C에서는 `src/gpubundle/include/librdna4.h`를 리용한다:
 
 ```c
 rdna4_t gpu;              rdna4_open(&gpu);

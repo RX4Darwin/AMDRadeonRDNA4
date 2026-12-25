@@ -133,7 +133,7 @@ int main(int argc, char **argv)
 	       "// windows (offset and size in its framebuffer, all in VRAM), then dmub_srv_hw_reset, dmub_srv_hw_init (no\n"
 	       "// backdoor load) and dmub_srv_wait_for_auto_load, as the register reads and writes they made against a\n"
 	       "// model (a running firmware that stops at once and comes up at once). Registers are DCN dword offsets; the\n"
-	       "// framebuffer is at kDmubLinuxFb. test/dmubload-test.cpp holds src/dmubload.cpp against it.\n\n",
+	       "// framebuffer is at kDmubLinuxFb. test/dmubload-test.cpp holds src/kext/dmub/dmubload.cpp against it.\n\n",
 	       argv[3], n, hdr->ucode_version, have_meta ? "found" : "none", rp.vbios_size);
 	printf("static const uint32_t kDmubLinuxFwVersion = 0x%08x, kDmubLinuxFbSize = 0x%x;\n", hdr->ucode_version, ri.fb_size);
 	printf("static const uint64_t kDmubLinuxFb = 0x%016llxull;\n", (unsigned long long)FB_SENTINEL);

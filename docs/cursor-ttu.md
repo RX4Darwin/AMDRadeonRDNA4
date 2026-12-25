@@ -164,7 +164,7 @@ Found, not changed (primary-plane side, not written by any cursor path; the card
 (BLANK_OFFSET_0/1 0x00290040/0x1188, DST_AFTER_SCALER 0x49, PREFETCH_SETTINGS 0x5e080000, PER_LINE_DELIVERY 0x286, REF_FREQ_TO_PIX_FREQ 0x2b18f, SURF0_TTU_CNTL0 0x08000ac6, QOS_WM 0x0b920000, GLOBAL_TTU_CNTL 0xe0000ed2,
 `HUBPREQ_DEBUG_DB` 0x100, `DCHUBP_CNTL` 0x000f0408) are the DML values for this mode; the kext writes none of them (only DEBUG_DB bit 8, and only when the GOP programmed the DLG).
 
-`cursorLinuxDiff` (always with `rdna4-cursor=2`) compares 145 static registers (`src/cursor_linux_ref.inc`, generated from the capture) at `pre` (the GOP state) and at `end` (after every write of the boot) and logs only the
+`cursorLinuxDiff` (always with `rdna4-cursor=2`) compares 145 static registers (`src/kext/display/cursor_linux_ref.inc`, generated from the capture) at `pre` (the GOP state) and at `end` (after every write of the boot) and logs only the
 differences as `linuxdiff <when> #n: NAME=got/want ...` plus a count line. Masks exclude status and pending bits; addresses, positions and counters are not in the table. Read it as: what is in `pre` and gone in `end` was fixed by the boot; what remains
 in `end` is the next candidate list (in the VM almost everything differs because the emulated GOP registers are zero).
 

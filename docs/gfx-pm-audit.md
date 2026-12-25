@@ -3,7 +3,7 @@
 Branch `pm` (off `int` 610746e). Sources: amdgpu in
 `~/src/linux-amd/drivers/gpu/drm/amd` (paths below are relative to it; `smu14_driver_if` is
 `pm/swsmu/inc/pmfw_if/smu14_driver_if_v14_0.h`, `ppsmc` is `.../smu_v14_0_2_ppsmc.h`).
-Kext line numbers are this branch's `src/compute.cpp`.
+Kext line numbers are this branch's `src/kext/compute/compute.cpp`.
 
 The observation (`r2-sensors-review.md`): on the real card, in Recovery, the SMU metrics
 table reads about 300 W socket power, GFXCLK about 3200 MHz, hotspot about 90 C, and the decode is
@@ -14,7 +14,7 @@ correct. This document is what we send the SMU compared with amdgpu, and a ranke
 
 `readSensorsEx` (`compute.cpp:856`), `rdna4-run sensors`, and two new diagnostic-log rows.
 Offsets, all in `smu14_driver_if` `SmuMetrics_t` (:1649-1727) with `PPCLK_COUNT` 11 (:456-467),
-`SVI_PLANE_COUNT` 4 (:558-563), `TEMP_COUNT` 12, `THROTTLER_COUNT` 21 (:216); `src/smu_metrics.h`
+`SVI_PLANE_COUNT` 4 (:558-563), `TEMP_COUNT` 12, `THROTTLER_COUNT` 21 (:216); `src/kext/amdgpu/smu_metrics.h`
 holds them and `test/atomdump.cpp` checks them against a compiler-laid-out mirror of the struct:
 
 | Field | Offset | Note |
@@ -41,7 +41,7 @@ holds them and `test/atomdump.cpp` checks them against a compiler-laid-out mirro
   round-2 reading came from the sample *after* bench (`diagnostic-log.sh` ran bench, then sensors).
   Comparing the two rows separates a bench tail from a standing condition.
 - Additive ABI: `kRDNA4MethodSensorsEx` and `RDNA4SensorsEx`, appended after `WaitFence`;
-  `RDNA4_COMPUTE_ABI` unchanged. **This edits `include/rdna4compute.h`, which the README reserves for
+  `RDNA4_COMPUTE_ABI` unchanged. **This edits `src/kext/include/rdna4compute.h`, which the README reserves for
   the VM agent; the request was explicit, so I did it, additively. Flag for the merge.**
 
 ## 2. What amdgpu sends after the features are enabled that we do not

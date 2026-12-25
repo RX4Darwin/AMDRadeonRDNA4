@@ -2,8 +2,8 @@
 // (libdrm_amdgpu, no root). Direct evidence for assumption U1 of docs/w13-vmid.md: amdgpu's kernel
 // compute rings are VMID-0 HQDs (cp_hqd_vmid = 0, gfx_v12_0.c:3268, PRIV_STATE | KMD_QUEUE) whose jobs take
 // their VMID from the INDIRECT_BUFFER packet (gfx_v12_0_ring_emit_ib_compute, :4520-4536). This submits the
-// kext's vadd kernel (src/vadd_codeobj.h, the code object the card ran in stage 7 on 2026-09-28) as an
-// unprivileged compute IB, recorded by the same builder rdna4-run's SubmitIb uses (userspace/rdna4-run/pm4build.h),
+// kext's vadd kernel (src/kext/shaders/vadd_codeobj.h, the code object the card ran in stage 7 on 2026-09-28) as an
+// unprivileged compute IB, recorded by the same builder rdna4-run's SubmitIb uses (src/kext/gfx/pm4build.h),
 // into a per-process VMID, and checks c[i] = a[i] + 3 * b[i] in memory the CPU can read.
 //
 //   result 0 = all results right  -> a VMID-0 MEC queue runs an unprivileged IB in the process VMID on this card
@@ -22,9 +22,9 @@
 // Build and run: REPLAY_IP=compute REPLAY_COMPUTE_OK=1 tools/linux/linux-replay/run.sh
 
 #include <vector>
-#include "vadd_codeobj.h"     // src/
-#include "codeobj.hpp"        // src/ (compiled in: replay.cpp builds without it, see run.sh)
-#include "pm4build.h"         // userspace/rdna4-run/
+#include "vadd_codeobj.h"     // src/kext/shaders/
+#include "codeobj.hpp"        // src/kext/compute/ (compiled in: replay.cpp builds without it, see run.sh)
+#include "pm4build.h"         // src/gpubundle/helpers/rdna4-run/
 
 #include <amdgpu.h>
 #include <amdgpu_drm.h>
@@ -63,7 +63,7 @@ static Buf alloc(uint64_t size, uint64_t align, uint32_t domain) {
 	return b;
 }
 
-// The vadd IB exactly as userspace/rdna4-run/rdna4-run.c recordVaddIb builds it (compute IBs carry no fence: the
+// The vadd IB exactly as src/gpubundle/helpers/rdna4-run/rdna4-run.c recordVaddIb builds it (compute IBs carry no fence: the
 // kernel's own end-of-pipe fence follows the IB on the ring).
 static uint32_t recordVaddIb(uint32_t *ib, uint64_t codeVa, const CodeObj::Kernel &k, uint64_t kernarg, uint32_t groups) {
 	uint32_t n = 0;

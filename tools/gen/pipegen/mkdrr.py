@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""mkdrr.py <linux commit> <pipegen drr trace for pipe 0> ... > src/drr_linux.inc
+"""mkdrr.py <linux commit> <pipegen drr trace for pipe 0> ... > src/kext/display/drr_linux.inc
 
 Variable refresh as amdgpu programs it (pipegen's "drr" scenario): for each pipe, the writes that make its refresh
 variable ("on"), fixed again ("off"), and the trigger after each flip. The scenario's V totals 0x2001/0x3001 are
 written as 0x2000/0x3000 (the registers take total - 1): those steps get kVMin/kVMax, and the driver puts in the
-mode's own (src/drr.cpp). Waits, delays and marks are dropped."""
+mode's own (src/kext/display/drr.cpp). Waits, delays and marks are dropped."""
 import sys
 
 def phases(path):

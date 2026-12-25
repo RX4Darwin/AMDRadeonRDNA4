@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""mkaudio.py <linux commit> <pipegen audio trace for DIG0> ... > src/audio_linux.inc
+"""mkaudio.py <linux commit> <pipegen audio trace for DIG0> ... > src/kext/audio/audio_linux.inc
 
 Audio on a lit DisplayPort stream as amdgpu programs it (pipegen's "audio" scenario, docs/audio-plan.md): the one-time
 setup (dce_aud_hw_init, only run for endpoint 0, from DIG0's trace) and one table per stream encoder DIG0-3 with its

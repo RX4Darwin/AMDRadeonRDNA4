@@ -62,7 +62,7 @@ nafn.
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>Eins og RX 9060 XT, óprófað; það er í bili nefnt og talið sem RX 9060 XT (32 reiknieiningar).</sub> |
 
 Allt sem er ólíkt milli kortanna (stærð VRAM, shader-vélar, skjáleiðir, staðsetning reiknisafnsins (compute pool)) er lesið af
-kortinu, ekki gefið fyrirfram (`src/sku.hpp` geymir aðeins nöfnin og fjölda reiknieininga). Eitt kext ber fastbúnað beggja kubba
+kortinu, ekki gefið fyrirfram (`src/kext/amdgpu/sku.hpp` geymir aðeins nöfnin og fjölda reiknieininga). Eitt kext ber fastbúnað beggja kubba
 þegar bæði settin eru í `lib/linux-firmware/amdgpu/` (`tools/build/fetch-firmware.sh` sækir bæði); kort sem smíðin inniheldur
 ekki fastbúnaðarsett fyrir stöðvast á fastbúnaðarstiginu með skilaboðum sem segja það.
 
@@ -121,8 +121,8 @@ Lilu **1.7.1 eða nýrra** þarf á macOS 26 (eldra Lilu slekkur á sjálfu sér
 
 Rekillinn hefur eigin Metal-rekil fyrir kortið: Metal-viðbót (`AMDRadeonRDNA4MTLDriver.bundle`) sem Metal.framework frá Apple
 hleður inn, og hún keyrir á eigin hraðli og eigin skipanasendingu (command submission) rekilsins — Metal innfætt, án sýndar-GPU.
-WindowServer og forrit nota hann sjálfgefið (`src/trial.cpp`; `rdna4-accel`, `rdna4-nativews`). Shaderar berast sem AIR frá Apple
-og hjálparforrit þýðir þá yfir í gfx1201 (`tools/metal/m3/air2amdgpu.cpp`, LLVM).
+WindowServer og forrit nota hann sjálfgefið (`src/kext/common/trial.cpp`; `rdna4-accel`, `rdna4-nativews`). Shaderar berast sem AIR frá Apple
+og hjálparforrit þýðir þá yfir í gfx1201 (`src/gpubundle/helpers/air2amdgpu/air2amdgpu.cpp`, LLVM).
 
 - Skjáborðið: WindowServer setur skjámyndina saman á kortinu og skjávél kortsins sendir hana út á skjáinn. Innskráningarglugginn,
   Dokkan, Liquid Glass með móðukennda glerinu, gluggar forrita, hreyfanlegu skjáborðsmyndirnar.
@@ -142,7 +142,7 @@ og hjálparforrit þýðir þá yfir í gfx1201 (`tools/metal/m3/air2amdgpu.cpp`
 
 **Hálfsýndar-GPU Apple** (sjálfgefið fyrir 0.4.0; nú `rdna4-accel=0 rdna4-pvgpu=1`) er áfram til staðar sem valkostur: macOS kemur
 með Metal-rekil fyrir hálfsýndar-GPU sýndarvéla sinna (`AppleParavirtGPU`), og með `make PVGPU=1` leikur kextið hýsil hans á
-kortinu (`src/pvgpu.cpp`) og keyrir skipanastraum Apple á RX 9070. Hann styður hvorki geislarakningu, Metal heaps, argument buffers
+kortinu (`src/kext/pvgpu/pvgpu.cpp`) og keyrir skipanastraum Apple á RX 9070. Hann styður hvorki geislarakningu, Metal heaps, argument buffers
 né indirect command buffers, og leyfir shaderum mest 16 áferðir á hvert stig, svo sum forrit (WebGL Chrome í gegnum Dawn) keyra
 ekki á honum.
 
@@ -156,10 +156,10 @@ OpenGL 4.1 í macOS keyrir á Metal (`AppleMetalOpenGLRenderer`), og þar með �
 
 - **Í gegnum MoltenVK** á Metal: Vulkan-forrit og -leikir keyra eins og á hvaða Mac sem er (vkQuake í 3840x2160, um 82 rammar á
   sekúndu). Eigið Metal-tæki rekilsins hefur Metal argument buffers, svo MoltenVK keyrir óbreytt á því; á hálfsýndarrekli Apple
-  (sem vantar þá) slekkur `userspace/moltenvk/install.sh` (einu sinni fyrir hvern notanda) á þeim.
-- **RADV**, Vulkan-rekill Mesa, smíðaður fyrir macOS (`make mesa`, `userspace/vulkan/`): Vulkan á kortinu án Metal, í gluggum
+  (sem vantar þá) slekkur `src/gpubundle/vulkan/moltenvk/install.sh` (einu sinni fyrir hvern notanda) á þeim.
+- **RADV**, Vulkan-rekill Mesa, smíðaður fyrir macOS (`make mesa`, `src/gpubundle/vulkan/`): Vulkan á kortinu án Metal, í gluggum
   (`VK_EXT_metal_surface`), allt að sex forrit í einu. Forrit sem nota hleðsluforrit Khronos (loader) finna hann í gegnum
-  lýsiskrána (manifest) í rekilsknippinu (sjá neðar); `userspace/vulkan/radv-app.sh` býr til afrit af forriti sem smíðað er gegn
+  lýsiskrána (manifest) í rekilsknippinu (sjá neðar); `src/gpubundle/vulkan/radv-app.sh` býr til afrit af forriti sem smíðað er gegn
   MoltenVK og keyrir afritið á RADV (vkQuake í 3840x2160, um 87 rammar á sekúndu).
 
 ### Myndskeið
@@ -235,7 +235,7 @@ hafa aðeins stakar aðgerðir verið prófaðar, ekki heilt líkan á borð vi�
 </div>
 
 Valmyndastikuforrit fyrir kortið og rekilinn. Uppsetningarforritið setur `RDNA4Gadget.app` í /Applications; `make gadget` smíðar
-það úr `userspace/gadget`. Það þarf macOS 13 eða nýrra.
+það úr `src/gadget`. Það þarf macOS 13 eða nýrra.
 
 - **Mæligildi**: hiti kortsins, og afl þess ef óskað er, í valmyndastikunni. Smellur sýnir heitasta punktinn (hotspot), GPU- og
   minnisklukkuna, álagið, viftuna og skjáminnið sem er í notkun, með línuritum yfir hita og afl síðustu tveggja mínútna.
@@ -384,9 +384,9 @@ Allt helst inni í knippinu: sandkassi WindowServer leyfir því ekki að varpa 
 knippi úr `/Library/GPUBundles` aðeins þegar skráakerfisvörn SIP er af (`csr-active-config` biti 1). Kextið og knippið verða að
 koma úr sömu útgáfu (0.4.0 endurnefndi knippið úr `AMDRadeonRDNA4Metal.bundle`).
 
-Við þróun skiptir `sudo tools/metal/native/install.sh <bundle>` aðeins rekilsknippinu út fyrir knippi úr smíði.
+Við þróun skiptir `sudo src/gpubundle/install.sh <bundle>` aðeins rekilsknippinu út fyrir knippi úr smíði.
 
-Engar ræsibreytur þarf: sjálfgefin gildi rekilsins (`src/trial.cpp`) eru hraðaða skjáborðið, WindowServer og Metal á eigin hraðli
+Engar ræsibreytur þarf: sjálfgefin gildi rekilsins (`src/kext/common/trial.cpp`) eru hraðaða skjáborðið, WindowServer og Metal á eigin hraðli
 rekilsins. Fyrir hálfsýndar-GPU Apple á kortinu í staðinn (skjáborðið fyrir 0.4.0), stilltu `rdna4-accel=0 rdna4-pvgpu=1`.
 
 ## Ræsibreytur
@@ -459,24 +459,24 @@ Greiningar- og tilraunavalkostum (`rdna4-modedump`, `rdna4-dmubping`, `rdna4-dmu
 þekkir einn skjáham og ekkert um skjáinn. Hver beiðni sem sá rekill gerir til NDRV síns fer í gegnum
 `IONDRVFramebuffer::doDriverIO`.
 
-1. **Krókur** (`src/plugin.cpp`): Lilu beinir `doDriverIO` um; kextið svarar fyrir rammabiðminni á Navi 48-korti, kóði Apple fyrir
+1. **Krókur** (`src/kext/common/plugin.cpp`): Lilu beinir `doDriverIO` um; kextið svarar fyrir rammabiðminni á Navi 48-korti, kóði Apple fyrir
    allt annað. (Sjálfstætt `IOFramebuffer`-kext getur ekki hlaðist: rammaverk (framework) þess er í kjarnasafni kerfisins (system
    kernel collection), OpenCore hleður inn í ræsisafnið, og Tahoe lokar `/Library/Extensions` fyrir ad hoc-undirrituðum
    kextum.)
-2. **Tæki** (`src/device.cpp`): BAR5-gisti, VBIOS, IP discovery, pípan sem fastbúnaðurinn kveikti á, EDID-gögn skjáanna,
+2. **Tæki** (`src/kext/display/device.cpp`): BAR5-gisti, VBIOS, IP discovery, pípan sem fastbúnaðurinn kveikti á, EDID-gögn skjáanna,
    skjáhamataflan.
-3. **Svör** (`src/ndrv.cpp`): skjáhamir, tímasetningar, tengistaða, EDID og skjáafl eru svöruð út frá stöðu kextsins; kóði Apple
+3. **Svör** (`src/kext/display/ndrv.cpp`): skjáhamir, tímasetningar, tengistaða, EDID og skjáafl eru svöruð út frá stöðu kextsins; kóði Apple
    sér áfram um IOFramebuffer-hliðina (skyndiminni skjáhama, stjórnborð, orkustjórnun).
 4. **Skjáir**: skipti milli skjáhama, aukapípur, tengiþjálfun og svefn fara til skjávélarinnar, aðallega í gegnum skipanir
-   skjáörstýringarinnar (DMUB), eins og `amdgpu` gerir þær (`src/modeset.cpp`, `src/pipe2.cpp`,
-   `src/dptrain.cpp`).
-5. **Reiknivinnsla** (`src/compute.cpp`, `src/runtime.cpp`): PSP hleður inn fastbúnaðinum, svo koma SMU, grafík- og reiknivélarnar,
+   skjáörstýringarinnar (DMUB), eins og `amdgpu` gerir þær (`src/kext/display/modeset.cpp`, `src/kext/display/pipe2/pipe2.cpp`,
+   `src/kext/io/dp/dptrain.cpp`).
+5. **Reiknivinnsla** (`src/kext/compute/compute.cpp`, `src/kext/compute/runtime.cpp`): PSP hleður inn fastbúnaðinum, svo koma SMU, grafík- og reiknivélarnar,
    afritunarvélarnar og síðutöflur GPU-sins upp.
-6. **Metal** (`make PVGPU=1`): sjálfgefið birtir kextið eigin hraðal (`src/rdna4accel.cpp`, `src/ioaccel_thunks.S`) og vísar
+6. **Metal** (`make PVGPU=1`): sjálfgefið birtir kextið eigin hraðal (`src/kext/accel/rdna4accel.cpp`, `src/kext/accel/ioaccel_thunks.S`) og vísar
    Metal á Metal-rekilsknippi sitt, og WindowServer og forrit keyra á honum, þar sem skipanastraumurinn er sendur í gegnum
-   keyrsluumhverfi kextsins (`src/n48nkext.cpp`) og `air2amdgpu` þýðir shaderana úr AIR. Með `rdna4-accel=0 rdna4-pvgpu=1` leikur
-   kextið í staðinn hýsil fyrir `AppleParavirtGPU` frá Apple (`src/pvgpu.cpp`) og keyrir skipanastraum hans á kortinu. Í báðum
-   tilvikum sendir skjávél kortsins myndina út á skjáina (`src/pvscanout.hpp`).
+   keyrsluumhverfi kextsins (`src/kext/compute/n48nkext.cpp`) og `air2amdgpu` þýðir shaderana úr AIR. Með `rdna4-accel=0 rdna4-pvgpu=1` leikur
+   kextið í staðinn hýsil fyrir `AppleParavirtGPU` frá Apple (`src/kext/pvgpu/pvgpu.cpp`) og keyrir skipanastraum hans á kortinu. Í báðum
+   tilvikum sendir skjávél kortsins myndina út á skjáina (`src/kext/pvgpu/pvscanout.hpp`).
 
 Það sem hvert lag fann er birt í I/O Registry (`AtomBIOS,*`, `Discovery,*`, `Pipe,*`, `Modes,Count`, `VRAM,TotalMB`, ...),
 sýnilegt með `ioreg`.
@@ -494,7 +494,7 @@ sudo rdna4-run sensors                # hiti, afl, klukkur
 sudo rdna4-run load k.hsaco my_kernel # hlaða inn kóðahlut, lýsa reiknikjarna
 ```
 
-Úr C, `userspace/rdna4-run/librdna4.h`:
+Úr C, `src/gpubundle/include/librdna4.h`:
 
 ```c
 rdna4_t gpu;              rdna4_open(&gpu);

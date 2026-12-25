@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# jpeg-compare: the card's JPEG decode (vtdecode's "native" output, userspace/video/vtdecode.m) against a CPU decode of the same
+# jpeg-compare: the card's JPEG decode (vtdecode's "native" output, test/video/vtdecode.m) against a CPU decode of the same
 # image or motion-JPEG movie (ffmpeg's, with its default IDCT and with the IJG integer one): per plane, how many samples differ
 # and by how much. Exit 1 if, against both, some sample differs by more than --tolerance (default 1).
 #

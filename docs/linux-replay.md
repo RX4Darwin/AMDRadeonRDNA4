@@ -65,9 +65,9 @@ Ruled out along the way (all on the card): the export order (`linux-radv-triangl
 
 ## W12k groundwork: the app-side triangle IB
 
-`userspace/rdna4-run/gfx12tri.h` is the triangle as an application records it: `rdna4_tri_place_shaders`,
+`src/kext/gfx/gfx12tri.h` is the triangle as an application records it: `rdna4_tri_place_shaders`,
 `rdna4_tri_record` (the stream with the app's code/target/ring/fence addresses) and `rdna4_tri_count`.
-It is plain C (rdna4-run) and C++ (the replay), over `src/gfx12_draw.h`, which the generator now emits
+It is plain C (rdna4-run) and C++ (the replay), over `src/kext/gfx/gfx12_draw.h`, which the generator now emits
 for both languages. The regenerated stream and relocations are byte-identical and the kext's code is
 unchanged. The replay records through it, so the exact bytes `rdna4-run tri` will submit are proven on
 the card as an unprivileged IB in a per-process VMID: 8192 px, and the stream's own RELEASE_MEM
@@ -82,7 +82,7 @@ with on this card, which is the reference for the kext side of W12k.
 
 ## The wave64 fallback (ladder variant 4096)
 
-`src/shaders/ngg64.s` is `ngg.s` as a wave64 NGG shader (64-bit EXEC and compare masks; `tools/gen/build-shaders.sh`
+`src/kext/shaders/ngg64.s` is `ngg.s` as a wave64 NGG shader (64-bit EXEC and compare masks; `tools/gen/build-shaders.sh`
 assembles `*64.s` with `+wavefrontsize64`). It is RADV's NGG (GS) half only: RADV also runs the pixel shader as wave64
 (`PS_W32_EN = 0`, `hw-logs/2026-09-30-linux-radv-triangle/radv-shaders-and-ibs.txt:882`), while variant 4096 keeps the PS wave32. Variant 4096 places it, clears `VGT_SHADER_STAGES_EN.GS_W32_EN`
 and sets `SPI_SHADER_PGM_RSRC1_GS.VGPRS = 2`. On the card (`REPLAY_VARIANT=4096`) it draws **8192 px**, with

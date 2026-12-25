@@ -49,7 +49,7 @@ macOS에는 RDNA 3나 RDNA 4용 드라이버가 없다. Apple의 AMD 지원은 R
 | <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**실험적: 사용자 환경에서만 실행됨.** RX 9060 XT 8 GB(Tahoe 26.6.2, HDMI 디스플레이 2대, issue #34)에서는 초기화(bring-up) 전체가 완료되고 WindowServer가 카드에서 합성한다: Liquid Glass, Metal, 144 Hz와 240 Hz의 HDMI. Intel iGPU가 있는 머신의 RX 9060 XT 16 GB(Tahoe 26.7.2, issue #42)에서는 초기화는 끝나지만 WindowServer가 디스플레이를 설정하는 도중에 중단된다(미해결). 다른 사용자의 RX 9060 XT는 DisplayPort로 MSI MP243X를 75 Hz와 100 Hz로 구동한다(Tahoe 26.7.4, issue #127). kext에는 이 카드 전용 펌웨어 세트(PSP 14.0.2, SMU 14.0.2, SDMA 7.0.0, GC 12.0.0)가 들어 있으며, 카드가 보고하는 GC 버전에 따라 선택된다. Linux에서 RX 9060 XT 16 GB로 측정한 결과: 레지스터 베이스와 `GB_ADDR_CONFIG`는 RX 9070 XT와 같고, 셰이더 엔진 2개와 컴퓨트 유닛 32개이며, 이 카드 VBIOS의 디스플레이 경로(DisplayPort 2개, HDMI 1개)를 호스트 테스트가 파싱하고, kext의 삼각형 및 컬러 삼각형 스트림이 올바르게 그려진다. kext는 또한 이 카드의 VBIOS와 펌웨어로 에뮬레이터에서 모든 초기화 단계를 통과한다(PR 17). 여기서는 Navi 44 카드에서 실행해 보지 않았다.</sub> |
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>RX 9060 XT와 같으며 테스트되지 않았다. 현재로서는 RX 9060 XT(컴퓨트 유닛 32개)로 이름이 붙고 집계된다.</sub> |
 
-카드마다 다른 정보(VRAM 크기, 셰이더 엔진, 디스플레이 경로, 컴퓨트 풀의 위치)는 가정하지 않고 카드에서 읽는다(`src/sku.hpp`에는 이름과 컴퓨트 유닛 수만 있다). `lib/linux-firmware/amdgpu/`에 두 칩의 펌웨어 세트가 모두 있으면 하나의 kext에 둘 다 들어간다(`tools/build/fetch-firmware.sh`가 둘 다 받아 온다). 빌드에 해당 펌웨어 세트가 없는 카드는 펌웨어 단계에서 그 사실을 알리는 메시지와 함께 멈춘다.
+카드마다 다른 정보(VRAM 크기, 셰이더 엔진, 디스플레이 경로, 컴퓨트 풀의 위치)는 가정하지 않고 카드에서 읽는다(`src/kext/amdgpu/sku.hpp`에는 이름과 컴퓨트 유닛 수만 있다). `lib/linux-firmware/amdgpu/`에 두 칩의 펌웨어 세트가 모두 있으면 하나의 kext에 둘 다 들어간다(`tools/build/fetch-firmware.sh`가 둘 다 받아 온다). 빌드에 해당 펌웨어 세트가 없는 카드는 펌웨어 단계에서 그 사실을 알리는 메시지와 함께 멈춘다.
 
 Linux에서 RX 9060 XT의 디스플레이 엔진 레지스터를 차례로 읽었더니(`tools/linux/linux-capture.sh`) `ODM_MEM_PWR_CTRL2`에서 머신이 멈췄다. kext는 이 레지스터를 절대 읽지 않으며, 자세한 내용은 `docs/emu-linux.md`에 있다.
 
@@ -87,7 +87,7 @@ macOS 26에서는 Lilu **1.7.1 이상**이 필요하다(그보다 오래된 Lilu
 
 ### Metal
 
-드라이버에는 카드용 자체 Metal 드라이버가 있다. Apple의 Metal.framework가 로드하는 Metal 플러그인(`AMDRadeonRDNA4MTLDriver.bundle`)으로, 드라이버 자체의 가속기와 명령 제출 위에서 동작한다. 즉 가상 GPU 없이 네이티브로 Metal을 실행한다. WindowServer와 앱은 기본적으로 이를 사용한다(`src/trial.cpp`; `rdna4-accel`, `rdna4-nativews`). 셰이더는 Apple의 AIR 형식으로 들어오며, 헬퍼(`tools/metal/m3/air2amdgpu.cpp`, LLVM)가 gfx1201용으로 변환한다.
+드라이버에는 카드용 자체 Metal 드라이버가 있다. Apple의 Metal.framework가 로드하는 Metal 플러그인(`AMDRadeonRDNA4MTLDriver.bundle`)으로, 드라이버 자체의 가속기와 명령 제출 위에서 동작한다. 즉 가상 GPU 없이 네이티브로 Metal을 실행한다. WindowServer와 앱은 기본적으로 이를 사용한다(`src/kext/common/trial.cpp`; `rdna4-accel`, `rdna4-nativews`). 셰이더는 Apple의 AIR 형식으로 들어오며, 헬퍼(`src/gpubundle/helpers/air2amdgpu/air2amdgpu.cpp`, LLVM)가 gfx1201용으로 변환한다.
 
 - 데스크톱: WindowServer가 카드에서 합성하고, 카드의 디스플레이 엔진이 스캔아웃한다. 로그인 창, Dock, 흐림 효과가 있는 Liquid Glass, 앱 창, 애니메이션 배경화면.
 - 컴퓨트(간접 디스패치 포함)와 블릿(blit). 모든 형태의 드로우(인덱스, 인스턴스, 간접, 프리미티브 재시작), 버텍스 디스크립터(동적 스트라이드 포함), 최대 8개의 컬러 어태치먼트, 블렌딩(듀얼 소스 블렌딩 포함), 깊이 및 스텐실 테스트, 2x, 4x와 8x 멀티샘플링, sRGB, 밉 레벨이 있는 텍스처, 텍스처 뷰와 배열, 3D 텍스처, IOSurface.
@@ -97,7 +97,7 @@ macOS 26에서는 Lilu **1.7.1 이상**이 필요하다(그보다 오래된 Lilu
 - Safari와 Chrome의 WebGL(Safari의 샌드박스된 GPU 프로세스가 번들을 로드하도록 `rdna4-webkitgpu`가 허용하며, 기본으로 켜져 있다).
 - `tools/metal/m1/mtlprobe.m`으로 확인한다(`mtlprobe all`).
 
-**Apple의 반가상화 GPU**(0.4.0 이전의 기본값, 현재는 `rdna4-accel=0 rdna4-pvgpu=1`)는 대안으로 남아 있다. macOS에는 가상 머신의 반가상화 GPU(`AppleParavirtGPU`)를 위한 Metal 드라이버가 들어 있으며, `make PVGPU=1`로 빌드하면 kext가 카드 위에서 그 호스트 역할을 하여(`src/pvgpu.cpp`) Apple의 명령 스트림을 RX 9070에서 실행한다. 이 모드에는 레이 트레이싱, Metal 힙, 인자 버퍼(argument buffer), 간접 명령 버퍼가 없고, 셰이더 단계당 텍스처가 최대 16개이므로 일부 앱(Dawn을 통한 Chrome의 WebGL)은 실행되지 않는다.
+**Apple의 반가상화 GPU**(0.4.0 이전의 기본값, 현재는 `rdna4-accel=0 rdna4-pvgpu=1`)는 대안으로 남아 있다. macOS에는 가상 머신의 반가상화 GPU(`AppleParavirtGPU`)를 위한 Metal 드라이버가 들어 있으며, `make PVGPU=1`로 빌드하면 kext가 카드 위에서 그 호스트 역할을 하여(`src/kext/pvgpu/pvgpu.cpp`) Apple의 명령 스트림을 RX 9070에서 실행한다. 이 모드에는 레이 트레이싱, Metal 힙, 인자 버퍼(argument buffer), 간접 명령 버퍼가 없고, 셰이더 단계당 텍스처가 최대 16개이므로 일부 앱(Dawn을 통한 Chrome의 WebGL)은 실행되지 않는다.
 
 ### OpenGL
 
@@ -105,8 +105,8 @@ macOS의 OpenGL 4.1은 Metal 위에서 동작하므로(`AppleMetalOpenGLRenderer
 
 ### Vulkan
 
-- Metal 위의 **MoltenVK를 통해**: Vulkan 앱과 게임이 일반 Mac에서처럼 실행된다(3840x2160에서 약 82 fps의 vkQuake). 드라이버 자체 Metal 장치에는 Metal 인자 버퍼가 있으므로 MoltenVK가 수정 없이 동작한다. 인자 버퍼가 없는 Apple의 반가상화 드라이버에서는 `userspace/moltenvk/install.sh`(사용자당 한 번)로 이를 끈다.
-- Mesa의 Vulkan 드라이버인 **RADV**를 macOS용으로 빌드(`make mesa`, `userspace/vulkan/`): Metal 없이 카드에서 Vulkan을 실행하며, 창에서도 동작하고(`VK_EXT_metal_surface`), 최대 여섯 프로그램을 동시에 실행한다. Khronos 로더를 쓰는 프로그램은 드라이버 번들의 매니페스트(아래 참고)를 통해 이를 찾는다. `userspace/vulkan/radv-app.sh`는 MoltenVK로 빌드된 앱의 사본을 만들어 RADV에서 실행되게 한다(3840x2160에서 약 87 fps의 vkQuake).
+- Metal 위의 **MoltenVK를 통해**: Vulkan 앱과 게임이 일반 Mac에서처럼 실행된다(3840x2160에서 약 82 fps의 vkQuake). 드라이버 자체 Metal 장치에는 Metal 인자 버퍼가 있으므로 MoltenVK가 수정 없이 동작한다. 인자 버퍼가 없는 Apple의 반가상화 드라이버에서는 `src/gpubundle/vulkan/moltenvk/install.sh`(사용자당 한 번)로 이를 끈다.
+- Mesa의 Vulkan 드라이버인 **RADV**를 macOS용으로 빌드(`make mesa`, `src/gpubundle/vulkan/`): Metal 없이 카드에서 Vulkan을 실행하며, 창에서도 동작하고(`VK_EXT_metal_surface`), 최대 여섯 프로그램을 동시에 실행한다. Khronos 로더를 쓰는 프로그램은 드라이버 번들의 매니페스트(아래 참고)를 통해 이를 찾는다. `src/gpubundle/vulkan/radv-app.sh`는 MoltenVK로 빌드된 앱의 사본을 만들어 RADV에서 실행되게 한다(3840x2160에서 약 87 fps의 vkQuake).
 
 ### 비디오
 
@@ -153,7 +153,7 @@ macOS의 OpenGL 4.1은 Metal 위에서 동작하므로(`AppleMetalOpenGLRenderer
 
 </div>
 
-카드와 드라이버를 위한 메뉴 막대 앱이다. 설치 프로그램이 `RDNA4Gadget.app`을 /Applications에 넣으며, `make gadget`은 `userspace/gadget`에서 이를 빌드한다. macOS 13 이상이 필요하다.
+카드와 드라이버를 위한 메뉴 막대 앱이다. 설치 프로그램이 `RDNA4Gadget.app`을 /Applications에 넣으며, `make gadget`은 `src/gadget`에서 이를 빌드한다. macOS 13 이상이 필요하다.
 
 - **측정값**: 메뉴 막대에 카드의 온도를 표시하고, 원하면 전력도 표시한다. 클릭하면 핫스팟 온도, GPU와 메모리 클럭, 부하, 팬, 사용 중인 비디오 메모리가 최근 2분간의 온도 및 전력 그래프와 함께 나타난다.
 - **Driver**: 설치된 버전을 최신 릴리스와 나란히 표시하고, 새 릴리스가 나오면 알린다. 드라이버의 설치, 업데이트, 제거를 수행한다. kext는 OpenCore가 부팅한 EFI에 들어가며, 되돌릴 수 있도록 이전 `config.plist`를 보관한다. 테스트 빌드는 요청한 경우에만 제공된다.
@@ -264,9 +264,9 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 
 모든 것이 번들 안에 있다. WindowServer의 샌드박스는 `/Library/Frameworks`의 라이브러리를 매핑하지 못하게 한다. Metal은 SIP의 파일 시스템 보호가 꺼져 있을 때(`csr-active-config` 비트 1)만 `/Library/GPUBundles`에서 번들을 로드한다. kext와 번들은 같은 릴리스의 것이어야 한다(0.4.0에서 번들 이름이 `AMDRadeonRDNA4Metal.bundle`에서 바뀌었다).
 
-개발할 때는 `sudo tools/metal/native/install.sh <bundle>`로 드라이버 번들만 빌드 결과물로 교체할 수 있다.
+개발할 때는 `sudo src/gpubundle/install.sh <bundle>`로 드라이버 번들만 빌드 결과물로 교체할 수 있다.
 
-부트 인자는 필요 없다. 드라이버의 기본값(`src/trial.cpp`)은 가속 데스크톱, 즉 드라이버 자체 가속기 위의 WindowServer와 Metal이다. 대신 카드에서 Apple의 반가상화 GPU(0.4.0 이전의 데스크톱)를 쓰려면 `rdna4-accel=0 rdna4-pvgpu=1`을 지정한다.
+부트 인자는 필요 없다. 드라이버의 기본값(`src/kext/common/trial.cpp`)은 가속 데스크톱, 즉 드라이버 자체 가속기 위의 WindowServer와 Metal이다. 대신 카드에서 Apple의 반가상화 GPU(0.4.0 이전의 데스크톱)를 쓰려면 `rdna4-accel=0 rdna4-pvgpu=1`을 지정한다.
 
 ## 부트 인자
 
@@ -329,12 +329,12 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 
 macOS 드라이버가 없는 카드에서는 macOS가 Apple의 범용 `IONDRVFramebuffer`와 그 부트 NDRV로 펌웨어의 프레임버퍼를 구동한다. 이 NDRV는 한 가지 모드만 알고 모니터에 대해서는 아무것도 모른다. 이 드라이버가 NDRV에 보내는 모든 요청은 `IONDRVFramebuffer::doDriverIO`를 거친다.
 
-1. **후킹**(`src/plugin.cpp`): Lilu가 `doDriverIO`를 가로채 Navi 48 카드의 프레임버퍼는 kext가 응답하고, 나머지는 모두 Apple의 코드가 응답한다. (독립형 `IOFramebuffer` kext는 로드될 수 없다. 그 프레임워크는 시스템 커널 컬렉션에 있는데 OpenCore는 부트 컬렉션에 주입하며, Tahoe는 애드혹 서명된 kext에 `/Library/Extensions`를 막아 두었기 때문이다.)
-2. **장치**(`src/device.cpp`): BAR5 레지스터, VBIOS, IP discovery, 펌웨어가 켠 파이프, 모니터의 EDID, 모드 테이블.
-3. **응답**(`src/ndrv.cpp`): 모드, 타이밍, 연결 상태, EDID, 디스플레이 전원은 kext의 상태로부터 응답한다. Apple의 코드는 IOFramebuffer 쪽(모드 캐싱, 콘솔, 전원 관리)을 유지한다.
-4. **디스플레이**: 모드 전환, 추가 파이프, 링크 트레이닝, 잠자기는 디스플레이 엔진으로 가며, 대부분 `amdgpu`가 하는 방식대로 디스플레이 마이크로컨트롤러(DMUB) 명령을 통해 처리된다(`src/modeset.cpp`, `src/pipe2.cpp`, `src/dptrain.cpp`).
-5. **컴퓨트**(`src/compute.cpp`, `src/runtime.cpp`): PSP가 펌웨어를 로드한 뒤, SMU, 그래픽 및 컴퓨트 엔진, 복사 엔진, GPU 페이지 테이블이 차례로 올라온다.
-6. **Metal**(`make PVGPU=1`): 기본적으로 kext는 자체 가속기를 공개하고(`src/rdna4accel.cpp`, `src/ioaccel_thunks.S`) Metal 드라이버 번들을 Metal에 알려 준다. WindowServer와 앱은 그 위에서 실행되며, 명령 스트림은 kext의 런타임(`src/n48nkext.cpp`)을 통해 제출되고 셰이더는 `air2amdgpu`가 AIR에서 변환한다. `rdna4-accel=0 rdna4-pvgpu=1`로 지정하면 kext는 대신 Apple의 `AppleParavirtGPU`의 호스트 역할을 하여(`src/pvgpu.cpp`) 그 명령 스트림을 카드에서 실행한다. 어느 쪽이든 디스플레이는 카드의 디스플레이 엔진이 스캔아웃한다(`src/pvscanout.hpp`).
+1. **후킹**(`src/kext/common/plugin.cpp`): Lilu가 `doDriverIO`를 가로채 Navi 48 카드의 프레임버퍼는 kext가 응답하고, 나머지는 모두 Apple의 코드가 응답한다. (독립형 `IOFramebuffer` kext는 로드될 수 없다. 그 프레임워크는 시스템 커널 컬렉션에 있는데 OpenCore는 부트 컬렉션에 주입하며, Tahoe는 애드혹 서명된 kext에 `/Library/Extensions`를 막아 두었기 때문이다.)
+2. **장치**(`src/kext/display/device.cpp`): BAR5 레지스터, VBIOS, IP discovery, 펌웨어가 켠 파이프, 모니터의 EDID, 모드 테이블.
+3. **응답**(`src/kext/display/ndrv.cpp`): 모드, 타이밍, 연결 상태, EDID, 디스플레이 전원은 kext의 상태로부터 응답한다. Apple의 코드는 IOFramebuffer 쪽(모드 캐싱, 콘솔, 전원 관리)을 유지한다.
+4. **디스플레이**: 모드 전환, 추가 파이프, 링크 트레이닝, 잠자기는 디스플레이 엔진으로 가며, 대부분 `amdgpu`가 하는 방식대로 디스플레이 마이크로컨트롤러(DMUB) 명령을 통해 처리된다(`src/kext/display/modeset.cpp`, `src/kext/display/pipe2/pipe2.cpp`, `src/kext/io/dp/dptrain.cpp`).
+5. **컴퓨트**(`src/kext/compute/compute.cpp`, `src/kext/compute/runtime.cpp`): PSP가 펌웨어를 로드한 뒤, SMU, 그래픽 및 컴퓨트 엔진, 복사 엔진, GPU 페이지 테이블이 차례로 올라온다.
+6. **Metal**(`make PVGPU=1`): 기본적으로 kext는 자체 가속기를 공개하고(`src/kext/accel/rdna4accel.cpp`, `src/kext/accel/ioaccel_thunks.S`) Metal 드라이버 번들을 Metal에 알려 준다. WindowServer와 앱은 그 위에서 실행되며, 명령 스트림은 kext의 런타임(`src/kext/compute/n48nkext.cpp`)을 통해 제출되고 셰이더는 `air2amdgpu`가 AIR에서 변환한다. `rdna4-accel=0 rdna4-pvgpu=1`로 지정하면 kext는 대신 Apple의 `AppleParavirtGPU`의 호스트 역할을 하여(`src/kext/pvgpu/pvgpu.cpp`) 그 명령 스트림을 카드에서 실행한다. 어느 쪽이든 디스플레이는 카드의 디스플레이 엔진이 스캔아웃한다(`src/kext/pvgpu/pvscanout.hpp`).
 
 각 계층이 알아낸 정보는 레지스트리(`AtomBIOS,*`, `Discovery,*`, `Pipe,*`, `Modes,Count`, `VRAM,TotalMB`, ...)에 공개되며, `ioreg`로 볼 수 있다.
 
@@ -350,7 +350,7 @@ sudo rdna4-run sensors                # temperature, power, clocks
 sudo rdna4-run load k.hsaco my_kernel # load a code object, describe a kernel
 ```
 
-C에서는 `userspace/rdna4-run/librdna4.h`를 쓴다.
+C에서는 `src/gpubundle/include/librdna4.h`를 쓴다.
 
 ```c
 rdna4_t gpu;              rdna4_open(&gpu);

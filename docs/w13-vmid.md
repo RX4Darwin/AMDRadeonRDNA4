@@ -32,7 +32,7 @@ wording, nothing was reset). The rest of this document is as written.
 
 **Status after the lead's review (hub-task-307, 2026-09-30/10-01):** design B approved; two shared queues, C deferred, old fixed-VMID path kept
 behind a boot-arg until S9, root-only userclient unchanged for pre-Metal. Done on `w13`: **S0** (`3b8df07`, the `rtFree`/`rtUnload` invalidate),
-**S5** (`4386290`, `src/vmid.{hpp,cpp}` + 36 host checks, mutation-checked), **S4** (`2867f86` emulator E1-E6, `3fc6950` `tools/vm/emu-qtest-vm.py`, 32 checks
+**S5** (`4386290`, `src/kext/gpuvm/vmid.{hpp,cpp}` + 36 host checks, mutation-checked), **S4** (`2867f86` emulator E1-E6, `3fc6950` `tools/vm/emu-qtest-vm.py`, 32 checks
 that run on the built emulator with no guest), and the compute replay for U1 (`446e48c`, written, **not run**). Not done: S1-S3, S6-S10. Section 6 has the
 per-step status, section 7 what the emulator now models, section 8.1 the final real-card boot plan.
 
@@ -59,7 +59,7 @@ per-step status, section 7 what the emulator now models, section 8.1 the final r
    IB's own. Section 7 lists the changes that are needed to model this faithfully; without the TLB model a passing emulator
    run for this work is circular (the W36 lesson, `docs/rootcause/verify-vm.md` s.7).
 6. Found on the way (not W13 itself, but W13 must not build on it): **`rtFree` of a device buffer unmaps the PTEs and frees the
-   VRAM without invalidating the client's TLB** (`src/runtime.cpp:2093-2111`; only host buffers invalidate). [READ]. Whether
+   VRAM without invalidating the client's TLB** (`src/kext/compute/runtime.cpp:2093-2111`; only host buffers invalidate). [READ]. Whether
    the stale translation can be used is [INFER] (no TLB in the emulator, never probed on the card). Fix is one line per path
    and is step S0.
 7. **New since the first version (memory note 2026-09-30, verified by the lead in `rdna4fb-diag-20260930-061829.txt`; excerpt in
@@ -74,7 +74,7 @@ All [READ] unless noted. "Binding" = what actually stops client N+1.
 
 | # | Limit | Where | Value | Binding? |
 |---|---|---|---|---|
-| 1 | MEC HQDs | `src/runtime.cpp:1507-1519`; `gfx_v12_0.c:1415-1423` (GC 12.0.0/12.0.1: 1 MEC × 2 pipes × 4 queues) | 8 HQDs; (pipe 0, queue 0) is the kernel's boot queue ⇒ **7 client queues** | **yes (7)** |
+| 1 | MEC HQDs | `src/kext/compute/runtime.cpp:1507-1519`; `gfx_v12_0.c:1415-1423` (GC 12.0.0/12.0.1: 1 MEC × 2 pipes × 4 queues) | 8 HQDs; (pipe 0, queue 0) is the kernel's boot queue ⇒ **7 client queues** | **yes (7)** |
 | 2 | VMIDs handed out | `runtime.cpp:1503-1506` (`for vmid = 8; vmid <= 15`) | 8 | no (8 > 7), but the same order of magnitude |
 | 3 | `kMaxClients` | `compute.hpp:662`, array `clients[kMaxClients]` at `compute.hpp:728` | 8, static array of `RtClient` | yes, if 1-2 were lifted |
 | 4 | Per-client pool slot | `compute.hpp:670-671` (`kVmQueueBase` 26 MiB, stride 64 KiB), check only against `pool.size` at `runtime.cpp:1523` | 4 MiB / 64 KiB = **64 slots** before the next slot lands in the gfx region at 30 MiB (`kGfxOffset`, `compute.hpp:375`). The check does not catch this: raising `kMaxClients` past 64 silently overlaps the gfx ring. | latent hazard |
@@ -127,7 +127,7 @@ VM boot costs nothing. (3) I do **not** claim design B fixes the failure: it rem
 register writes, which are two of the differences above, but the wave-in-VMID-8 difference stays. (4) S7's "first client path on the card" is therefore a diagnosis step as
 much as a feature step.
 
-The two-client selftest in `userspace/rdna4-run/rdna4-run.c:482-533` is what produced the `VM peer` lines above; in the emulator the two "concurrent" clients are serialised by limit 9 anyway.
+The two-client selftest in `src/gpubundle/helpers/rdna4-run/rdna4-run.c:482-533` is what produced the `VM peer` lines above; in the emulator the two "concurrent" clients are serialised by limit 9 anyway.
 
 ## 2. How amdgpu does it (7.2.2, read)
 
@@ -331,7 +331,7 @@ priorities or preemption turn out to matter.
 - `RtClient` becomes a heap object, found through a table keyed by owner (linear or hash; ≤ a few hundred). Holds: PD (root MC/physical), page-table
   state (5.2), `tlbSeq`, `hostBytes`, fence counter, a small in-flight job ring (client fence value → `{queue, seq}`; replaces `ibFences[16]`), the kernarg
   page and kernel-IB page, `aborted`. **No** `vmid`, `pipe`, `queue`, `doorbell`, `pm4`, queue VAs.
-- `VmidPool` (new, freestanding `src/vmid.{hpp,cpp}` so the policy is host-testable the way `gpuvm.cpp` is, through `test/atomdump.cpp`/`make test`):
+- `VmidPool` (new, freestanding `src/kext/gpuvm/vmid.{hpp,cpp}` so the policy is host-testable the way `gpuvm.cpp` is, through `test/atomdump.cpp`/`make test`):
   15 slots, `grab`, `noteSubmit(vmid, queue, seq)`, `forget(client)` (on close), `unbindAll()` (after wake/reset). Policy only; it takes a
   "has this fence been reached" callback and never touches hardware.
 - `CmdQueue[]` (new): the shared compute queues and the gfx ring as two kinds of the same thing: a ring (`Pm4::Queue`), a kernel fence address + next
@@ -424,11 +424,11 @@ Builds on 5.9. A client is an address space, a PASID and three pool pages; it ho
 A client is pinned to one shared queue (`slot & 1`) so its own fences stay in order. Close: wait for the client's fence (recover the queue, killing this client's VMID only, if it does not come), switch every VMID it owns off, clear its LUT entries, flush, return them to the pool, zero and free its tables.
 After a queue recovery the lost jobs' queue-fence numbers count as reached (the VMIDs they held become idle) and the ring accounting restarts; the lost jobs' clients time out on their own fences (first version).
 **Clients beyond 8**: `clients[256]` (`kClientSlots`; 64 until after 0.5.2, all taken after a day of desktop use), a client's kernarg/fence/IB pages in a compact 12 KiB pool area (`kVmDynBase`, checked against the gfx region by `PtPages::areaFor`, which also fixes the old slot-64 overlap in principle: slot 64 of the 64 KiB layout would have started on the gfx ring),
-page tables **demand-allocated as a multi-level tree** (`src/ptpages.*`, `src/gpuvmtable.*`: the root, each PDB1 page (per 512 GiB), each PDB0 page (per GiB) and each 2 MiB PT page exist only where something is mapped, backed 4 KiB at a time out of 64 KiB heap chunks with a wired 4 KiB shadow page each; a client with one mapped region costs 4 pages = 16 KiB of VRAM instead of 4 MiB + a 4 MiB wired shadow; global cap 8192 shadow pages = 32 MiB wired; per-client page quota `PtPages::kMaxPages` = 2048, which is the client's VA limit, see below),
+page tables **demand-allocated as a multi-level tree** (`src/kext/gpuvm/ptpages.*`, `src/kext/gpuvm/gpuvmtable.*`: the root, each PDB1 page (per 512 GiB), each PDB0 page (per GiB) and each 2 MiB PT page exist only where something is mapped, backed 4 KiB at a time out of 64 KiB heap chunks with a wired 4 KiB shadow page each; a client with one mapped region costs 4 pages = 16 KiB of VRAM instead of 4 MiB + a 4 MiB wired shadow; global cap 8192 shadow pages = 32 MiB wired; per-client page quota `PtPages::kMaxPages` = 2048, which is the client's VA limit, see below),
 per-client buffer (128) and program (16) quotas with the global tables raised (1024 / 256) only in this mode. `vmUnmap` bumps the client's `tlbSeq` (the lazy flush); the immediate invalidates of `rtFree`/`rtUnload`/host map/unmap now go to the VMIDs the client currently owns (`vmInvalidateOwned`).
 Faults name the client: the IH logs the PASID's client slot for both the UTCL2 and the GC-hub VM-fault vectors (`vmClientSlotByPasid`, a racy read on purpose: the IH thread must not take `rtLock`).
 **Tests**: host: `testPtPages` (20 checks; lazy/packed/sparse pages, quota, allocator failure, release-once, a quota-full client = 128 chunks, layout bounds incl. slot 64 and a one-byte overrun) and the pool's `prevOwner` check; emulator (qtest, no guest): `test_vmid_rebind_protocol` — client A and B on one VMID, rebind + invalidate isolates them and the fault vector carries the current PASID;
-**negative control**: the same rebind without the invalidate lets A's job reach B's page and the emulator logs `STALE TRANSLATION used` (E1). **Legacy-path safety (hub-task-340).** S8 touched the page-table code that modes 0 and 1 use, so that code is now `src/gpuvmtable.{hpp,cpp}` (freestanding; `vmMap`/`vmMapHost`/`vmUnmap` call it, and `ptEntry`/`ptPhys` use its `legacyEntry`/`legacyPhys`) and
+**negative control**: the same rebind without the invalidate lets A's job reach B's page and the emulator logs `STALE TRANSLATION used` (E1). **Legacy-path safety (hub-task-340).** S8 touched the page-table code that modes 0 and 1 use, so that code is now `src/kext/gpuvm/gpuvmtable.{hpp,cpp}` (freestanding; `vmMap`/`vmMapHost`/`vmUnmap` call it, and `ptEntry`/`ptPhys` use its `legacyEntry`/`legacyPhys`) and
 `testVmTableDifferential` (test/atomdump.cpp, `make test CXX=g++`) runs the **pre-S8 code verbatim** (`test/ref/legacy-vmtable-ref.inc`, commit `0cfa416`) against it on the contiguous 4 MiB image: return values, the PT pages handed to `vmTableSync`, and the whole image byte for byte
 (IS_PTE bit 63, EXECUTABLE, SYSTEM/SNOOPED, FRAG=4, the W22 set/clear masks) for 5 flag policies × 2 FB offsets: scripted histories (the rtOpen layout, program/device/host buffers mapped, unmapped, remapped, the freed-VA sequence, a 2 MiB-boundary straddle, close/reopen, every refusal path, a `vmTableSync` failure)
 plus 160 seeded random operations each (about 1750 in all: ~500 maps ok / ~370 refused, ~190 host maps ok / ~150 refused, ~550 unmaps; it is seeded from a pointer, so the counts move between builds). (Until hub-task-346 this test also compared a third, sparse image of the same logical layout; mode 2 no longer uses that layout, see below, so that arm is gone.) Mutation-checked: an off-by-one-page PDE or `ptPhys`/`legacyEntry`, dropped IS_PTE, dropped EXECUTABLE rule, a wrong FRAG condition, dropped SNOOPED,
@@ -457,7 +457,7 @@ Every step is behind a boot-arg until the last (`rdna4-vmid=1`); default behavio
 | **S2** | `SH_MEM_CONFIG/BASES` for VMIDs 1-15 once at runtime init; remove from `launch`/`rtSubmitIb`. | SH_MEM banked by VMID in the emulator (S4c) and a read-back check | folded into S1's boot |
 | **S3** | Drop `rtLock` across fence waits and recovery (`rtDispatch`, `rtWaitFence`); per-client state under the lock, waits outside. Split `rtWedged` per queue (still one queue per client at this point). | `rdna4-run` selftest: a client blocked in `WaitFence` must not stall another client's dispatch, nor the present timer; hang injection on one client leaves the other running (`rdna4.c` already has `hang-sticky`) | none until S9 |
 | **S4** — *done `2867f86` + `3fc6950`; E3 not exercised* | **Emulator** fidelity (section 7): (a) TLB with explicit invalidation, (b) all 18 invalidation engines with ack latency, (c) `SH_MEM_*` banked by VMID, (d) `IH_VMID_LUT` + pasid in fault vectors, (e) ring-level flush for any VMID, (f) 15 VMIDs. Each with a negative control. | the new emulator tests themselves: every change must make a *wrong* kext fail (missing invalidate ⇒ stale read) before it is used as evidence | the card-backed claims in section 7 must be attached to each model item |
-| **S5** — *done `4386290`* | `VmidPool` (`src/vmid.{hpp,cpp}`) + host tests: reuse, LRU order, steal, idle detection with two fence domains and wrap-around, fairness wait, `forget`, `unbindAll`, tlbSeq-triggered flush. No kext use yet. | host | none |
+| **S5** — *done `4386290`* | `VmidPool` (`src/kext/gpuvm/vmid.{hpp,cpp}`) + host tests: reuse, LRU order, steal, idle detection with two fence domains and wrap-around, fairness wait, `forget`, `unbindAll`, tlbSeq-triggered flush. No kext use yet. | host | none |
 | **S6** — *done inside S8, `06288de` + S8 commit* | Clients as dynamic objects and on-demand page tables (5.1, 5.2), still with fixed VMID + own HQD (so ≤7 by hardware). `kMaxClients`, per-slot pool layout and the per-client 8 MiB go away; global `kMaxBuffers/kMaxPrograms` become per-client. | `rdna4-run` with 7 clients; allocation/free churn; VA beyond 2 GiB | none: same hardware behaviour as today |
 | **S7** | **B-Q with static VMIDs**: two kernel-owned shared compute queues (VMID 0); job = `[ACQUIRE_MEM] IB(vmid) RELEASE_MEM(queue fence)`; `rtDispatch` through the client kernel-IB page; per-queue fences and in-flight lists; clients lose their HQD and doorbell but **keep a VMID taken at open from 1-15 (through `VmidPool`, pinned)**. Cap becomes 15. | 15 clients, two shared queues, mixed dispatch/IB; a hung IB in one client (kill by VMID, the others finish); queue reset fails innocents with the defined status; host/queue isolation tests | **yes**: first time the client path runs on the card at all; 2-3 clients one after another, then two at once (U1 in anger, U3 not yet needed because nothing rebinds) |
 | **S8** — *built, not run; section 5.10* | **B-V1 lazy binding**: clients no longer take a VMID at open; `grab` at submit, LRU steal/rebind of idle VMIDs, fault harvest before rebind, `IH_VMID_LUT`. Cap becomes memory. | 16, 32, 100 clients; steal/rebind under load; **TLB-stale negative controls** (skip the invalidate ⇒ wrong data observed, needs S4a); attribution after rebind; fairness wait when all 15 are busy | **yes** for U3: two clients alternately stealing one VMID, with another client's job in flight on a second VMID |
@@ -559,7 +559,7 @@ emulator-side assumptions pinned by `tools/vm/emu-qtest-vm.py` (35 checks); a ma
 | C0 | Read-only: `GRBM_STATUS`, `CP_STAT`, `CP_CPC_BUSY_STAT`, `SQ` busy bits, before and after `vmBootSelfTest` (the `pm:` survey) | logged | names the engine that is busy at idle |
 | C1 | A queue with `CP_HQD_VMID` = 0, `PRIV_STATE \| KMD_QUEUE`, PQ/EOP/rptr/wptr at MC addresses. Its ring holds `INDIRECT_BUFFER(vmid = n, VA of an IB page mapped ONLY in VMID n's tables, unprivileged)`, then a `RELEASE_MEM` fence at a VMID-0 address. The IB: `WRITE_DATA` of a known pattern to a second VA page of VMID n, then nothing else. Repeat for n = 1, 8, 15 (each with its own tables and `CONTEXTn` programming) | fence seen, pattern in the page, `GCVM_L2_PROTECTION_FAULT_STATUS` = 0 | **U1** if n = 8 fails; **U2** if only 1 or 15 fail |
 | C2 | Negative control of C1: the same ring with the IB packet's VMID = n+1 (context never enabled) | a fault whose VMID field is n+1 (the IB fetch), no pattern | if it instead *succeeds*, the IB ran in VMID 0 or in the queue's VMID: the packet's VMID field is not what decides, and U1 is false |
-| C3 | Same as C1 (n = 8) but the IB is the recorded vadd dispatch (`userspace/rdna4-run/pm4build.h`, the kext's `kVaddCodeObject`, code page executable in VMID 8's tables, kernarg and data pages R/W), `SH_MEM_CONFIG/BASES` for VMIDs 1-15 programmed beforehand (S2) | `c[i] = a[i] + 3 b[i]` for 256 items | **the first shader wave in a non-zero VMID**: a failure here with C1 passing isolates the wave/SH_MEM/code-fetch part of the client-path failure |
+| C3 | Same as C1 (n = 8) but the IB is the recorded vadd dispatch (`src/kext/gfx/pm4build.h`, the kext's `kVaddCodeObject`, code page executable in VMID 8's tables, kernarg and data pages R/W), `SH_MEM_CONFIG/BASES` for VMIDs 1-15 programmed beforehand (S2) | `c[i] = a[i] + 3 b[i]` for 256 items | **the first shader wave in a non-zero VMID**: a failure here with C1 passing isolates the wave/SH_MEM/code-fetch part of the client-path failure |
 | C4 | C3 again with the wave's code page mapped without `EXECUTABLE` | a permission fault (status bit 7 set, `PERMISSION 8`), VMID field 8 | proves the wave's instruction fetch really goes through VMID 8's tables (the W40 lesson, now for a wave) |
 | C5 | Dequeue the test queue and check `CP_HQD_ACTIVE` returns to 0 | inactive | a timeout here with C1-C4 passing points at dequeue while waves ran, the client-close symptom |
 
@@ -574,9 +574,9 @@ with `0x00800880`-like status; with the new TLB model a missing `vmInvalidate` b
 
 ## 9. Sources read
 
-Kext (this worktree, `g4`): `src/runtime.cpp` (rtOpen/rtRelease/rtDispatch/rtSubmitIb/rtWaitFence/vm*/power), `src/compute.cpp` (`hqdInitFor`,
-`recoverComputeQueue`, `launch`, `gfxOffAllowedNow`), `src/compute.hpp`, `src/gpuvm.*`, `src/userclient.*`, `src/ih.*`/`ihdecode.cpp`, `src/gfxring.cpp`, `src/pm4.*`,
-`src/gfxregs.hpp`, `include/rdna4compute.h`, `userspace/rdna4-run/rdna4-run.c`; docs `rootcause/verify-vm.md`, `w12k-gfx-submit.md`, `linux-replay.md`, `hw-logs/2026-09-30-linux-gfx-ring/`;
+Kext (this worktree, `g4`): `src/kext/compute/runtime.cpp` (rtOpen/rtRelease/rtDispatch/rtSubmitIb/rtWaitFence/vm*/power), `src/kext/compute/compute.cpp` (`hqdInitFor`,
+`recoverComputeQueue`, `launch`, `gfxOffAllowedNow`), `src/kext/compute/compute.hpp`, `src/kext/gpuvm/gpuvm.*`, `src/kext/compute/userclient.*`, `src/kext/amdgpu/ih.*`/`ihdecode.cpp`, `src/kext/gfx/gfxring.cpp`, `src/kext/gfx/pm4.*`,
+`src/kext/amdgpu/gfxregs.hpp`, `src/kext/include/rdna4compute.h`, `src/gpubundle/helpers/rdna4-run/rdna4-run.c`; docs `rootcause/verify-vm.md`, `w12k-gfx-submit.md`, `linux-replay.md`, `hw-logs/2026-09-30-linux-gfx-ring/`;
 `w36-report.md`, `w40-report.md`; `emu/qemu/rdna4.c` (VM walk `:2113-2420`, banked registers `:745-800`, MEC `:3789-4225`, gfx stream `:5560-5720`).
 
 Linux 7.2.2 (`~/work/tools/linux-amdgpu/src`, sparse checkout of `drivers/gpu/drm/amd/{amdgpu,amdkfd,include}`, read-only):

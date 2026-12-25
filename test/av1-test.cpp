@@ -1,9 +1,9 @@
-// av1-test: the VideoToolbox plug-in's AV1 front end (tools/metal/native/RDNA4AV1.cpp) over a low-overhead OBU stream
+// av1-test: the VideoToolbox plug-in's AV1 front end (src/gpubundle/vcn/av1/RDNA4AV1.cpp) over a low-overhead OBU stream
 // (`ffmpeg -i clip.mp4 -c copy -f obu clip.obu`), on the host. One line per frame, in the fields ffmpeg's trace_headers
 // bitstream filter prints, so the two can be compared: `ffmpeg -i clip.mp4 -c copy -bsf:v trace_headers -f null -`.
 // Checked: every temporal unit parses, each has one shown frame, the tiles lie inside it. Exit 1 on a failed check.
 //
-//   c++ -std=c++17 -Ilib/Mesa/include -Itools/metal/native test/av1-test.cpp tools/metal/native/RDNA4AV1.cpp -o av1-test
+//   c++ -std=c++17 -Ilib/Mesa/include -Isrc/gpubundle/driver test/av1-test.cpp src/gpubundle/vcn/av1/RDNA4AV1.cpp -o av1-test
 //   av1-test clip.obu
 #include "RDNA4AV1.h"
 

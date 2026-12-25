@@ -1,5 +1,5 @@
-// pagesMapped (src/pagewalk.hpp) on made-up page tables, against a set of the pages mapped.
-#include "../src/pagewalk.hpp"
+// pagesMapped (src/kext/gpuvm/pagewalk.hpp) on made-up page tables, against a set of the pages mapped.
+#include "../src/kext/gpuvm/pagewalk.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>

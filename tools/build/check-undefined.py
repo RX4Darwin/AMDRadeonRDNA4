@@ -3,7 +3,7 @@
 # Anything else OpenCore cannot bind, and it then drops the whole kext without a word: the rig booted without its driver, no desktop,
 # for a function of ours declared in one namespace and defined in another (__Z10accelFlagsv, 2026-11-21).
 #
-#   tools/build/check-undefined.py <kext binary>     (src/kext.mk; skipped, said so, without a KDK)
+#   tools/build/check-undefined.py <kext binary>     (src/kext/kext.mk; skipped, said so, without a KDK)
 import glob
 import os
 import subprocess

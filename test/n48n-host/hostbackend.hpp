@@ -4,7 +4,7 @@
 //
 //  N48N::Backend on a host: buffers are ordinary memory and GPU-physical
 //  addresses are made up (they only have to be distinct and page aligned),
-//  so the client engine of src/n48n.cpp can run without a card. Used by
+//  so the client engine of src/kext/compute/n48n.cpp can run without a card. Used by
 //  test/atomdump.cpp's checks and by the interposer that puts the engine
 //  under the real RADV driver (interpose.cpp).
 //
@@ -16,7 +16,7 @@
 #include <string.h>
 #include <map>
 
-#include "../../src/n48n.hpp"
+#include "../../src/kext/compute/n48n.hpp"
 
 struct HostBackend {
 	static constexpr uint64_t kVisible = 168ull << 20, kHigh = 15ull << 30;

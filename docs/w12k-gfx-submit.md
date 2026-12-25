@@ -28,7 +28,7 @@ submission.
 
 - **The IB packet**: `Pm4::indirectBufferGfx(addr, dwords, vmid)` already encodes exactly #11. What an
   app IB needs is a non-zero VMID; PRIV stays 0. The kext's own draw uses VMID 0.
-- **The IB contents**: `userspace/rdna4-run/gfx12tri.h`. The replay proves those bytes on the card as an
+- **The IB contents**: `src/kext/gfx/gfx12tri.h`. The replay proves those bytes on the card as an
   unprivileged IB in a per-process VMID (`linux-replay.md`). They carry their own rings, CONTEXT_CONTROL,
   cache invalidation and end-of-pipe fence.
 - **VM**: the kext's clients have fixed VMIDs (8-15) programmed over MMIO at client creation (W36/W40).
@@ -44,8 +44,8 @@ submission.
 
 ## Decisions: the kext's client gfx submit (W12k, implemented)
 
-Selectors `SubmitGfxIb` (IB VA, dwords, flags -> fence) and `WaitGfxFence` (fence, timeout -> ns) in `include/rdna4compute.h` (additive: the ABI stays 4, new selectors at the end,
-`RDNA4_FLAG_GFX` in Info says a submit can run *now*); `rtSubmitGfxIb` / `rtWaitGfxFence` in `src/runtime.cpp`; `librdna4` wraps them; `rdna4-run tri` and `tricol` are the clients.
+Selectors `SubmitGfxIb` (IB VA, dwords, flags -> fence) and `WaitGfxFence` (fence, timeout -> ns) in `src/kext/include/rdna4compute.h` (additive: the ABI stays 4, new selectors at the end,
+`RDNA4_FLAG_GFX` in Info says a submit can run *now*); `rtSubmitGfxIb` / `rtWaitGfxFence` in `src/kext/compute/runtime.cpp`; `librdna4` wraps them; `rdna4-run tri` and `tricol` are the clients.
 Nothing else changed in existing behaviour: the G3/G4 draws, the compute runtime and the display paths are untouched (the kext diff is insertions only: the new selectors and helpers, a flag set in `gfxPark`,
 a reset call in `stageGfxRing`, the self-test hook in `runStages`, the gfx-fence fields in `rtOpen`/`rtInfo`/`rtFree`/`rtRelease`/the resume reset).
 
@@ -147,7 +147,7 @@ whole table and invalidates (`vmInvalidate(vmid, "client close")`) before the VM
 
 ### One place for the IB's VMID (W13 contract, docs/w13-vmid.md 5.6)
 
-The VMID an IB runs in comes from **one function**, `RDNA4Compute::vmidForSubmit(const RtClient &)` (`src/compute.hpp`), which returns the client's fixed `vmid` today. It supplies the VMID field of the gfx
+The VMID an IB runs in comes from **one function**, `RDNA4Compute::vmidForSubmit(const RtClient &)` (`src/kext/compute/compute.hpp`), which returns the client's fixed `vmid` today. It supplies the VMID field of the gfx
 `INDIRECT_BUFFER` (`gfxClientEmit`), the compute `INDIRECT_BUFFER` (`rtSubmitIb`) and the `SH_MEM_CONFIG/BASES` selection made for it. W13's VMID pool replaces the body later (a per-submission grab);
 nothing else in the submit paths names `c.vmid` for this purpose. No behaviour change.
 

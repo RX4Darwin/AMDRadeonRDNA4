@@ -1,7 +1,7 @@
 // radv-triangle.c: the kext's first triangle (G3) drawn by RADV on Linux,
 // so its command stream and NGG shader can be dumped and compared with ours.
 //
-// Same draw as src/gfxring.cpp: 256x256 R8G8B8A8 target cleared to 0, one
+// Same draw as src/kext/gfx/gfxring.cpp: 256x256 R8G8B8A8 target cleared to 0, one
 // triangle from VertexID (no vertex buffers), 0 -> (-0.5,-0.5),
 // 1 -> (0.5,-0.5), 2 -> (0,0.5), z 0, w 1, a constant red PS. The target is
 // read back and the red pixels counted (the kext wants 8192).

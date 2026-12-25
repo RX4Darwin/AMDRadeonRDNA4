@@ -1,7 +1,7 @@
-// h264va-test: the slices of VideoToolbox's H.264 pictures found in AppleGVA's structures (tools/metal/native/RDNA4VASlices.h), laid out
+// h264va-test: the slices of VideoToolbox's H.264 pictures found in AppleGVA's structures (src/gpubundle/vcn/avc/RDNA4VASlices.h), laid out
 // here as it lays them out. Exit 1 on a failed check.
 //
-//   c++ -std=c++17 -Itools/metal/native test/h264va-test.cpp -o h264va-test
+//   c++ -std=c++17 -Isrc/gpubundle/driver test/h264va-test.cpp -o h264va-test
 #include "RDNA4VASlices.h"
 
 #include <cstdlib>

@@ -10,7 +10,7 @@ sites gave the arguments. `test/vt-encoder-stub.m` then registered a stub encode
 ## Object and classes
 
 An encoder is a CMBaseObject made by `CMDerivedObjectCreate(allocator, &vtable, VTVideoEncoderGetClassID(), &obj)`, exactly
-as decoders are (`tools/metal/native/RDNA4VTDecoder.mm`). `vtable = { NULL, &baseClass, &encoderClass }`, and both classes
+as decoders are (`src/gpubundle/vcn/videotoolbox/RDNA4VTDecoder.mm`). `vtable = { NULL, &baseClass, &encoderClass }`, and both classes
 are packed to 4 bytes. `CMBaseClass` is the same struct the decoder uses: AV1EncoderSW has version 1 and
 `derivedStorageSize` 8. VideoToolbox sets properties one key at a time through `setProperty` (+0x34) and reads them through
 `copyProperty` (+0x2c). AV1EncoderSW leaves `setProperties` empty. `kVTCompressionPropertyKey_UsingHardwareAcceleratedVideoEncoder`

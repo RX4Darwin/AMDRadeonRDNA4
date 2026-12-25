@@ -1,6 +1,6 @@
-// Host-only test (no GPU) of the gfx submission timeline's ring (src/gputimeline.cpp, debug.rdna4_gputimeline): the GPU's stamps are
+// Host-only test (no GPU) of the gfx submission timeline's ring (src/kext/compute/gputimeline.cpp, debug.rdna4_gputimeline): the GPU's stamps are
 // written by hand into the slots, as the ring packets would.
-//   c++ -std=c++17 -Wall -Wextra -I src test/test-gputimeline.cpp src/gputimeline.cpp -o /tmp/t && /tmp/t
+//   c++ -std=c++17 -Wall -Wextra -I src/kext/compute test/test-gputimeline.cpp src/kext/compute/gputimeline.cpp -o /tmp/t && /tmp/t
 #include <stdio.h>
 #include <string.h>
 

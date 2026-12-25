@@ -1,4 +1,4 @@
-// SIMD- and quad-group functions of kernels (tools/metal/m3/air2amdgpu.cpp simdOp, matrixMemory), each against what Metal's specification says,
+// SIMD- and quad-group functions of kernels (src/gpubundle/helpers/air2amdgpu/air2amdgpu.cpp simdOp, matrixMemory), each against what Metal's specification says,
 // computed here; full groups of 32. clang -fobjc-arc test/simd-ops-probe.m -framework Metal -framework Foundation -framework CoreGraphics
 #import <Metal/Metal.h>
 #include <math.h>

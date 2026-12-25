@@ -394,7 +394,7 @@ def release_mem(mc, seq):
     return [0xC0000000 | (6 << 16) | (0x49 << 8), 0x00000000, 1 << 29, mc & 0xffffffff, mc >> 32, seq, 0, 0]
 
 def test_u1_priv_queue_model():
-    """What the S1 self-test (src/vmtest.cpp, T3/T7) expects of the emulator: a VMID-0 privileged MEC queue runs an
+    """What the S1 self-test (src/kext/gpuvm/vmtest.cpp, T3/T7) expects of the emulator: a VMID-0 privileged MEC queue runs an
     IB in the VMID of the IB packet. This is the emulator's statement of assumption U1, NOT evidence for the card."""
     sc = tlb_scenario("E6/S1 model: a VMID-0 PRIV_STATE queue runs an IB in the packet's VMID (assumption U1 as code); a VMID with no context faults with that VMID")
     try:
@@ -444,7 +444,7 @@ def test_u1_priv_queue_model():
 
 def test_vmid_rebind_protocol():
     """S8's B-V1: one VMID re-targeted between two clients over MMIO on an idle VMID: write the page-directory base, set the IH LUT, invalidate
-    (src/vmshared.cpp vmAcquire). The negative control skips the invalidate: the emulator's TLB must then serve the OLD client's mapping and name it."""
+    (src/kext/gpuvm/vmshared.cpp vmAcquire). The negative control skips the invalidate: the emulator's TLB must then serve the OLD client's mapping and name it."""
     sc = tlb_scenario("S8 B-V1: a VMID rebound between two clients: rebind + invalidate isolates them; without the invalidate the emulator catches it")
     try:
         q = sc.q

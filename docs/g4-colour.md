@@ -25,7 +25,7 @@ exact barycentric colour of every covered pixel. On the RX 9070 XT (RADV GFX1201
     colour: THE COLOUR TRIANGLE IS RIGHT
 
 Tolerances measured: every channel within **0.5** of `255 * barycentric` (pure rounding of UNORM), R+G+B within **1** of 255. The builder's
-check (`userspace/rdna4-run/gfx12tricol.h`, `kColChannelTolerance`) allows 3. The pixel centre (128.5,106.5) of the centroid is (0x54,0x56,0x55) = ~85 each.
+check (`src/kext/gfx/gfx12tricol.h`, `kColChannelTolerance`) allows 3. The pixel centre (128.5,106.5) of the centroid is (0x54,0x56,0x55) = ~85 each.
 The same triangle covers exactly the G3 pixels (8192, rows 64..190).
 
 ## 2. What RADV does (the ground truth)
@@ -104,10 +104,10 @@ Identical in RADV's G3 and G4 (so not delta for G4): `SPI_SHADER_PGM_RSRC2_PS` =
 
 | File | What |
 |---|---|
-| `src/shaders/nggcol.s` -> `src/nggcol_kernel.h` | wave32 NGG VS: ngg.s (EXEC SET from merged_wave_info, never ANDed; pos0 then `s_wait_expcnt 0` then prim) plus the attribute store above: EXEC = (vertices + 7) & ~7, colour `v8..v10` from the vid masks, `v12` = wave index * 32 + lane, `s5 = (s5 & 0x7fff) << 9`, the descriptor built in `s12..s15` from three patched literals and the constant dword3, `buffer_store_b128 v[8:11], v12, s[12:15], s5 idxen scope:SCOPE_DEV`. 13 VGPRs |
-| `src/shaders/pscol.s` -> `src/pscol_kernel.h` | wave32 PS: RADV's sequence for three channels, `s_mov_b32 m0, s2`, `s_wqm_b32`, `ds_param_load` x3, `v_interp_p10/p2`, alpha 1.0, `export mrt0 v5..v8` as 4 x fp32 (COL_FORMAT 32_ABGR like psred.s). 9 VGPRs |
-| `tools/gen/gen-gfx12-draw.py header-col` -> `src/gfx12_draw_col.h` | the G3 stream (byte-identical regeneration of `gfx12_draw.h` checked) plus the deltas below; Col-prefixed names, namespace `Gfx12DrawCol`, C and C++ |
-| `userspace/rdna4-run/gfx12tricol.h` | `rdna4_tricol_place_shaders(code, attrRingVa)` (patches the three descriptor literals), `rdna4_tricol_record` (same alignment/range/relocation logic as gfx12tri.h, plus the end-of-buffer checks), `rdna4_tricol_check` (phase 1's colour check) |
+| `src/kext/shaders/nggcol.s` -> `src/kext/shaders/nggcol_kernel.h` | wave32 NGG VS: ngg.s (EXEC SET from merged_wave_info, never ANDed; pos0 then `s_wait_expcnt 0` then prim) plus the attribute store above: EXEC = (vertices + 7) & ~7, colour `v8..v10` from the vid masks, `v12` = wave index * 32 + lane, `s5 = (s5 & 0x7fff) << 9`, the descriptor built in `s12..s15` from three patched literals and the constant dword3, `buffer_store_b128 v[8:11], v12, s[12:15], s5 idxen scope:SCOPE_DEV`. 13 VGPRs |
+| `src/kext/shaders/pscol.s` -> `src/kext/shaders/pscol_kernel.h` | wave32 PS: RADV's sequence for three channels, `s_mov_b32 m0, s2`, `s_wqm_b32`, `ds_param_load` x3, `v_interp_p10/p2`, alpha 1.0, `export mrt0 v5..v8` as 4 x fp32 (COL_FORMAT 32_ABGR like psred.s). 9 VGPRs |
+| `tools/gen/gen-gfx12-draw.py header-col` -> `src/kext/gfx/gfx12_draw_col.h` | the G3 stream (byte-identical regeneration of `gfx12_draw.h` checked) plus the deltas below; Col-prefixed names, namespace `Gfx12DrawCol`, C and C++ |
+| `src/kext/gfx/gfx12tricol.h` | `rdna4_tricol_place_shaders(code, attrRingVa)` (patches the three descriptor literals), `rdna4_tricol_record` (same alignment/range/relocation logic as gfx12tri.h, plus the end-of-buffer checks), `rdna4_tricol_check` (phase 1's colour check) |
 | `test/test-gfx12tricol.c` | host test, no GPU (C11 gcc and clang): literals patched, stream records and walks, registers present, checker accepts the exact image and rejects flat red / a missing pixel / a wrong colour / a wrong alpha |
 | `tools/linux/linux-replay` `REPLAY_DRAW=col` | see section 5 |
 
@@ -136,7 +136,7 @@ The list below was written before the first run (section 6). Status after it:
 1. **The descriptor's `size`/`stride` and the swizzle layout are copied from RADV, not measured for our ring.** *Resolved functionally:* the PS read back per-vertex colours
    that are exact to 0.50, so what nggcol.s stored and what SPI read agree on the layout. Not observed directly: *where* in the ring the data went (section 6).
 2. **`s5` really is gs_attr_offset under our configuration.** Mesa says so (radv_shader_args.c:797-798) for merged NGG on gfx11+, and RADV's dump works on this card
-   with USER_SGPR 2. Probed on the card with the plain G3 stream (`src/shaders/nggsgpr.s`, `REPLAY_VS=file:<hex> REPLAY_DUMP_MARKER=1`, 10 runs, 8192 px each): the NGG wave's
+   with USER_SGPR 2. Probed on the card with the plain G3 stream (`src/kext/shaders/nggsgpr.s`, `REPLAY_VS=file:<hex> REPLAY_DUMP_MARKER=1`, 10 runs, 8192 px each): the NGG wave's
    initial `s0 s1 s2 s3 s4 s5` = `0 0 0x00403000 0x10000103 <x> 0`, with `s5 = 0` in 10/10 runs and `s4` (tess_offchip_offset, unused) 0 in 6, 0x8 in 1 and 0x88888888 in 3 (so
    the unused system SGPRs are not reliably zeroed, which makes a constant `s5 = 0` more credible than stale). `s2`/`s3` reproduce the earlier measurement and `s0/s1 = 0` (nothing
    programs the GS pointer registers in the G3 stream). `(s5 & 0x7fff) << 9 = 0`: the first subgroup sits at the start of the attribute ring, well inside 0x580000. **Caveat:** G3
@@ -201,9 +201,9 @@ Until one of these is done this stays a hypothesis.
 ## 7. Kext wiring (boot-arg `rdna4-gfxcol=1`)
 
 The kext draws the G4 colour triangle on a macOS boot when `rdna4-gfxcol=1` (default OFF) is set, **after the G3 baseline has passed**, with the same evidence G3 has.
-Code: `src/gfxring.cpp` (`requestedGfxCol`, `gfxColDrawRun`, `gfxVerdictCol`, the hook in `stageGfxDraw`), `src/compute.hpp`; the shaders, the attribute-ring
-descriptor and the colour check come from the same header the Linux replay uses, `userspace/rdna4-run/gfx12tricol.h` (freestanding: `<stdint.h>` and integer arithmetic only;
-the kext includes it as `../userspace/rdna4-run/gfx12tricol.h`, since its flags carry no `-Isrc`/`-Iuserspace`).
+Code: `src/kext/gfx/gfxring.cpp` (`requestedGfxCol`, `gfxColDrawRun`, `gfxVerdictCol`, the hook in `stageGfxDraw`), `src/kext/compute/compute.hpp`; the shaders, the attribute-ring
+descriptor and the colour check come from the same header the Linux replay uses, `src/kext/gfx/gfx12tricol.h` (freestanding: `<stdint.h>` and integer arithmetic only;
+the kext includes it as `../src/kext/gfx/gfx12tricol.h`, since its flags carry no `-Isrc`/`-Iuserspace`).
 
 **Gate and flow.** `stageGfxDraw`: G3 baseline (`gfxDrawRun("draw", 0, ...)`) -> result published (`gfx`, `Compute,GFXDrawPixels`) -> **G4** (only if `rdna4-gfxcol=1`):
 baseline failed -> `gfx-col SKIPPED G3 baseline did not pass`, no draw; baseline passed -> `gfxColDrawRun("col", ...)` -> `gfx-col` published -> the diagnostic ladder. G4 runs
@@ -214,7 +214,7 @@ G3's stream, `gfxDrawRun` and its variants are untouched (the diff to existing c
 **The draw (`gfxColDrawRun`).** Own code slots in the pool (`kGfxColVsOffset = +0x28000`, `kGfxColPsOffset = +0x28400`: nothing G3 or the ladder uses is overwritten); the same target (cleared),
 draw fence, IB area, GE ring block (`ringVa`, the same 2 MiB-aligned VMID0 MC address G3's relocations use) and relocation order; `kColStream`/`kColRelocs` copied and relocated exactly as
 `gfxDrawRun` does `kStream`/`kRelocs`; `nggcol.s`'s three descriptor literals patched by `rdna4_tricol_vs_dword(i, ringVa)` (dword0 = VA low, dword1 = VA[47:32] | 0xc0000000 | 16 << 16, dword2 =
-`kColRingBytes` = 0xA80000; dword3 constant, all as `userspace/rdna4-run/gfx12tricol.h` and the Linux run). Then the same ring discipline: CSB replay and sane clip state (same boot-args), PIPELINESTAT sampling on
+`kColRingBytes` = 0xA80000; dword3 constant, all as `src/kext/gfx/gfx12tricol.h` and the Linux run). Then the same ring discipline: CSB replay and sane clip state (same boot-args), PIPELINESTAT sampling on
 probe boots, the stream as one indirect buffer, one RELEASE_MEM fence, `gfxFenceWait(…, 500000)`, `gfxEvidence`, `gfxFaultMark`, the same "did not finish" handling, and the same "target empty:
 look again after 2 ms, then a full ACQUIRE_MEM GL2 write-back" re-check. The probe split of G3 (CP-side register readback) is not repeated for G4.
 

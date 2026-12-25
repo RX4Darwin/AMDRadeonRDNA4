@@ -13,7 +13,7 @@ which the vBIOS sets; a value outside them is refused or clamped by the SMU.
 
 ## What the kext has
 
-- The SMU's driver table area (`kSmuTableOffset`, 64 KiB in the pool) and `TransferTableSmu2Dram` (`src/compute.cpp`, the metrics table
+- The SMU's driver table area (`kSmuTableOffset`, 64 KiB in the pool) and `TransferTableSmu2Dram` (`src/kext/compute/compute.cpp`, the metrics table
   the readings come from, average fan RPM included).
 - Not yet: `TransferTableDram2Smu` (the write direction), the OverDrive and PPTable layouts, any way for an app to change SMU state.
 
@@ -37,7 +37,7 @@ which the vBIOS sets; a value outside them is refused or clamped by the SMU.
 ## Step 1 result (2026-11-25, rig: RX 9070 XT)
 
 The SMU reports driver interface **0x33** (Linux's header, the layouts used here, is 0x2E; amdgpu runs retail RX 9070 cards with it, and
-every value read is plausible, so the layout holds). Logged at start (`smu: OverDrive ...`, `src/smu_overdrive.h` offsets):
+every value read is plausible, so the layout holds). Logged at start (`smu: OverDrive ...`, `src/kext/amdgpu/smu_overdrive.h` offsets):
 
 - PPTable FeaturesToRun 0x048cf19e3afffcfb: fan control on.
 - Limits (basic): OverDrive features 0x1b39 (fan curve, fan legacy and zero fan all allowed); fan curve PWM 15-100 %, temperatures

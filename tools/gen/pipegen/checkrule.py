@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The driver's rule for modes its boot display table lacks (src/pipe2.cpp ruleValue) against Linux's own code.
+"""The driver's rule for modes its boot display table lacks (src/kext/display/pipe2/pipe2.cpp ruleValue) against Linux's own code.
 
   tools/gen/pipegen/checkrule.py [count] [seed]
 

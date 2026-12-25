@@ -1,5 +1,5 @@
-// Host test of src/pvstream.cpp: the three layers' framing and the generated opcode tables (docs/m1-stream.md).
-#include "../src/pvstream.hpp"
+// Host test of src/kext/pvgpu/pvstream.cpp: the three layers' framing and the generated opcode tables (docs/m1-stream.md).
+#include "../src/kext/pvgpu/pvstream.hpp"
 
 #include <cstdio>
 #include <cstring>

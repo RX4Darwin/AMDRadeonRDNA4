@@ -20,7 +20,7 @@ OTHERS="WhateverGreen.kext NootRX.kext RDNA4FB.kext Navi48Bringup.kext"
 
 die() { echo "efi.sh: $*" >&2; exit 1; }
 pb() { /usr/libexec/PlistBuddy -c "$2" "$1" 2> /dev/null; }
-# The running macOS, and whether the kext lifts its PCI driver's 1 GiB BAR cap (src/pcibar.cpp finds it in 26.5 and 26.6), so that
+# The running macOS, and whether the kext lifts its PCI driver's 1 GiB BAR cap (src/kext/common/pcibar.cpp finds it in 26.5 and 26.6), so that
 # ResizeAppleGpuBars -1 gives the full VRAM BAR. RDNA4_EFI_MACOS stands in for the running version (tests).
 macos() { echo "${RDNA4_EFI_MACOS:-$(sw_vers -productVersion 2> /dev/null)}"; }
 full_bar_ok() { case $(macos) in 26.5|26.5.*|26.6|26.6.*) true ;; *) false ;; esac; }
@@ -94,7 +94,7 @@ check_config() {
 	s=$(pb "$1" "Print :Misc:Security:SecureBootModel") || s=
 	if [ "$s" = Disabled ]; then ok "SecureBootModel is Disabled"; else warn "SecureBootModel is ${s:-missing}: Apple Secure Boot refuses this kext (use Disabled)"; fi
 
-	# Resizable BAR: Apple's PCI driver gives a VRAM BAR above 1 GiB no address (no desktop) unless the kext lifts that cap (src/pcibar.cpp,
+	# Resizable BAR: Apple's PCI driver gives a VRAM BAR above 1 GiB no address (no desktop) unless the kext lifts that cap (src/kext/common/pcibar.cpp,
 	# macOS 26.5 and 26.6); 10 caps it at 1 GiB for macOS only
 	r=$(pb "$1" "Print :Booter:Quirks:ResizeAppleGpuBars") || r=-1
 	case $r in

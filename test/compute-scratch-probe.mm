@@ -8,7 +8,7 @@
 //
 // The translator has to be the same tree's (<bundle>/Contents/Helpers/air2amdgpu, or $RDNA4_AIR2AMDGPU).
 //
-//   clang++ -std=c++17 -fobjc-arc -O2 -Iinclude -Iuserspace/rdna4-run test/compute-scratch-probe.mm -framework Foundation -framework Metal -framework IOKit -o /tmp/compute-scratch-probe
+//   clang++ -std=c++17 -fobjc-arc -O2 -Isrc/kext/include -Isrc/gpubundle/include test/compute-scratch-probe.mm -framework Foundation -framework Metal -framework IOKit -o /tmp/compute-scratch-probe
 //   /tmp/compute-scratch-probe <bundle>/Contents/MacOS/AMDRadeonRDNA4MTLDriver
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>

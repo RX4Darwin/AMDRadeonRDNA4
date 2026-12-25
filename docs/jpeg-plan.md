@@ -13,7 +13,7 @@ not its (Mesa's `ac_video.c` lists what VCN 5.0.0's decoder does: no cropping, n
 
 ## Step 1: the decoder on the card, for VideoToolbox's motion JPEG
 
-- **Kext** (`src/jpeg.cpp`): started at the end of `stageVcn` once its tests passed, with Linux's static start
+- **Kext** (`src/kext/vcn/jpeg.cpp`): started at the end of `stageVcn` once its tests passed, with Linux's static start
   (`jpeg_v5_0_0_start` without `AMD_PG_SUPPORT_JPEG_DPG`, which Linux's own ring reset uses on these chips): SMU
   `PowerUpJpeg`, the ONO1 island on, clocks on, the tiling config, the JPEG memory interface (JMI) out of soft reset, its ring
   (4 KiB in the pool, beside VCN's memory) on doorbell `(VCN0_1 << 1) + 1`. Linux's IB test (an IB that writes the pitch
@@ -34,7 +34,7 @@ not its (Mesa's `ac_video.c` lists what VCN 5.0.0's decoder does: no cropping, n
     `jpeg_v5_0_0_ring_reset` does (`jpegReset`); a picture still not done 3 s after its job went on is reset at the next submit
     even if nobody waits for it. (Until this work a lost job of any queue was reported to the backend as the graphics queue's:
     `N48N::Client::waitFor` zeroed the job count before reading the queue, since 2a5d559; fixed, host-tested.)
-- **Interface** (N48N ABI 1.11, `userspace/vulkan/navi48_native_abi.h`): a submission of one IB of ip_type
+- **Interface** (N48N ABI 1.11, `src/kext/include/navi48_native_abi.h`): a submission of one IB of ip_type
   `N48N_HW_IP_VCN_JPEG` goes to the JPEG queue; `n48n_info.flags` has `N48N_INFO_JPEG`. As Linux's JPEG ring has
   `parse_cs`, the kext reads the IB (it must lie in one mapping of a buffer the CPU reaches), refuses anything but writes and
   waits and no-ops (`amdgpu_jpeg_dec_parse_cs`), and of the registers only those Mesa's decode command uses (0x4000..0x405f,
@@ -43,12 +43,12 @@ not its (Mesa's `ac_video.c` lists what VCN 5.0.0's decoder does: no cropping, n
   and runs its own copy: the ring fetches it in address space 0, and only the decoder's reads and writes go through the
   client's (`UVD_LMI_JPEG_VMID`). One job at a time (above); a submit while another client's picture is decoding answers
   busy, which the plug-in retries. Host test: `test/atomdump.cpp` "the JPEG queue" and the lost-work check.
-- **Decode command** (`tools/metal/native/RDNA4JpegDecoder.mm`): Mesa's `vcn_jpeg_build_decode_cmd` for
+- **Decode command** (`src/gpubundle/vcn/jpeg/RDNA4JpegDecoder.mm`): Mesa's `vcn_jpeg_build_decode_cmd` for
   `RDECODE_JPEG_VER_3`, without crop or colour conversion (VCN 5.0.0 has neither), linear output. The image goes in rewritten
   (below), padded to 128 bytes; the picture comes back in system memory and is copied into the session's IOSurface. Mesa's
   register numbers are right for JPEG 5.0.0 (internal = 0x4000 + MMIO dword - 0x5c0 for all but the plane bases 0x41c0..2,
   which the MMIO header does not name; checked against `vcn_5_0_0_offset.h`).
-- **Parser** (`tools/metal/native/RDNA4JPEG.cpp`, the driver's own, from ITU-T T.81): reads the markers, keeps the tables and
+- **Parser** (`src/gpubundle/vcn/jpeg/RDNA4JPEG.cpp`, the driver's own, from ITU-T T.81): reads the markers, keeps the tables and
   headers, and writes the image again in the one layout the decoder is given (as Mesa's VA-API front end gives it): SOI, one
   DQT, one DHT (Annex K's tables where the image has none, as motion JPEG from AVI files often has), DRI, SOF0, SOS, data,
   EOI. APPn and COM segments are dropped. Sampling: 4:2:0 ('420f' out), 4:2:2 (H 2:1, 'yuvf' out, the decoder's YUYV as it is),
@@ -56,7 +56,7 @@ not its (Mesa's `ac_video.c` lists what VCN 5.0.0's decoder does: no cropping, n
   which stopped the decoder on its first picture every time) and other factors are declined. Host test:
   `test/jpeg-test.sh` (cjpeg, ffmpeg): each rewritten image decodes on the CPU to the same pixels as the original, and
   progressive and arithmetic-coded ones are declined.
-- **Front end** (`frontend.patch`, to `tools/metal/native/RDNA4VTDecoder.mm`): a 'jpeg' (motion JPEG, Photo-JPEG) decoder beside H.264, VP9 and
+- **Front end** (`frontend.patch`, to `src/gpubundle/vcn/videotoolbox/RDNA4VTDecoder.mm`): a 'jpeg' (motion JPEG, Photo-JPEG) decoder beside H.264, VP9 and
   AV1, registered the same ways: `RDNA4RegisterVideoDecoders` in a test process, and the Metal driver's registration in each
   process that makes its device (`RDNA4VA.mm`, 'jpeg' added beside 'avc1' and 'av01'). It needs no RADV: it opens its own
   N48N connection, one of the kext's three, held while a JPEG session lives in the process; with none free, or no JPEG queue,
@@ -65,7 +65,7 @@ not its (Mesa's `ac_video.c` lists what VCN 5.0.0's decoder does: no cropping, n
   hardware motion-JPEG decoder of every process that makes the driver's Metal device, each decoding process holding one of
   the kext's three N48N connections; ImageIO's still images do not go through it (step 2).
 
-Test: `userspace/video/vtdecode.m` reads a `.jpg` as one motion-JPEG sample and, with `native`, keeps the decoder's pixel
+Test: `test/video/vtdecode.m` reads a `.jpg` as one motion-JPEG sample and, with `native`, keeps the decoder's pixel
 format; `test/jpeg-compare.py` compares its output with ffmpeg's CPU decode (default IDCT and the IJG integer one).
 
 Results on the card (2026-11-29, Tahoe 26.6.2, six boots):
@@ -150,7 +150,7 @@ Sources: Linux `jpeg_v5_0_0.c` and `jpeg_v4_0_3.c` (whose ring packets 5.0.0 use
    is in and `OUTBUF_WPTR` bit 0 is set again. The boot test also checks that the register can be written (0 written,
    0 read back). This keeps a CPU poll, like today's DECODE_DONE, but on a flag cleared for each job.
 
-Built (2026-12-01; not yet run on the card): test 1 is `jpegProbe` in `src/jpeg.cpp`, run by `stageJpeg` after the IB
+Built (2026-12-01; not yet run on the card): test 1 is `jpegProbe` in `src/kext/vcn/jpeg.cpp`, run by `stageJpeg` after the IB
 test only with the boot-arg `rdna4-jpegprobe=1`, so normal boots don't run it. It logs `jpeg: probe A`, `B` and `C`, and
 says which case of 1 it saw. Then it resets the block (`jpeg: reset (probe done)`), and the boot's JPEG queue starts clean.
 Probe A waits at most about 4 s at boot. To read it after the boot:
@@ -177,7 +177,7 @@ memory. Mesa's command never writes them, so `jpegPacketsValid` refuses them now
 - The desktop came up after the probe (WindowServer running); the boot-arg was removed again afterwards.
 
 **Revised design, built 2026-12-01 (host-tested, not run on the card):** the kext makes the IB's own waits long enough.
-`jpegLengthenWaits` (`src/n48n.cpp`) makes the copy of the client's command buffer that runs. It sets every
+`jpegLengthenWaits` (`src/kext/compute/n48n.cpp`) makes the copy of the client's command buffer that runs. It sets every
 `JRBC_IB_COND_RD_TIMER` (0x408e) write to `0x00ffffff` (9.6 ms, measured) and repeats each type-3 wait as often as the
 256-dword limit allows. Mesa's decode command has 4 waits in about 72 dwords, so each wait is repeated 24 times, about
 0.23 s. A wait that is met passes at once, so the repeats cost nothing once the picture is done. The kext's DECODE_DONE
@@ -309,7 +309,7 @@ Not built towards until 2026-12-01: Sunneva's decision (2026-11-29: step 2 is in
   checked with `gpu_bundle_is_path_trusted`. AppleVPA resolves `AVD_CreateAVDAccelerator` and `AVD_DestroyAVDAccelerator` and
   calls Create with the same three arguments AppleGVA uses (out, parameters, a capability struct whose first word is the
   renderer ID).
-- `rdna4-vpanub=1` (`publishVpaNub`, `src/rdna4accel.cpp`): the kext attaches, without registering, an `IGPU@2` under
+- `rdna4-vpanub=1` (`publishVpaNub`, `src/kext/accel/rdna4accel.cpp`): the kext attaches, without registering, an `IGPU@2` under
   `AppleACPIPCI` with an `IntelAccelerator` child: "Gen9", 0x01080008, `AMDRadeonRDNA4MTLDriver`. The first boot used
   0x01080002 and stopped at the renderer table.
 - **Result on the rig:** `iiodecode` on a 4K JPEG (ImageIO's hardware path, through CMPhoto) **reached our driver bundle**:
@@ -430,7 +430,7 @@ Not built towards until 2026-12-01: Sunneva's decision (2026-11-29: step 2 is in
   `rdna4-vpanub=1` and AppleVPA's JPEG commands as they are, off by default and documented, in case a slower CPU or a future
   AppleVPA changes the numbers.
 
-Tools: `userspace/video/iiodecode.m` (an image through ImageIO, the driver's decoders registered first if asked);
+Tools: `test/video/iiodecode.m` (an image through ImageIO, the driver's decoders registered first if asked);
 AppleVPA's strings and disassembly from the Tahoe dyld cache (`Build/dsc-tahoe-26.6.2`, `ipsw dyld extract ... AppleVPA`;
 x86_64 caches are read with `otool -tV`, ipsw disassembles arm64 only, and the preference names came from the cfstrings with
 `ipsw dyld dump`).

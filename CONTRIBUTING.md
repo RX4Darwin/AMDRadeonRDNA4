@@ -38,10 +38,12 @@ of it has run on the card.
 `make` (GNU make or BSD make), or the targets of `AMDRadeonRDNA4.xcodeproj`, which run it. The `README` has the
 commands and where the results go. Two rules keep it working for both makes and for Xcode:
 
-- The `Makefile` and `src/kext.mk` use no conditionals, functions or pattern rules (their headers say what is used
+- The `Makefile` and `src/kext/kext.mk` use no conditionals, functions or pattern rules (their headers say what is used
   instead). `bmake` and `make` should both build after a change to either.
-- A new source file of the kext is one more name in `USER_OBJS` in `src/kext.mk`. The Xcode project lists
-  directories, not files, and needs no change.
+- A new source file of the kext goes into the directory of `src/kext/` it belongs to and is one more name in `USER_OBJS` in
+  `src/kext/kext.mk`; a new directory is one more entry in both lists of `src/kext/dirs.mk`. A new file of the Metal driver
+  is one more name in `src/gpubundle/build.sh`. The Xcode project lists directories, not files, and needs no change.
+  `docs/index.md` says what each file is: add a line there.
 
 - CI (`.github/workflows/ci.yml`) builds the kext three ways, the tools and the Metal bundle, and runs `make test`
   with Homebrew's LLVM (23), on every push and pull request; a second job does the same with the linux-firmware blobs. It has no

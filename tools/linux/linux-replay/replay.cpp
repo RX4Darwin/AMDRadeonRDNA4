@@ -1,4 +1,4 @@
-// replay.cpp: the kext's G3 draw stream (src/gfx12_draw.h) and its shaders, submitted
+// replay.cpp: the kext's G3 draw stream (src/kext/gfx/gfx12_draw.h) and its shaders, submitted
 // unchanged to the RX 9070 XT through amdgpu on Linux (libdrm_amdgpu, no root).
 //
 // The kext runs this stream on a bare gfx ring it brought up itself (VMID0, RB0 without
@@ -12,7 +12,7 @@
 // SAMPLE_PIPELINESTAT around the stream, then counts the target.
 //
 // Environment:
-//   REPLAY_VS=new|old|file:<hex>  new (default) = the committed src/ngg_kernel.h,
+//   REPLAY_VS=new|old|file:<hex>  new (default) = the committed src/kext/shaders/ngg_kernel.h,
 //                        old = the round-6 ngg.s (edc5f81, s_and_saveexec: 0 px on the card)
 //                        REPLAY_VS=file: wins over the shader a variant would place (4096 with file: keeps the file's shader
 //                        and only applies 4096's register patches), unlike the kext, where the variant picks the shader.
@@ -20,7 +20,7 @@
 //                        VGPRS 2). Any other bit (4, 8, 32, 64, 512, 1024, ...) is rejected. Bits are applied one at a time as in
 //                        the kext's ladder; do not combine 4096 with the marker shaders.
 //   REPLAY_SET=...       extra register writes before the draw (see below).
-//   REPLAY_DRAW=col      the G4 colour triangle (src/gfx12_draw_col.h, userspace/rdna4-run/gfx12tricol.h: nggcol.s + pscol.s, vertex 0 red,
+//   REPLAY_DRAW=col      the G4 colour triangle (src/kext/gfx/gfx12_draw_col.h, src/kext/gfx/gfx12tricol.h: nggcol.s + pscol.s, vertex 0 red,
 //                        1 green, 2 blue through the attribute ring) instead of G3, with the colour check of docs/g4-colour.md;
 //                        afterwards the non-pattern dwords of the attribute ring are listed. Only with REPLAY_VARIANT 0, and only
 //                        with REPLAY_COL_OK=1: new hand-written shaders plus an attribute ring can fault or hang the queue, so a
@@ -30,10 +30,10 @@
 //
 // Build and run: tools/linux/linux-replay/run.sh. Findings: docs/linux-replay.md
 
-#include "gfx12tri.h"         // userspace/rdna4-run/: the shared builder rdna4-run tri uses (gfx12_draw.h, ngg, psred)
+#include "gfx12tri.h"         // src/gpubundle/helpers/rdna4-run/: the shared builder rdna4-run tri uses (gfx12_draw.h, ngg, psred)
 #include "ngg_old_kernel.h"
 #include "ngg64_kernel.h"
-#include "gfx12tricol.h"      // userspace/rdna4-run/: the G4 (colour) builder, src/gfx12_draw_col.h
+#include "gfx12tricol.h"      // src/gpubundle/helpers/rdna4-run/: the G4 (colour) builder, src/kext/gfx/gfx12_draw_col.h
 
 #include <amdgpu.h>
 #include <amdgpu_drm.h>

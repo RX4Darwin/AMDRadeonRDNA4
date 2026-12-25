@@ -1,5 +1,5 @@
 /* Host-only test (no GPU) of what `rdna4-run tri` / `tricol` record: C11, gcc or clang,
- *   make test   (or: cc -std=c11 -Wall -Wextra -pedantic -I userspace/rdna4-run -I src test/test-gfx12tri.c -o /tmp/t && /tmp/t)
+ *   make test   (or: cc -std=c11 -Wall -Wextra -pedantic -Isrc/kext/gfx -Isrc/kext/shaders test/test-gfx12tri.c -o /tmp/t && /tmp/t)
  * - the G3 builder (gfx12tri.h): shaders placed with s_code_end padding, the stream records, every packet walks, every relocation lands
  *   where the address is, misaligned / out-of-range addresses are refused, the image check accepts 8192 red px and rejects the rest;
  * - the W12k layout (gfx12trirun.h) with a simulated allocator (64 KiB aligned VAs from the client VA base): the same sizes
@@ -8,9 +8,9 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "../userspace/rdna4-run/gfx12tri.h"
-#include "../userspace/rdna4-run/gfx12tricol.h"
-#include "../userspace/rdna4-run/gfx12trirun.h"
+#include "../src/kext/gfx/gfx12tri.h"
+#include "../src/kext/gfx/gfx12tricol.h"
+#include "../src/kext/gfx/gfx12trirun.h"
 
 static int failures;
 #define EXPECT(c) do { if (!(c)) { printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)

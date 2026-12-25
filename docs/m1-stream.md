@@ -14,7 +14,7 @@ There are **three command layers**, not one:
 | **operations** | the Metal bundle's `PGSerializer` (object creation/deletion) | a 4 KiB buffer handed to the kernel with `IOConnectCallMethod(selector 0x100)` | `{u32 id, u32 size}` + payload | create/delete textures, samplers, functions, fences, ICBs...: the object table of the device |
 | **stream** | the Metal bundle's encoders (`PGSerializer{Render,Compute,Blit,Info}CommandEncoder`) | command-buffer chunks in guest *resources* (pooled buffers), listed to the kernel as `ExecIndirect` chunks `{resource id, length}` | segments `{u32 length, u8 type, u8 continuation, u8 flags, u8 0}`, inside them `{u32 id, u32 size}` + payload | draws, dispatches, blits, state, bindings: **the Metal work** |
 
-The host sees FIFO commands directly in guest RAM; to see operations and the stream it must follow the kernel's `ExecIndirect`/object commands to **guest resources** and read them through the guest-built GPU page tables (`DefineHostTask` + `CommitIntoGPUPageTable`), which is the core of M1. In this commit the polling host decodes the FIFO layer (log-and-consume), `src/pvstream` carries the tables and walkers for all three layers, and `docs/m1-opcodes.md` and the tables in `src/pvopcodes.inc` hold **172 stream commands (148 with a constant-length writer, 24 more reached through helpers), 31 operations and 24 FIFO commands**.
+The host sees FIFO commands directly in guest RAM; to see operations and the stream it must follow the kernel's `ExecIndirect`/object commands to **guest resources** and read them through the guest-built GPU page tables (`DefineHostTask` + `CommitIntoGPUPageTable`), which is the core of M1. In this commit the polling host decodes the FIFO layer (log-and-consume), `src/kext/pvgpu/pvstream` carries the tables and walkers for all three layers, and `docs/m1-opcodes.md` and the tables in `src/kext/pvgpu/pvopcodes.inc` hold **172 stream commands (148 with a constant-length writer, 24 more reached through helpers), 31 operations and 24 FIFO commands**.
 
 ## 1. The FIFO layer (kernel driver -> host) [measured, `tools/metal/m0/pvdis.py`]
 
@@ -174,7 +174,7 @@ Metal apps submit work. `tools/metal/m1/mtlprobe.m` issues known work (a blit, a
   length}` (buffer 1 at 0x101000, 4 KiB). `SetResourceHeap` is `{task, 1, 0x100000}`; every task commits VA 0x1000, 1 MiB.
 - **`ExecIndirect`** carries the task, its resource list and the command buffer's GPU address and length (table in s.1). The command buffer, read
   through the page table, is the stream of s.4 with the framing as written there: segment `{u32 length, u8 type, ...}`, commands `{u32 id, u32 size}`.
-  The probe's work decodes with **zero unknown ids and zero undecoded bytes** against `src/pvopcodes.inc`: `Blit.fillBuffer {buffer 1, offset 0,
+  The probe's work decodes with **zero unknown ids and zero undecoded bytes** against `src/kext/pvgpu/pvopcodes.inc`: `Blit.fillBuffer {buffer 1, offset 0,
   length 0x1000, value 0x5a}` + `Blit.copyFromBuffer {1 -> 2, 0x1000}`; `Compute.setComputePipelineState {2}` + 3x `Compute.setBuffers {index, 1,
   buffer, u64 offset}` + `Compute.dispatchThreads {u64 threads[3], u64 per group[3]}` (64/64); `Render.writeDescriptor` (584 bytes, the clear colour
   as doubles) and `Blit.copyFromTexture`.
@@ -207,22 +207,22 @@ Metal apps submit work. `tools/metal/m1/mtlprobe.m` issues known work (a blit, a
   u32 slice, u32 level}` for a whole linear texture: mtlprobe's render reads `B 191 G 128 R 64 A 255`. **All three mtlprobe checks now pass on
   the card.** Other processes (system UI) also send render passes to the device now; theirs carry other values at +0x4c (no texture resources
   there) and are refused, and nothing they draw is executed.
-- **M3, first step: kernels translated from AIR.** `tools/metal/m3/air2amdgpu.cpp` reads a kernel's AIR with upstream LLVM (23 reads
+- **M3, first step: kernels translated from AIR.** `src/gpubundle/helpers/air2amdgpu/air2amdgpu.cpp` reads a kernel's AIR with upstream LLVM (23 reads
   `air64_v28` as it is: buffers are `ptr addrspace(1)` as on AMDGPU, the roles are `!air.kernel` metadata), wraps it in an `amdgpu_kernel`
   that computes the position arguments from the work-group and work-item ids and bounds-checks them against the grid (dispatchThreads need not
   fill whole groups), and emits a gfx1201 object. Its kernargs: a 64-bit address per buffer index, then u32 threads per threadgroup[3] and
-  u32 threads in the grid[3]. `tools/metal/m3/build.sh` translates `tools/metal/m3/kernels.metal` (mtlprobe's `vadd` and the 2D `grid2d`)
-  into the committed table `src/mtlkernels.h` (with each kernel's written buffers, from `air.read` / `air.read_write`); the host picks the
+  u32 threads in the grid[3]. `src/gpubundle/helpers/air2amdgpu/build.sh` translates `src/gpubundle/helpers/air2amdgpu/kernels.metal` (mtlprobe's `vadd` and the 2D `grid2d`)
+  into the committed table `src/kext/pvgpu/mtlkernels.h` (with each kernel's written buffers, from `air.read` / `air.read_write`); the host picks the
   entry by the function's name, copies every bound buffer from its offset to its end into the runtime, dispatches `ceil(threads / per group)`
   groups and copies back the written ones (`src/shaders/mtlvadd.cl` is gone). **On the card (2026-10-21): mtlprobe's `compute` reads
   `c[0] 1000 c[1] 1001 c[63] 1063` (vadd, 23 us) and the new `grid` (50 x 20 threads in groups of 16 x 4, partial groups at the edges)
   `0 of 1000 wrong` (grid2d, 28 us), both through the translated kernels; blit and render still pass.**
 - **M3, second step: translated at run time.** A root helper (`air2amdgpu --serve`, installed as a LaunchDaemon by
-  `tools/metal/m3/install-helper.sh`) opens a user client of type `'MTLC'` on `RDNA4ComputeService` (`include/rdna4mtlc.h`). A function the
+  `src/gpubundle/helpers/air2amdgpu/install-helper.sh`) opens a user client of type `'MTLC'` on `RDNA4ComputeService` (`src/kext/include/rdna4mtlc.h`). A function the
   host has not seen (by its metallib `HASH`) is handed to it whole: the metallib's file size is the header u64 at 0x10; the helper finds
   the function's bitcode by its `NAME`, `OFFT` (third u64: offset in the bitcode section, whose offset is the header u64 at 0x48) and `MDSZ`
   (bytes), translates it, links it with lld in the same process and returns the code object with its buffer count and written mask. The host
-  waits at most 3 s, loads it into the runtime and caches it by hash (32 entries). Without a helper it falls back to `src/mtlkernels.h`.
+  waits at most 3 s, loads it into the runtime and caches it by hash (32 entries). Without a helper it falls back to `src/kext/pvgpu/mtlkernels.h`.
   The helper for the rig is x86_64 with LLVM/lld 23.1.1 built from source for x86_64, AMDGPU only, linked in statically (`build.sh
   helper`, 58 MB); its code objects match Homebrew LLVM's byte for byte except the linker's name in `.comment`; one translation takes about
   30 ms on the rig. A partial threadgroup's `threads_per_threadgroup` is its own size in Metal (measured on Apple's GPU), not the requested
@@ -241,7 +241,7 @@ Metal apps submit work. `tools/metal/m1/mtlprobe.m` issues known work (a blit, a
   `0 of 64 wrong`.**
 - **M3, fourth step: the common parts of the language.** Before code generation the translator inlines the AIR function into the
   kernel, drops the module's other kernels (one unsupported kernel no longer sinks the rest) and legalises the body (`legalize()` in
-  `tools/metal/m3/air2amdgpu.cpp`): AIR's constant address space (2) is AMDGPU's GDS, so constant buffers become global memory again; local
+  `src/gpubundle/helpers/air2amdgpu/air2amdgpu.cpp`): AIR's constant address space (2) is AMDGPU's GDS, so constant buffers become global memory again; local
   arrays move to address space 5 (they must stay out of scratch, which the runtime does not give kernels: LLVM keeps small ones in
   registers); `air.*` calls (Metal compiles with fast math, so `air.fast_sqrt.f32` and the like) become LLVM intrinsics, `pow` becomes
   `exp2(y log2 x)`, `rsqrt` `1 / sqrt`; `air.wg.barrier(flags, scope)` becomes fence, `s_barrier`, fence; `air.atomic.{global,local}.<op>`
@@ -271,17 +271,17 @@ Metal apps submit work. `tools/metal/m1/mtlprobe.m` issues known work (a blit, a
   odd = compact 16-bit fields: 0x001 `{u32 primitive type, u16 vertex start, u16 count}`; 0x003 `{u16 start, u16 count, u16 instances, u16
   type}`; 0x005 `{u16 start, u16 count, u16 instances, u16 base instance, u32 type}`; 0x007 drawIndexed `{u32 type, u32 index buffer, u16
   count, u16 offset}` (uint16 indices; the even opcodes are the wide forms, not seen yet). Executing a draw needs the vertex function as an
-  NGG shader and the fragment function as a pixel shader: LLVM compiles an `amdgpu_gs` function with the ABI of `src/shaders/nggcol.s`
+  NGG shader and the fragment function as a pixel shader: LLVM compiles an `amdgpu_gs` function with the ABI of `src/kext/shaders/nggcol.s`
   (`llvm.amdgcn.init.exec`, position and primitive exports) to almost the same code as the hand-written shader, and its PAL metadata gives
-  RSRC1 and the VGPR count; the draw itself can be the template stream of `src/gfx12_draw.h` with its target, viewport and draw patched.
+  RSRC1 and the VGPR count; the draw itself can be the template stream of `src/kext/gfx/gfx12_draw.h` with its target, viewport and draw patched.
 - **M4, second step: a Metal triangle drawn on the card (2026-10-21).** The helper translates vertex and fragment functions too
-  (`translateShader()` in `tools/metal/m3/air2amdgpu.cpp`): a vertex function becomes an `amdgpu_gs` NGG shader with the ABI of
-  `src/shaders/nggcol.s` (s3 = merged_wave_info, v0 = the packed primitive, v3 = VertexID; `llvm.amdgcn.init.exec`, pos0 and prim
+  (`translateShader()` in `src/gpubundle/helpers/air2amdgpu/air2amdgpu.cpp`): a vertex function becomes an `amdgpu_gs` NGG shader with the ABI of
+  `src/kext/shaders/nggcol.s` (s3 = merged_wave_info, v0 = the packed primitive, v3 = VertexID; `llvm.amdgcn.init.exec`, pos0 and prim
   exports; no GS_ALLOC_REQ: the stream sets PRIMGEN_PASSTHRU_NO_MSG), a fragment function an `amdgpu_ps` exporting MRT0 as 4 x fp32; both
   are compiled for `amdgcn-amd-amdpal`, whose metadata note gives RSRC1/RSRC2 and SPI_PS_INPUT_ENA/ADDR, and handed back as an `RGFX` blob
   `{"RGFX", u32 stage, u32 code bytes, u32 RSRC1, u32 RSRC2, u32 PS_INPUT_ENA, u32 PS_INPUT_ADDR, u32 0}` + code. The host
-  (`runDraw()` in `src/pvgpu.cpp`) takes the pipeline's functions from its descriptor (keys 1 and 2), the target from the render pass's
-  colour attachment, and draws with the stream of `src/gfx12_draw.h` (built by `userspace/rdna4-run/gfx12tri.h`, the triangle every gfx
+  (`runDraw()` in `src/kext/pvgpu/pvgpu.cpp`) takes the pipeline's functions from its descriptor (keys 1 and 2), the target from the render pass's
+  colour attachment, and draws with the stream of `src/kext/gfx/gfx12_draw.h` (built by `src/kext/gfx/gfx12tri.h`, the triangle every gfx
   test draws) with the translated shaders, their registers, the target's size (CB_COLOR0_ATTRIB2 = pitch - 1 << 16 | height - 1, the
   window and viewport scissors), the viewport (Y scale -h/2: Metal's y points up) and the vertex count patched; the BGRA8 texture is
   staged through a linear RGBA8 target (pitch a multiple of 32 pixels) and swapped on the way in and out. **On the card: mtlprobe's
@@ -290,13 +290,13 @@ Metal apps submit work. `tools/metal/m1/mtlprobe.m` issues known work (a blit, a
   fragment inputs; anything else is refused by name. The rig once failed the compute bring-up at stage 4 (SDMA's test write did not land)
   after a warm restart; a cold boot cleared it.
 - **M4, third step: a value from the vertex to the fragment shader (2026-10-22).** One `vertex_output` (float to float4, padded to a vec4)
-  goes to the attribute ring as `src/shaders/nggcol.s` stores it: `buffer_store_b128` at index = thread in the subgroup
+  goes to the attribute ring as `src/kext/shaders/nggcol.s` stores it: `buffer_store_b128` at index = thread in the subgroup
   (`mbcnt(merged_wave_info[27:24] << 5)`), soffset = `gs_attr_offset << 9`, scope device, lanes up to the vertex count rounded to 8 (zeros
   in the padding lanes); the ring's descriptor is three `s_mov_b32` literals 0xc01a0001-3 written as inline asm (so they stay literals) and
   patched by the host as for nggcol.s. The fragment shader reads one interpolated `fragment_input` (centre, perspective) with
   `llvm.amdgcn.lds.param.load` + `interp.inreg.p10/p2` (PrimMask in s0: RSRC2_PS.USER_SGPR = 0) and gets `[[position]]` from POS_X..W
   (its arguments follow the hardware's pixel inputs in order; LLVM enables what is used). With one attribute the host draws with the
-  colour triangle's stream (`src/gfx12_draw_col.h`, one parameter). The rig's Metal compiler marks a stage_in `[[position]]` used where
+  colour triangle's stream (`src/kext/gfx/gfx12_draw_col.h`, one parameter). The rig's Metal compiler marks a stage_in `[[position]]` used where
   the local one marks it unused: handle both. A failed translation is now asked again once a newer helper connects. **On the card:
   mtlprobe's `tricol` (red, green, blue vertices, 64x64) is exact against the CPU's barycentric colours, worst error 0 over 512 pixels,
   the same pixels as Apple's GPU; `tri` and every other probe still pass.**
@@ -427,7 +427,7 @@ Metal apps submit work. `tools/metal/m1/mtlprobe.m` issues known work (a blit, a
   The host stages only mip level 0, so LOD and bias samples of a mipmapped texture will differ from Apple's until mip levels are staged.
 - **Textures: 16 per stage, and in vertex shaders (2026-10-26, not run on the card).** Each stage's table (the host's misc page: vertex at
   +0x400, fragment at +0x800, the fence still at +0) has the buffers at +0, T# n at +64 + 32 n and S# n at +576 + 16 n for n 0-15
-  (`RDNA4_MTLC_TABLE_TEXTURES` / `_SAMPLERS` in `include/rdna4mtlc.h`, shared by the host and the translator). The host takes
+  (`RDNA4_MTLC_TABLE_TEXTURES` / `_SAMPLERS` in `src/kext/include/rdna4mtlc.h`, shared by the host and the translator). The host takes
   `Render.setVertexTextures` (0x081) and `setVertexSamplerStates` (0x07f) with the fragment ones' layout (assumed, not measured). A vertex
   shader has no pixel quads, so its implicit-LOD and bias samples read level 0 (`image.sample.lz`). Mip levels are still not staged: a
   linear image's mip chain has to be laid out as the hardware addresses it, which wants the card to check. `mtlprobe coverage2` now also
@@ -460,7 +460,7 @@ Metal apps submit work. `tools/metal/m1/mtlprobe.m` issues known work (a blit, a
   a good boot it was at 24 s and our hook ran in the same millisecond. All four 2026-10-17 freezes (the day after SimpleHDA was installed)
   are this crash at 121 s. The kext now checks from 30 s on whether its hook ran, and if not routes IONDRVSupport itself (its kmod, as
   Lilu finds kexts) and registers the GPU again so IONDRVFramebuffer starts once more through the routes (`lateNdrvCheck` in
-  `src/plugin.cpp`). First run on a bad boot: routing failed with "no loaded symbols buffer found": Lilu loads a kext's running symbols
+  `src/kext/common/plugin.cpp`). First run on a bad boot: routing failed with "no loaded symbols buffer found": Lilu loads a kext's running symbols
   (`updateRunningInfo`) before its load callbacks, which the late check now does too. **Second bad boot (2026-10-22): the late check
   routed at 31 s and the kext took the boot display at 34 s ("ours"), but the second display stayed dark:** the head-2 nub is made in the
   routed `IONDRVFramebuffer::start`, and the existing framebuffer had started before the routes (registering the GPU again does not start
@@ -468,11 +468,11 @@ Metal apps submit work. `tools/metal/m1/mtlprobe.m` issues known work (a blit, a
 
 ## 6. What is implemented now (code)
 
-- `src/pvstream.{hpp,cpp}` + generated `src/pvopcodes.inc`: names/lengths of the three layers (binary-searched), `fifoHeader`/`describeFifo` (FIFO framing validation and per-command description), `streamHeader`/`walkCommands` (stream and operation framing), `segmentTypeName`. Host test `test/pvstream-test.cpp` (in `make test`): framing across a ring wrap, barriers, malformed headers, unknown ids, truncation, table spot checks against the values read above.
-- `src/pvdraw.hpp`: the host's pure draw helpers (`unorm8`, `wholeDouble`, `halfAsFloat`, `linearImage`, `BlendPass`, `readBlendState`). Host test `test/pvdraw-test.cpp` (in `make test`): the integer-only conversions against the host's floating point, blend registers, the blend state from iTerm2's labelled pipeline descriptor (rig log 2026-10-22) and an unlabelled one, a linear T#. It found `unorm8` shifting by 64 or more for values below 2^-11 (undefined; now 0 below 2^-9, which rounds to 0 anyway).
-- `src/pvgpu.cpp` polling host: every new FIFO span is walked as commands and logged as `host: fifo @0x...: cmd 0x3a GetDeviceInfo, 24 bytes (12 payload), 0 barrier(s), signal 0x7: reply buffer page 0x1234, 4096 bytes`; a span that does not start with a command header is hex-dumped (12 times) and abandoned; everything is acknowledged (`FIFO_READ = FIFO_WRITTEN`). The self-test sends two valid commands, one across the ring wrap. Still log-and-consume, default off.
+- `src/kext/pvgpu/pvstream.{hpp,cpp}` + generated `src/kext/pvgpu/pvopcodes.inc`: names/lengths of the three layers (binary-searched), `fifoHeader`/`describeFifo` (FIFO framing validation and per-command description), `streamHeader`/`walkCommands` (stream and operation framing), `segmentTypeName`. Host test `test/pvstream-test.cpp` (in `make test`): framing across a ring wrap, barriers, malformed headers, unknown ids, truncation, table spot checks against the values read above.
+- `src/kext/pvgpu/pvdraw.hpp`: the host's pure draw helpers (`unorm8`, `wholeDouble`, `halfAsFloat`, `linearImage`, `BlendPass`, `readBlendState`). Host test `test/pvdraw-test.cpp` (in `make test`): the integer-only conversions against the host's floating point, blend registers, the blend state from iTerm2's labelled pipeline descriptor (rig log 2026-10-22) and an unlabelled one, a linear T#. It found `unorm8` shifting by 64 or more for values below 2^-11 (undefined; now 0 below 2^-9, which rounds to 0 anyway).
+- `src/kext/pvgpu/pvgpu.cpp` polling host: every new FIFO span is walked as commands and logged as `host: fifo @0x...: cmd 0x3a GetDeviceInfo, 24 bytes (12 payload), 0 barrier(s), signal 0x7: reply buffer page 0x1234, 4096 bytes`; a span that does not start with a command header is hex-dumped (12 times) and abandoned; everything is acknowledged (`FIFO_READ = FIFO_WRITTEN`). The self-test sends two valid commands, one across the ring wrap. Still log-and-consume, default off.
 - Child channels (`DefineChannel` -> record in the root page -> page-list ring, polled every tick, commands decoded and answered, per-channel stamp and interrupt bit): implemented in the M0 host and self-tested (`docs/m0-pvgpu.md`, hub-task-447). The page list has no length field: the host takes the entries up to the first zero (the driver zeroes the page first).
-- Display pipe (hub-task-451, `src/pvgpu.cpp` + `pvstream::disp`): the shared-state page stays mapped; optional *online* event with the display info (`rdna4-pvgpu-disp` bit 0), ~60 Hz VBL events for pipes whose guest enabled VBL (bit 1, default), level-triggered `INTR_STATUS_DISP`, the 0x02/0x04-0x07/0x1e commands decoded and counted (their completion is the generic stamp), cursor fields and the `ctrl+0x220` kick logged; self-tested (`docs/m0-pvgpu.md` Test A).
+- Display pipe (hub-task-451, `src/kext/pvgpu/pvgpu.cpp` + `pvstream::disp`): the shared-state page stays mapped; optional *online* event with the display info (`rdna4-pvgpu-disp` bit 0), ~60 Hz VBL events for pipes whose guest enabled VBL (bit 1, default), level-triggered `INTR_STATUS_DISP`, the 0x02/0x04-0x07/0x1e commands decoded and counted (their completion is the generic stamp), cursor fields and the `ctrl+0x220` kick logged; self-tested (`docs/m0-pvgpu.md` Test A).
 - Replies implemented: `GetDeviceInfo` (0x3a) and `DisplaySetupSharedState` (0x01). Not implemented: resource/page-table walking, stream decoding of real guest memory, every other reply.
 
 ## 7. Unknowns and the next measurements
@@ -489,5 +489,5 @@ Metal apps submit work. `tools/metal/m1/mtlprobe.m` issues known work (a blit, a
 
 Needs `~/work/tools/macos-full` (Apple's collections and the bundle, outside the repo; `lipo -thin x86_64` of the bundle's binary to `m1/apv-x86_64`).
 - `tools/metal/m1/apvdis.py classes|methods|dis|strings|addr` (the bundle: ObjC classes with ivars, method addresses/sizes, annotated disassembly with selector/CFString/cstring resolution; `llvm-objdump` for the instruction listing),
-- `tools/metal/m1/apvcmds.py table|layout|json` (the command scanner), `tools/metal/m1/gen-opcodes.py [--md]` (generates `src/pvopcodes.inc` and `docs/m1-opcodes.md`),
+- `tools/metal/m1/apvcmds.py table|layout|json` (the command scanner), `tools/metal/m1/gen-opcodes.py [--md]` (generates `src/kext/pvgpu/pvopcodes.inc` and `docs/m1-opcodes.md`),
 - `tools/metal/m0/pvdis.py list|dis|xref|vt` (the kernel driver in the collection, imports resolved through the chained fixups).

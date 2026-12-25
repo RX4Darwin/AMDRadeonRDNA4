@@ -61,7 +61,7 @@ nome.
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>Como a RX 9060 XT, não testada; por enquanto é nomeada e contada como uma RX 9060 XT (32 unidades de computação).</sub> |
 
 Tudo o que difere entre as placas (tamanho da VRAM, shader engines, caminhos de vídeo, a posição do pool de computação) é lido
-da placa, não presumido (`src/sku.hpp` contém apenas os nomes e as contagens de unidades de computação). Um único kext traz o firmware dos
+da placa, não presumido (`src/kext/amdgpu/sku.hpp` contém apenas os nomes e as contagens de unidades de computação). Um único kext traz o firmware dos
 dois chips quando os dois conjuntos estão em `lib/linux-firmware/amdgpu/` (`tools/build/fetch-firmware.sh` baixa ambos); uma placa cujo conjunto falte
 na compilação para na etapa de firmware com uma mensagem dizendo isso.
 
@@ -120,8 +120,8 @@ travou a máquina em `ODM_MEM_PWR_CTRL2`; o kext nunca o lê, e `docs/emu-linux.
 
 O driver tem seu próprio driver Metal para a placa: um plug-in Metal (`AMDRadeonRDNA4MTLDriver.bundle`) que o
 Metal.framework da Apple carrega, rodando no acelerador e no envio de comandos próprios do driver — Metal nativo, sem GPU virtual.
-O WindowServer e os apps o usam por padrão (`src/trial.cpp`; `rdna4-accel`, `rdna4-nativews`). Os shaders chegam como AIR da
-Apple e são traduzidos para gfx1201 por um auxiliar (`tools/metal/m3/air2amdgpu.cpp`, LLVM).
+O WindowServer e os apps o usam por padrão (`src/kext/common/trial.cpp`; `rdna4-accel`, `rdna4-nativews`). Os shaders chegam como AIR da
+Apple e são traduzidos para gfx1201 por um auxiliar (`src/gpubundle/helpers/air2amdgpu/air2amdgpu.cpp`, LLVM).
 
 - A área de trabalho: o WindowServer compõe na placa, com a varredura (scanout) feita pelo display engine da placa. A janela de login, o
   Dock, o Liquid Glass com seu vidro desfocado, as janelas dos apps, os papéis de parede animados.
@@ -140,7 +140,7 @@ Apple e são traduzidos para gfx1201 por um auxiliar (`tools/metal/m3/air2amdgpu
 
 **A GPU paravirtual da Apple** (o padrão antes da 0.4.0; agora `rdna4-accel=0 rdna4-pvgpu=1`) é mantida como alternativa:
 o macOS traz um driver Metal para a GPU paravirtual das suas máquinas virtuais (`AppleParavirtGPU`), e com `make PVGPU=1`
-o kext faz o papel de host dela na placa (`src/pvgpu.cpp`), rodando o fluxo de comandos da Apple na RX 9070. Ela não tem ray
+o kext faz o papel de host dela na placa (`src/kext/pvgpu/pvgpu.cpp`), rodando o fluxo de comandos da Apple na RX 9070. Ela não tem ray
 tracing, Metal heaps, argument buffers nem indirect command buffers, e dá aos shaders no máximo 16 texturas por estágio, então
 alguns apps (o WebGL do Chrome via Dawn) não rodam nela.
 
@@ -154,10 +154,10 @@ o renderizador do Tahoe 26.6.2 (o kext o corrige ao carregar).
 
 - **Via MoltenVK** sobre Metal: apps e jogos Vulkan rodam como em qualquer Mac (vkQuake a 3840x2160, cerca de 82 quadros por
   segundo). O dispositivo Metal próprio do driver tem Metal argument buffers, então o MoltenVK roda nele sem alterações; no driver
-  paravirtual da Apple (que não os tem) `userspace/moltenvk/install.sh` (uma vez por usuário) os desativa.
-- **RADV**, o driver Vulkan do Mesa, compilado para macOS (`make mesa`, `userspace/vulkan/`): Vulkan na placa sem Metal, em
+  paravirtual da Apple (que não os tem) `src/gpubundle/vulkan/moltenvk/install.sh` (uma vez por usuário) os desativa.
+- **RADV**, o driver Vulkan do Mesa, compilado para macOS (`make mesa`, `src/gpubundle/vulkan/`): Vulkan na placa sem Metal, em
   janelas (`VK_EXT_metal_surface`), até seis programas ao mesmo tempo. Programas que usam o loader do Khronos o encontram pelo
-  manifesto no bundle do driver (abaixo); `userspace/vulkan/radv-app.sh` cria uma cópia de um app compilado com MoltenVK que roda
+  manifesto no bundle do driver (abaixo); `src/gpubundle/vulkan/radv-app.sh` cria uma cópia de um app compilado com MoltenVK que roda
   no RADV (vkQuake a 3840x2160, cerca de 87 quadros por segundo).
 
 ### Vídeo
@@ -233,7 +233,7 @@ operações isoladas foram testadas, não um modelo completo, como um modelo de 
 </div>
 
 Um app de barra de menus para a placa e o driver. O instalador coloca o `RDNA4Gadget.app` em /Applications; `make gadget` o compila
-a partir de `userspace/gadget`. Ele precisa do macOS 13 ou posterior.
+a partir de `src/gadget`. Ele precisa do macOS 13 ou posterior.
 
 - **Leituras**: a temperatura da placa, e sua potência se você quiser, na barra de menus. Um clique mostra o hotspot, os clocks da GPU e
   da memória, a carga, a ventoinha e a memória de vídeo em uso, com gráficos da temperatura e da potência dos últimos dois minutos.
@@ -381,9 +381,9 @@ Tudo fica dentro do bundle: o sandbox do WindowServer não permite que ele mapei
 só carrega um bundle de `/Library/GPUBundles` com a proteção do sistema de arquivos do SIP desativada (`csr-active-config` bit 1). O kext
 e o bundle precisam vir da mesma release (a 0.4.0 renomeou o bundle de `AMDRadeonRDNA4Metal.bundle`).
 
-Para desenvolvimento, `sudo tools/metal/native/install.sh <bundle>` substitui apenas o bundle do driver por um de uma compilação.
+Para desenvolvimento, `sudo src/gpubundle/install.sh <bundle>` substitui apenas o bundle do driver por um de uma compilação.
 
-Nenhum boot-arg é necessário: os padrões do driver (`src/trial.cpp`) são a área de trabalho acelerada, com o WindowServer e o Metal no acelerador
+Nenhum boot-arg é necessário: os padrões do driver (`src/kext/common/trial.cpp`) são a área de trabalho acelerada, com o WindowServer e o Metal no acelerador
 próprio do driver. Para usar a GPU paravirtual da Apple na placa (a área de trabalho de antes da 0.4.0), defina `rdna4-accel=0 rdna4-pvgpu=1`.
 
 ## Argumentos de boot
@@ -456,25 +456,25 @@ Numa placa sem driver para macOS, o macOS controla o framebuffer do firmware com
 seu NDRV de inicialização, que conhece um único modo e nada do monitor. Toda requisição que esse driver faz ao seu NDRV passa
 por `IONDRVFramebuffer::doDriverIO`.
 
-1. **Hook** (`src/plugin.cpp`): o Lilu redireciona `doDriverIO`; framebuffers numa placa Navi 48 são respondidos pelo kext,
+1. **Hook** (`src/kext/common/plugin.cpp`): o Lilu redireciona `doDriverIO`; framebuffers numa placa Navi 48 são respondidos pelo kext,
    todo o resto pelo código da Apple. (Um kext `IOFramebuffer` independente não consegue carregar: seu framework fica na
    kernel collection do sistema, o OpenCore injeta na de inicialização, e o Tahoe fecha `/Library/Extensions` para kexts
    assinados ad hoc.)
-2. **Dispositivo** (`src/device.cpp`): os registradores do BAR5, a VBIOS, o IP discovery, o pipe que o firmware acendeu, os
+2. **Dispositivo** (`src/kext/display/device.cpp`): os registradores do BAR5, a VBIOS, o IP discovery, o pipe que o firmware acendeu, os
    EDIDs dos monitores, a tabela de modos.
-3. **Respostas** (`src/ndrv.cpp`): modos, timings, estado de conexão, EDID e energia da tela são respondidos a partir do estado
+3. **Respostas** (`src/kext/display/ndrv.cpp`): modos, timings, estado de conexão, EDID e energia da tela são respondidos a partir do estado
    do kext; o código da Apple mantém o lado do IOFramebuffer (cache de modos, console, gerenciamento de energia).
 4. **Telas**: trocas de modo, pipes extras, treinamento de link e repouso vão para o display engine, principalmente por meio dos
-   comandos do microcontrolador de vídeo (DMUB), como o `amdgpu` os faz (`src/modeset.cpp`, `src/pipe2.cpp`,
-   `src/dptrain.cpp`).
-5. **Computação** (`src/compute.cpp`, `src/runtime.cpp`): o PSP carrega o firmware, e então o SMU, os motores gráfico e de
+   comandos do microcontrolador de vídeo (DMUB), como o `amdgpu` os faz (`src/kext/display/modeset.cpp`, `src/kext/display/pipe2/pipe2.cpp`,
+   `src/kext/io/dp/dptrain.cpp`).
+5. **Computação** (`src/kext/compute/compute.cpp`, `src/kext/compute/runtime.cpp`): o PSP carrega o firmware, e então o SMU, os motores gráfico e de
    computação, os motores de cópia e as tabelas de páginas da GPU sobem.
-6. **Metal** (`make PVGPU=1`): por padrão, o kext publica seu próprio acelerador (`src/rdna4accel.cpp`,
-   `src/ioaccel_thunks.S`) e indica ao Metal seu bundle de driver Metal, e o WindowServer e os apps rodam nele, com o
-   fluxo de comandos enviado pelo runtime do kext (`src/n48nkext.cpp`) e os shaders traduzidos de AIR pelo
+6. **Metal** (`make PVGPU=1`): por padrão, o kext publica seu próprio acelerador (`src/kext/accel/rdna4accel.cpp`,
+   `src/kext/accel/ioaccel_thunks.S`) e indica ao Metal seu bundle de driver Metal, e o WindowServer e os apps rodam nele, com o
+   fluxo de comandos enviado pelo runtime do kext (`src/kext/compute/n48nkext.cpp`) e os shaders traduzidos de AIR pelo
    `air2amdgpu`. Com `rdna4-accel=0 rdna4-pvgpu=1`, o kext faz em vez disso o papel de host do `AppleParavirtGPU` da Apple
-   (`src/pvgpu.cpp`), rodando seu fluxo de comandos na placa. De qualquer forma, o scanout das telas é feito pelo
-   display engine da placa (`src/pvscanout.hpp`).
+   (`src/kext/pvgpu/pvgpu.cpp`), rodando seu fluxo de comandos na placa. De qualquer forma, o scanout das telas é feito pelo
+   display engine da placa (`src/kext/pvgpu/pvscanout.hpp`).
 
 O que cada camada encontrou é publicado no registro (`AtomBIOS,*`, `Discovery,*`, `Pipe,*`, `Modes,Count`,
 `VRAM,TotalMB`, ...), visível com `ioreg`.
@@ -492,7 +492,7 @@ sudo rdna4-run sensors                # temperature, power, clocks
 sudo rdna4-run load k.hsaco my_kernel # load a code object, describe a kernel
 ```
 
-Em C, `userspace/rdna4-run/librdna4.h`:
+Em C, `src/gpubundle/include/librdna4.h`:
 
 ```c
 rdna4_t gpu;              rdna4_open(&gpu);

@@ -2,7 +2,7 @@
 #
 # Run Linux's DMUB service on the host (dmubgen.c) and write test/ref/dmub_start_linux.inc: how amdgpu starts the
 # display microcontroller on DCN 4.01 once the PSP has loaded its firmware (the windows' layout for this firmware
-# and the register steps), which test/dmubload-test.cpp holds src/dmubload.cpp against.
+# and the register steps), which test/dmubload-test.cpp holds src/kext/dmub/dmubload.cpp against.
 #
 #   tools/gen/pipegen/dmubgen.sh <linux tree> [firmware] [vbios bytes]
 #

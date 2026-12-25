@@ -1,4 +1,4 @@
-// machsym-test: src/machsym.cpp's lookup checked against nm on real Mach-O files (the KDK's kernel and kexts, a kernel
+// machsym-test: src/kext/common/machsym.cpp's lookup checked against nm on real Mach-O files (the KDK's kernel and kexts, a kernel
 // collection's entries).
 //
 //   nm -gU <file> | machsym-test <file> [<fileset entry id>]     the lines are "<value> <type> <name>"; every name must

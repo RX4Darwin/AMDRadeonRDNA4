@@ -1,5 +1,5 @@
 /* rdna4_host_touched on the card's machine: which uses of a watched host buffer it sees, and that the memory keeps its contents.
- * clang -Iinclude -Iuserspace/rdna4-run test/host-touched-probe.c userspace/rdna4-run/librdna4.c -framework IOKit */
+ * clang -Isrc/kext/include -Isrc/gpubundle/include test/host-touched-probe.c src/gpubundle/lib/librdna4.c -framework IOKit */
 #include "librdna4.h"
 #include <fcntl.h>
 #include <libproc.h>

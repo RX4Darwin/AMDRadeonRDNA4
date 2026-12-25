@@ -8,12 +8,12 @@ cd "$(dirname "$0")/../../.."
 O=Build/e3
 mkdir -p $O
 for g in gfx1030 gfx1201; do
-	clang -target amdgcn-amd-amdhsa -mcpu=$g -x cl -cl-std=CL2.0 -O2 -nogpulib -c src/shaders/vadd.cl -o $O/vadd-$g.o
+	clang -target amdgcn-amd-amdhsa -mcpu=$g -x cl -cl-std=CL2.0 -O2 -nogpulib -c src/kext/shaders/vadd.cl -o $O/vadd-$g.o
 	ld.lld -shared $O/vadd-$g.o -o $O/vadd-$g.hsaco
-	clang -target amdgcn-amd-amdhsa -mcpu=$g -x cl -cl-std=CL2.0 -O2 -nogpulib -S src/shaders/vadd.cl -o $O/vadd-$g.s
+	clang -target amdgcn-amd-amdhsa -mcpu=$g -x cl -cl-std=CL2.0 -O2 -nogpulib -S src/kext/shaders/vadd.cl -o $O/vadd-$g.s
 done
 python3 tools/metal/e3/g10to12.py $O/vadd-gfx1030.hsaco --kernel vadd --src1030 $O/vadd-gfx1030.s --native $O/vadd-gfx1201.s -o $O/vadd-translated.hsaco --keep $O/vadd-translated.s
-g++ -std=c++17 -O1 -Wall -Isrc -o $O/check-codeobj tools/metal/e3/check-codeobj.cpp src/codeobj.cpp
+g++ -std=c++17 -O1 -Wall -Isrc/kext/compute -o $O/check-codeobj tools/metal/e3/check-codeobj.cpp src/kext/compute/codeobj.cpp
 echo; echo "== kernel descriptors: clang's native gfx1201 build vs the translation (the kext's own code-object reader)"
 $O/check-codeobj $O/vadd-gfx1201.hsaco $O/vadd-translated.hsaco vadd
 echo; echo "== gfx1030 (input)"; llvm-objdump -d --mcpu=gfx1030 $O/vadd-gfx1030.hsaco | sed -n '/<vadd>:/,/^$/p' | sed 's/  *\/\/.*//'

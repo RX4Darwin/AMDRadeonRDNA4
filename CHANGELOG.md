@@ -231,7 +231,7 @@ otherwise). The newest version is on top. How versions and branches work is in `
   instead of out of room, and the driver, which unloads its oldest pipelines for the second, gave up. Read from the code, not seen in
   an app.
 - **MLX's half-precision matrix multiplies run up to five times faster on the card.** The translator recognises MLX's own kernels for
-  float16 and bfloat16 by name and arguments and puts ours in their place (`tools/metal/m3/gemmlib.c`): bigger blocks on the matrix
+  float16 and bfloat16 by name and arguments and puts ours in their place (`src/gpubundle/mlx/gemmlib.c`): bigger blocks on the matrix
   units, half the barriers, and the next step fetched while this one is multiplied. A 4096^3 product takes 1.05 ms on an RX 9070 XT,
   130 TFLOP/s, with all of it in the card's memory. Every layout and odd size is checked exactly (`test/gemmlib-probe.c`, 200 products;
   MLX's own, 96 of 96). `RDNA4_AIR2AMDGPU_GEMMLIB=0` (with `RDNA4_SHADER_CACHE=0`) turns it off.
@@ -274,7 +274,7 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Faster matrix multiply in Metal kernels.** The translator turns a kernel's reads of values that a row of 16 threads shared
   through threadgroup memory into lane reads folded into the multiply-add, in waves of 64, when one thread wrote each value and
   a barrier sits between. The LLVM the translator is built with gets a small patch for the folding
-  (`tools/metal/m3/llvm-dpp-combine.patch`). A 16x16-tiled 2048^3 GEMM on the RX 9070 XT, Private buffers: f32 4.2 -> 6.8
+  (`src/gpubundle/helpers/air2amdgpu/llvm-dpp-combine.patch`). A 16x16-tiled 2048^3 GEMM on the RX 9070 XT, Private buffers: f32 4.2 -> 6.8
   TFLOP/s, f16 4.6 -> 6.8 (7.6 for the first second, while the card boosts). `RDNA4_AIR2AMDGPU_ROWSHARE=0` turns it off (with
   `RDNA4_SHADER_CACHE=0`, as the shader cache does not see translator switches).
 - **Half-precision matrix multiplies on the card's matrix units.** Metal's `simdgroup_matrix` multiplies, as MLX's GEMM kernels write
@@ -311,8 +311,14 @@ otherwise). The newest version is on top. How versions and branches work is in `
   6 seconds after it is back: just powered up, that Samsung showed HDR washed out until then.
 - **RDNA4 Gadget in 18 languages.** The app follows the macOS language: English, French, Spanish, Portuguese (Brazil), German,
   Danish, Swedish, Icelandic, Russian, Chinese (Simplified), Japanese, Korean, Korean (DPRK), Polish, Turkish, Arabic,
-  Persian and Hindi (Arabic and Persian right to left), from a string catalog (`userspace/gadget/Localizable.xcstrings`) that
+  Persian and Hindi (Arabic and Persian right to left), from a string catalog (`src/gadget/Localizable.xcstrings`) that
   `make gadget` compiles. The translations are machine-made and not yet read by native speakers; corrections are welcome.
+- **The sources are laid out by what ships.** `src/kext/` is the kext, by subject (display, compute, graphics, video, ...), `src/gpubundle/`
+  the driver bundle (Metal, Vulkan, video, the shader translator, the helpers) and `src/gadget/` the menu bar app; `userspace/`, `include/`,
+  `tools/metal/native/` and `tools/metal/m3/` are gone, and test programs that lived there are in `test/`. `docs/index.md` says where
+  everything is. Nothing in the code changed: every object of the kext is the same as before the move but for version strings, and so are
+  the bundle's programs but for their build time. Branches from before it: git follows the renames in a rebase or a merge; a new file of the
+  kext goes into its directory and into `src/kext/kext.mk`.
 
 ## 0.5.11 (2026-12-24)
 

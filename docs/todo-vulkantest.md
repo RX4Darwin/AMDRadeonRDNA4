@@ -517,7 +517,7 @@ was under that limit. So:
 - the fill "by a compute shader" that `vkprobe` has reported since 2026-10-06 was the command processor's. No
   compute shader of the driver's had run on the card until the third run below. The triangle's vertex and fragment
   shaders had. The places
-  that said otherwise are corrected (`docs/vulkan-port.md` section 9, the README, `userspace/vulkan/README.md`,
+  that said otherwise are corrected (`docs/vulkan-port.md` section 9, the README, `src/gpubundle/vulkan/README.md`,
   `docs/metal-readiness.md`).
 - the `fault` runs made the **command processor** write to and read from unmapped memory, not a shader.
 
@@ -611,7 +611,7 @@ command processor's fill that is not done after its failed copy (fourth run, par
 
 ## The runtime's own graphics clients after a stream that hangs
 
-Written 2026-10-07. The recovery of the section above is now one function (`gfxRingRelease`, `src/runtime.cpp`), and the
+Written 2026-10-07. The recovery of the section above is now one function (`gfxRingRelease`, `src/kext/compute/runtime.cpp`), and the
 runtime's graphics clients (`rdna4-run tri`, `SubmitGfxIb`) use it too. Until now a wait of theirs that ran out shut
 the ring until the next boot, whatever the reason. Now the client's address space gets `CP_VMID_RESET`, and the ring
 is only shut if the client's fence still does not come.
@@ -746,7 +746,7 @@ sudo ./vkprobe ./libvulkan_radeon.dylib show > vkprobe.txt 2>&1
 
 Expected: as before, ending `done: all ok`.
 
-**2. Our own program with a swapchain** (`userspace/vulkan/swapprobe.c`), five seconds. No `show` after the
+**2. Our own program with a swapchain** (`test/vulkan/swapprobe.c`), five seconds. No `show` after the
 library's path: the one optional argument is a number of seconds.
 
 ```bash
@@ -825,5 +825,5 @@ which of the two, the first run's output cannot say, and with the manifest besid
 
 ## After the tests
 
-For what passes, the README's file table, `docs/vulkan-port.md` and `userspace/vulkan/README.md` get the date and what ran.
+For what passes, the README's file table, `docs/vulkan-port.md` and `src/gpubundle/vulkan/README.md` get the date and what ran.
 With the triangle right, step 3, showing a picture, has something to stand on.

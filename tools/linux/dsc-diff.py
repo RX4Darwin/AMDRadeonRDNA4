@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""dsc-diff.py <capture regs-*.txt> [src/pipe2_linux_*.inc]
+"""dsc-diff.py <capture regs-*.txt> [src/kext/display/pipe2/pipe2_linux_*.inc]
 
 Compares a register snapshot taken under Linux (tools/linux/linux-capture.sh --snap-only, the monitor lit by amdgpu)
-with one of our lighting tables (default: the DSC 4K144 one, src/pipe2_linux_p0_dp1_dsc144.inc). The table's writes
+with one of our lighting tables (default: the DSC 4K144 one, src/kext/display/pipe2/pipe2_linux_p0_dp1_dsc144.inc). The table's writes
 are replayed into the value they leave in each register; only the bits the table sets are compared. Also lists the DSC
 engines and timing generators besides pipe 0 that Linux has running (a stream split over two pipes, ODM combine)."""
 import re
@@ -18,7 +18,7 @@ for line in open(sys.argv[1]):
     snap[key] = int(p[4], 16)
     names[key] = p[0]
 
-table = sys.argv[2] if len(sys.argv) > 2 else 'src/pipe2_linux_p0_dp1_dsc144.inc'
+table = sys.argv[2] if len(sys.argv) > 2 else 'src/kext/display/pipe2/pipe2_linux_p0_dp1_dsc144.inc'
 want = {}   # (seg, dword) -> [mask, value, last writer's text]
 for kind, seg, dword, mask, value, text in re.findall(
         r"\{ '([WU])', (\d+), (0x[0-9a-f]+), (0x[0-9a-f]+), (0x[0-9a-f]+), \d+, \"([^\"]*)\"", open(table).read()):

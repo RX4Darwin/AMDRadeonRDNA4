@@ -11,13 +11,13 @@ installer, modelled on how Apple ships its AMD drivers.
 | Component | Built by | Installed to | Installed by |
 |-----------|----------|--------------|--------------|
 | `AMDRadeonRDNA4.kext` | `make kext` | `EFI/OC/Kexts` (OpenCore injects it) | by hand, config.plist `Kernel → Add` |
-| Metal driver `AMDRadeonRDNA4Metal.bundle` (links `librdna4.c` statically, carries its own `air2amdgpu` in `Resources/`) | `tools/metal/native/build.sh` | `/Library/GPUBundles` | `tools/metal/native/install.sh` |
-| Shader translator `air2amdgpu` (root daemon, the paravirtual host's) | `tools/metal/m3/build.sh helper` | `/usr/local/libexec/rdna4-air2amdgpu` + LaunchDaemon | `tools/metal/m3/install-helper.sh` |
-| `rdna4-iop` (sets CoreDisplay up each boot) | `make userspace` | `/usr/local/libexec/rdna4-iop` + `/Library/LaunchDaemons/org.rdna4.iop.plist` | `userspace/rdna4-iop/install.sh` |
-| `rdna4-logd` (each boot's kernel log) | `make userspace` | `/usr/local/libexec/rdna4-logd` + LaunchDaemon | `userspace/rdna4-logd/install.sh` |
+| Metal driver `AMDRadeonRDNA4Metal.bundle` (links `librdna4.c` statically, carries its own `air2amdgpu` in `Resources/`) | `src/gpubundle/build.sh` | `/Library/GPUBundles` | `src/gpubundle/install.sh` |
+| Shader translator `air2amdgpu` (root daemon, the paravirtual host's) | `src/gpubundle/helpers/air2amdgpu/build.sh helper` | `/usr/local/libexec/rdna4-air2amdgpu` + LaunchDaemon | `src/gpubundle/helpers/air2amdgpu/install-helper.sh` |
+| `rdna4-iop` (sets CoreDisplay up each boot) | `make userspace` | `/usr/local/libexec/rdna4-iop` + `/Library/LaunchDaemons/org.rdna4.iop.plist` | `src/gpubundle/helpers/rdna4-iop/install.sh` |
+| `rdna4-logd` (each boot's kernel log) | `make userspace` | `/usr/local/libexec/rdna4-logd` + LaunchDaemon | `src/gpubundle/helpers/rdna4-logd/install.sh` |
 | `rdna4-run` (runtime client, tests, benchmarks; links `librdna4.c` statically) | `make userspace` | wherever the user copies it | none |
 | RADV `libvulkan_radeon.dylib` + ICD JSON | `make mesa` | `Build/.../bin/vulkan/icd.d` | none (`build-app.sh` points apps at it) |
-| MoltenVK environment LaunchAgent | none | `~/Library/LaunchAgents/org.rdna4.moltenvk.plist` | `userspace/moltenvk/install.sh` (per user) |
+| MoltenVK environment LaunchAgent | none | `~/Library/LaunchAgents/org.rdna4.moltenvk.plist` | `src/gpubundle/vulkan/moltenvk/install.sh` (per user) |
 
 Five scripts, three install prefixes, two private copies of `librdna4`, and nothing that checks the pieces belong to the same release.
 
@@ -40,7 +40,7 @@ Apple links against that code.
    `IOGLBundleName` values fail, 2026-11-12). We keep using Apple's GL-on-Metal renderer (`AppleMetalOpenGLRenderer`), named on the
    accelerator, running on our Metal device. (On our own accelerator that is not finished: see `docs/native-metal-spike.md`.)
 3. **The kext stays injected by OpenCore.** As a Lilu plugin it must route IONDRVSupport before the framebuffers start (the 20 ms
-   kext-list poll, `src/plugin.cpp lateNdrvCheck`); loaded from `/Library/Extensions` it would come up in the auxiliary kext collection,
+   kext-list poll, `src/kext/common/plugin.cpp lateNdrvCheck`); loaded from `/Library/Extensions` it would come up in the auxiliary kext collection,
    too late.
 4. **The Metal driver links nothing from `/Library/Frameworks`.** It is loaded into WindowServer and into sandboxed apps, and
    WindowServer's sandbox refuses to map a library there ("file system sandbox blocked mmap()" of the framework's dylib): with the driver
@@ -127,10 +127,10 @@ and reminds the user to remove the kext and its config.plist entry from the EFI.
 ## Migration from today's scripts
 
 1. Framework: build `librdna4` as `AMDRadeonRDNA4.framework`, embedded in the driver bundle (done: `make metal-driver`,
-   `tools/metal/native/build.sh`). `rdna4-run` keeps its own copy, so it runs where the bundle is not installed (Recovery).
+   `src/gpubundle/build.sh`). `rdna4-run` keeps its own copy, so it runs where the bundle is not installed (Recovery).
 2. Paths: daemons and their plists point into the framework; the Metal bundle is renamed `AMDRadeonRDNA4MTLDriver` (done: the
-   accelerator's `MetalPluginName` in `src/rdna4accel.cpp` and `src/accelcensus.cpp` changed with it; the driver runs its
-   `Contents/Helpers/air2amdgpu`; `tools/metal/native/install.sh <bundle>` installs it and removes 0.3's bundle). The postinstall removes the old `/usr/local/libexec/rdna4-*` files and `AMDRadeonRDNA4Metal.bundle`.
+   accelerator's `MetalPluginName` in `src/kext/accel/rdna4accel.cpp` and `src/kext/accel/accelcensus.cpp` changed with it; the driver runs its
+   `Contents/Helpers/air2amdgpu`; `src/gpubundle/install.sh <bundle>` installs it and removes 0.3's bundle). The postinstall removes the old `/usr/local/libexec/rdna4-*` files and `AMDRadeonRDNA4Metal.bundle`.
 3. ABI check in `rdna4_open`, versions in `rdna4-run info`.
 4. `make package`, the distribution file, the uninstaller.
 5. Docs: `INSTALL.md` for users; `docs/install-tahoe.md` keeps the rig-specific history.

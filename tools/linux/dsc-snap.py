@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """dsc-snap.py <output file>
 
-A register snapshot of the display under Linux, for comparing with src/pipe2_linux_p0_dp1_dsc144.inc
+A register snapshot of the display under Linux, for comparing with src/kext/display/pipe2/pipe2_linux_p0_dp1_dsc144.inc
 (tools/linux/dsc-diff.py). Only the 248 registers that table writes (indirect data ports left out), read one at a
 time through amdgpu's debugfs; each value is written to the output and flushed to disk before the next read, so if a
 read hangs the machine the file ends at the register before it. Read-only. Run as root:

@@ -1,8 +1,8 @@
-// jpeg-test: the VideoToolbox plug-in's JPEG front end (tools/metal/native/RDNA4JPEG.cpp) on the host. For each image: whether the
+// jpeg-test: the VideoToolbox plug-in's JPEG front end (src/gpubundle/vcn/jpeg/RDNA4JPEG.cpp) on the host. For each image: whether the
 // card is given it (or why not), its size and sampling; with -o DIR the stream the card is given is written to DIR/<name>, so
 // that a CPU decoder can show it decodes as the original does (test/jpeg-test.sh). Exit 1 if an image expected to parse did not.
 //
-//   c++ -std=c++17 -Itools/metal/native test/jpeg-test.cpp tools/metal/native/RDNA4JPEG.cpp -o jpeg-test
+//   c++ -std=c++17 -Isrc/gpubundle/driver test/jpeg-test.cpp src/gpubundle/vcn/jpeg/RDNA4JPEG.cpp -o jpeg-test
 //   jpeg-test [-o DIR] image.jpg... (a name starting "no-" is expected to be declined)
 #include "RDNA4JPEG.h"
 

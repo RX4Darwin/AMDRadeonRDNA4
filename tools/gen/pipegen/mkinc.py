@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""mkinc.py <dcn_4_1_0_offset.h> <pipegen trace> <linux commit> <trace of each mode> ... > src/pipe2_linux.inc
+"""mkinc.py <dcn_4_1_0_offset.h> <pipegen trace> <linux commit> <trace of each mode> ... > src/kext/display/pipe2/pipe2_linux.inc
 
-Turns pipegen's trace into the table src/pipe2.cpp builds its plan from, and refuses to if a step leaves
+Turns pipegen's trace into the table src/kext/display/pipe2/pipe2.cpp builds its plan from, and refuses to if a step leaves
 the blocks of the pipe being lit:
 
   - every register must be one of that pipe's own (by its name in Linux's register header), or
@@ -85,7 +85,7 @@ if os.environ.get('PIPEGEN_ODM2'):
         SHARED['DSCCLK_DTO_CTRL'] |= 1 << p1
 SOURCE_OUI = bytes([0x00, 0x00, 0x1a])
 # Two things in a DisplayPort trace are not the same on every link or in every mode, and the plan works them
-# out when it runs (src/pipe2.cpp): the first DP_VID_M, 0x8000 x pixel clock / the link's symbol clock, before
+# out when it runs (src/kext/display/pipe2/pipe2.cpp): the first DP_VID_M, 0x8000 x pixel clock / the link's symbol clock, before
 # the hardware measures it ('m'), and the four MSA words of the timing ('M'), which wake sends again.
 symclk = 0 if uhbr else next((int(re.search(r':symclk=(\d+):', p[1]).group(1)) for p in lines
                 if p[0] == 'MARK' and p[1].startswith('dmub:transmitter_control:action=1:')), 0)
@@ -93,9 +93,9 @@ def first_vid_m(pixel_khz):
     return 0x8000 * pixel_khz // symclk
 MSA = [f'DP{dig}_DP_MSA_TIMING_PARAM{i}' for i in range(1, 5)]
 # Link training: from the lane count going to the encoder to the look at the link status afterwards. The plan
-# has one entry for it; src/dptrain.cpp does it when the plan runs. These are the functions Linux writes
-# registers in on the way (src/dpphy.cpp has them).
-# (enc2_fec_set_ready: FEC ready, done by src/dptrain.cpp for a Link::fec)
+# has one entry for it; src/kext/io/dp/dptrain.cpp does it when the plan runs. These are the functions Linux writes
+# registers in on the way (src/kext/io/dp/dpphy.cpp has them).
+# (enc2_fec_set_ready: FEC ready, done by src/kext/io/dp/dptrain.cpp for a Link::fec)
 TRAINING = ('enc1_configure_encoder', 'enc2_fec_set_ready', 'dcn10_link_encoder_set_dp_phy_pattern_training_pattern',
             'set_link_training_complete', 'enable_phy_bypass_mode', 'disable_prbs_mode', 'setup_panel_mode',
             'set_dp_phy_pattern_passthrough_mode', 'dp_wait_for_training_aux_rd_interval',
@@ -128,7 +128,7 @@ require(f'DIG{link}_DIG_BE_EN_CNTL', 1, 0, 'the link encoder is off')
 
 PLACEHOLDER_HI, PLACEHOLDER_LO = 0x0000c3e1, 0x5a3c1e00
 # The AVI infoframe (generic packet 0, nine data words): words 1 to 4 depend on the timing and become 'A'
-# entries, which src/pipe2.cpp computes for the timing the pipe runs. The steps of the last update are repeated
+# entries, which src/kext/display/pipe2/pipe2.cpp computes for the timing the pipe runs. The steps of the last update are repeated
 # as a part of their own, for after a mode switch.
 avi_word, avi_from = 0, None
 requires_late = []      # requirements the trace states further down: they still go before the first write
@@ -319,7 +319,7 @@ def lit_state(path):
             state[key] = (0xffffffff, v) if p[0] == 'W' else (m0 | m, (v0 & ~m) | v)
     return config, state
 
-# Who has the register in a mode switch (src/modeset.cpp runs first, then src/pipe2.cpp's modeSteps):
+# Who has the register in a mode switch (src/kext/display/modeset.cpp runs first, then src/kext/display/pipe2/pipe2.cpp's modeSteps):
 #   M  the mode-set engine programs it, to the value Linux does (test/atomdump.cpp checks that),
 #   S  the engine programs it by rule; Linux's value from DML replaces it for a mode of this table,
 #   D  only this table has it.

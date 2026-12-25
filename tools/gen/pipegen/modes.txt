@@ -4,7 +4,7 @@
 # switched to if its pixel clock is within 25 % of the lit mode's; it then keeps the lit mode's values.
 #
 # These are the timings of the test rig's second monitor (Lenovo G25-10, EDID base block and CTA extension),
-# as src/modes.cpp builds them. One per line: hactive hfront hsync hback  vactive vfront vsync vback  kHz
+# as src/kext/display/modes.cpp builds them. One per line: hactive hfront hsync hback  vactive vfront vsync vback  kHz
 # hsync-positive vsync-positive VIC. DML rejects some (too little vertical blank for its prefetch): run.sh
 # says which, and they stay on the 25 % rule.
 1920 24 32 80  1080 3 5 37  333070 1 0 0   # 1920x1080@143.999

@@ -21,12 +21,12 @@ AppleGFXHDA, which still ships on Tahoe (AppleHDA itself is gone; the rig's onbo
 - The display hardware side, as Linux does it (dc/dce/dce_audio.c, dcn401 stream encoder): `dce_aud_hw_init`, the audio
   DTO (`wall_dto_setup`), `az_configure` (the sink's audio capabilities from the EDID into the Azalia endpoint, which is
   what the HD Audio codec's pin reports as ELD and presence), `az_enable`, then on DP `dp_audio_setup` and
-  `dp_audio_enable` (audio SDPs: ASP, AIP, ATP in DP_SEC_CNTL). The pipegen captures in src/pipe2_linux*.inc hold none of
+  `dp_audio_enable` (audio SDPs: ASP, AIP, ATP in DP_SEC_CNTL). The pipegen captures in src/kext/display/pipe2/pipe2_linux*.inc hold none of
   it (only audio mute writes); a pipegen "audio" scenario could generate it as for the other sequences.
 
 ## Step 0: does AppleGFXHDA take the function?
 
-`sudo sysctl debug.rdna4_hda=1` (src/plugin.cpp, nothing at boot): marks the function `rdna4-hda`, which the
+`sudo sysctl debug.rdna4_hda=1` (src/kext/common/plugin.cpp, nothing at boot): marks the function `rdna4-hda`, which the
 `AMDRadeonRDNA4HDA` personality in Info.plist needs to match, routes `IOPCIDevice::extendedConfigRead16` so the function
 reads 1002:AB28 (Navi 21's audio) as its device ID, and has it matched again. A reboot undoes all of it.
 
@@ -47,7 +47,7 @@ reads 1002:AB28 (Navi 21's audio) as its device ID, and has it matched again. A 
 `tools/gen/pipegen/run.sh lib/linux audio` runs pipegen's "audio" scenario (sequence_audio): on the lit DP stream of
 pipe 0 / DIG0, Linux's dce_aud_hw_init, build_audio_output + the stream encoder's dp_audio_setup + dce_aud_az_configure
 (the sink from the EDID: the Samsung's IDs, name, LPCM 2 channels 32-48 kHz, front left/right), dce_aud_wall_dto_setup
-and dce110_enable_audio_stream (az_enable, ASP/AIP/ATP on). mkaudio.py writes it to src/audio_linux.inc (93 steps); the
+and dce110_enable_audio_stream (az_enable, ASP/AIP/ATP on). mkaudio.py writes it to src/kext/audio/audio_linux.inc (93 steps); the
 recorder models the Azalia index/data pair (rec_indirect) so its read-modify-writes stay updates. The kext replays it
 (`RDNA4Device::enableBootAudio`) when `debug.rdna4_hda=1` is written, before handing the function to AppleGFXHDA.
 

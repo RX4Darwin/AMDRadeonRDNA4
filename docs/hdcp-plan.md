@@ -135,11 +135,11 @@ a system sleep or a mode switch.
 
 ## What is where
 
-- `src/psp.cpp`: `loadTa`, `invokeTa` (`psp_ta_load`, `psp_ta_invoke`).
-- `src/amdfw.cpp`: `parseTa` (`ta_firmware_header_v2_0`).
-- `src/compute.cpp`: `stageHdcp`.
+- `src/kext/amdgpu/psp.cpp`: `loadTa`, `invokeTa` (`psp_ta_load`, `psp_ta_invoke`).
+- `src/kext/amdgpu/amdfw.cpp`: `parseTa` (`ta_firmware_header_v2_0`).
+- `src/kext/compute/compute.cpp`: `stageHdcp`.
 - Linux reference: `lib/linux/drivers/gpu/drm/amd/display/modules/hdcp/`
   (`hdcp_psp.h` has the shared-memory layouts; compile it on the host to
   read offsets rather than counting by hand).
 - The DPCD and DDC transports: `RDNA4Device::dpcdRead`/`dpcdWrite`,
-  `i2cTransfer` (`src/device.cpp`).
+  `i2cTransfer` (`src/kext/display/device.cpp`).

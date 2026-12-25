@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")/.."
 t=$(mktemp -d)
-c++ -std=c++17 -O1 -Itools/metal/native test/jpeg-test.cpp tools/metal/native/RDNA4JPEG.cpp -o "$t/jpeg-test"
+c++ -std=c++17 -O1 -Isrc/gpubundle/driver test/jpeg-test.cpp src/gpubundle/vcn/jpeg/RDNA4JPEG.cpp -o "$t/jpeg-test"
 ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720 -frames:v 1 "$t/src.ppm"
 ffmpeg -loglevel error -f lavfi -i testsrc2=size=333x197 -frames:v 1 "$t/odd.ppm"
 cjpeg -quality 90 -sample 2x2 "$t/src.ppm" > "$t/s420.jpg"

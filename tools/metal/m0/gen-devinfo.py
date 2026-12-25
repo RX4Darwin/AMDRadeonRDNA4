@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate src/pvdevinfo.inc from Apple's kernel driver: the key -> field table of parseDeviceInfo (hub-task-446).
+"""Generate src/kext/pvgpu/pvdevinfo.inc from Apple's kernel driver: the key -> field table of parseDeviceInfo (hub-task-446).
 
 parseDeviceInfo(buffer, count, APVDeviceInfoStruct*) walks `count` pairs {u32 key, u32 value}; a jump table (read from the kext in the collection) maps each key
 0..0x2c to `value -> struct+offset; struct[definedOffset] = 1` (key 0 and 0x2b: ignored). Field and flag NAMES come from the Metal bundle's `_deviceInfo` ivar type

@@ -17,19 +17,19 @@
 #   Build/AMDRadeonRDNA4-<version>-<CONFIG>/bin/     rdna4-run, n48nprobe, cgmodes, the rig's scripts, and with Mesa built
 #                                                   (`make mesa`) libvulkan_radeon.dylib, vkprobe and swapprobe;
 #                                                   `make vkcube` adds Khronos's vkcube and loader
-#   Build/obj/<CONFIG>/                             the kext's objects
+#   Build/obj/kext-<CONFIG>/                        the kext's objects
 #   Build/host/                                     the host tests' programs
 #   Build/vmtest/...                                the same two levels for VMTEST=1
 #   Build/radv-build/                               Mesa (`make mesa`); kept by `make clean`
 #
-# This file and src/kext.mk are written in the part of make's language that GNU
+# This file and src/kext/kext.mk are written in the part of make's language that GNU
 # make (3.81, the one macOS ships, and later) and BSD make (bmake) share: no
 # conditionals, no functions, no pattern rules, no $< or $^ outside suffix
 # rules. A choice is made through a variable's name ($(X_$(CONFIG))) or in the
 # shell; a value only the shell knows (the SDK, the commit) stays a command
 # substitution that the shell runs.
 #
-# AMDRadeonRDNA4 is a Lilu plugin (see src/plugin.cpp): Lilu's plugin_start.cpp is
+# AMDRadeonRDNA4 is a Lilu plugin (see src/kext/common/plugin.cpp): Lilu's plugin_start.cpp is
 # compiled in, Lilu symbols are left undefined in the -kext bundle and
 # resolved by the kernel loader through OSBundleLibraries (as.vit9696.Lilu).
 # Install it with OpenCore (Kernel -> Add, after Lilu.kext).
@@ -49,7 +49,7 @@ CONFIG       ?= RELEASE
 # skipped there because the device has no BAR5.
 VMTEST       ?= 0
 
-# PVGPU: the paravirtual GPU (src/pvgpu.cpp; docs/m0-pvgpu.md) and what the native accelerator shares with it (src/pvhooks.cpp,
+# PVGPU: the paravirtual GPU (src/kext/pvgpu/pvgpu.cpp; docs/m0-pvgpu.md) and what the native accelerator shares with it (src/kext/pvgpu/pvhooks.cpp,
 # the translator helper's slot, the heads as displays) are built in; each only runs when its boot-arg says so (rdna4-pvgpu=1,
 # rdna4-accel=4), off otherwise. PVGPU=0 leaves them out. It was the default until 2026-11-21: on Tahoe, with the paravirtual code
 # merely in the kext, Restart and Shut Down from the Apple menu once froze the machine (2026-10-14, cause inside macOS unknown);
@@ -66,7 +66,7 @@ BUILD        = Build
 OUT_0        = $(BUILD)
 OUT_1        = $(BUILD)/vmtest
 OUT          = $(OUT_$(VMTEST))
-OBJDIR       = $(OUT)/obj/$(CONFIG)
+OBJDIR       = $(OUT)/obj/kext-$(CONFIG)
 # The way back from the object directory to this one.
 UP_0         = ../../..
 UP_1         = ../../../..
@@ -82,9 +82,9 @@ LILU         = lib/Lilu/Lilu
 LILU_SHIM    = $(BUILD)/liluhdr
 LILU_STAMP   = $(LILU_SHIM)/.stamp
 
-# AMD firmware for the compute bring-up (src/compute.cpp, stage 2+): the
+# AMD firmware for the compute bring-up (src/kext/compute/compute.cpp, stage 2+): the
 # linux-firmware blobs in lib/linux-firmware/amdgpu/ (tools/build/fetch-firmware.sh).
-# There is one set a chip (src/fwset.hpp), and the display microcontroller's
+# There is one set a chip (src/kext/amdgpu/fwset.hpp), and the display microcontroller's
 # and video engine's firmware, which both chips take. A set is embedded when all of it and the
 # display firmware are present; with no set the kext builds without firmware
 # and those stages report it.
@@ -105,16 +105,21 @@ FW_NAVI44    = $(FW_DIR)/psp_14_0_2_sos.bin $(FW_DIR)/psp_14_0_2_ta.bin $(FW_DIR
 # vendor's and not in the repository (firmware/README.md): without it `make test` leaves the ROM checks out.
 ROM          ?= firmware/Sapphire.RX9070XT.16384.241213.rom
 
+# KEXT_INC: the kext's headers, for the programs and host tests that share them.
+K            = src/kext
+include src/kext/dirs.mk
+
 CONFIG_NOTE_RELEASE =
 CONFIG_NOTE_DEBUG   = , DEBUG
 
 # --- user space (macOS, for the test machine) ----------------------------------
 USER_FLAGS   = -arch $(ARCH) -target $(ARCH)-apple-macos$(DEPLOY) -isysroot $(SDK) \
-               -mmacosx-version-min=$(DEPLOY) -std=c11 -O2 -Wall -Iinclude -Isrc
+               -mmacosx-version-min=$(DEPLOY) -std=c11 -O2 -Wall $(KEXT_INC) -Isrc/gpubundle/include
 OBJC_FLAGS   = -arch $(ARCH) -target $(ARCH)-apple-macos$(DEPLOY) -isysroot $(SDK) \
                -mmacosx-version-min=$(DEPLOY) -std=gnu11 -O1 -Wall
-RUN          = userspace/rdna4-run
-VULKAN       = userspace/vulkan
+RUN          = src/gpubundle/helpers/rdna4-run
+VULKAN       = src/gpubundle/vulkan
+VKTEST       = test/vulkan
 CENSUS       = tools/metal/accelcensus
 
 .PHONY: all kext tools userspace metal-driver gadget package n48nprobe mesa metal-helper vulkan-products vkcube census-tool census-stub census-pathlog \
@@ -132,7 +137,7 @@ product-dir:
 	@echo $(PRODUCT_DIR)
 
 # --- the kext ----------------------------------------------------------------
-# The objects are built by src/kext.mk, run in the object directory. Two small headers are made there first, each
+# The objects are built by src/kext/kext.mk, run in the object directory. Two small headers are made there first, each
 # rewritten only when its content changes, so that only what includes it is compiled again: buildrev.h (the version
 # and the commit) and fwconfig.h (whether the firmware is there, and which; and PVGPU). The objects that follow a header are
 # removed with it: a change within the second of the last build would otherwise go unseen (make compares whole
@@ -153,11 +158,11 @@ kext: check-config $(LILU_STAMP)
 	cmp -s $(OBJDIR)/fwconfig.h.new $(OBJDIR)/fwconfig.h || { cp $(OBJDIR)/fwconfig.h.new $(OBJDIR)/fwconfig.h; \
 		rm -f $(OBJDIR)/*.o; }; \
 	rm -f $(OBJDIR)/fwconfig.h.new
-	@(cd $(OBJDIR) && $(MAKE) -f $(UP_$(VMTEST))/src/kext.mk ROOT=$(UP_$(VMTEST)) SDK="$(SDK)" CXX="$(CXX)" CC="$(CC)" \
+	@(cd $(OBJDIR) && $(MAKE) -f $(UP_$(VMTEST))/src/kext/kext.mk ROOT=$(UP_$(VMTEST)) SDK="$(SDK)" CXX="$(CXX)" CC="$(CC)" \
 		PRODUCT=$(PRODUCT) VERSION=$(VERSION) ARCH=$(ARCH) DEPLOY=$(DEPLOY) CONFIG=$(CONFIG) VMTEST=$(VMTEST) PVGPU=$(PVGPU) \
 		LILU_SHIM=$(UP_$(VMTEST))/$(LILU_SHIM))
 	@cp $(OBJDIR)/$(PRODUCT) $(KEXT)/Contents/MacOS/$(PRODUCT)
-	@sed 's/@VERSION@/$(VERSION)/' Info.plist > $(KEXT)/Contents/Info.plist
+	@sed 's/@VERSION@/$(VERSION)/' $(K)/Info.plist > $(KEXT)/Contents/Info.plist
 	@# The licences of what the binary contains; AMD's firmware license only with its firmware.
 	@rm -rf $(KEXT)/Contents/Resources; \
 	sh tools/package/licenses.sh kext $(KEXT)/Contents/Resources; \
@@ -178,19 +183,19 @@ $(LILU_STAMP): $(LILU)/../hde/hde32.h $(LILU)/../hde/hde64.h
 tools: $(BIN)/rdna4-run $(BIN)/n48nprobe $(BIN)/cgmodes $(BIN)/diagnostic-log.sh $(BIN)/boot-history.sh $(BIN)/freeze-watch.sh vulkan-products
 
 # The compute runtime's client. Linked by the C++ driver: it is the one pointed at ld64 (tools/build/build-osxcross.sh).
-$(BIN)/rdna4-run: $(RUN)/rdna4-run.c $(RUN)/librdna4.c $(RUN)/librdna4.h $(RUN)/pm4build.h $(RUN)/gfx12tri.h $(RUN)/gfx12tricol.h $(RUN)/gfx12trirun.h src/gfx12_draw.h src/gfx12_draw_col.h src/ngg_kernel.h src/psred_kernel.h src/nggcol_kernel.h src/pscol_kernel.h include/rdna4compute.h src/vadd_codeobj.h src/bench_codeobj.h
+$(BIN)/rdna4-run: $(RUN)/rdna4-run.c src/gpubundle/lib/librdna4.c src/gpubundle/include/librdna4.h src/kext/gfx/pm4build.h src/kext/gfx/gfx12tri.h src/kext/gfx/gfx12tricol.h src/kext/gfx/gfx12trirun.h src/kext/gfx/gfx12_draw.h src/kext/gfx/gfx12_draw_col.h src/kext/shaders/ngg_kernel.h src/kext/shaders/psred_kernel.h src/kext/shaders/nggcol_kernel.h src/kext/shaders/pscol_kernel.h src/kext/include/rdna4compute.h src/kext/shaders/vadd_codeobj.h src/kext/shaders/bench_codeobj.h
 	@mkdir -p $(BIN)
-	$(CXX) -x c $(USER_FLAGS) $(RUN)/rdna4-run.c $(RUN)/librdna4.c \
+	$(CXX) -x c $(USER_FLAGS) $(RUN)/rdna4-run.c src/gpubundle/lib/librdna4.c \
 		-framework IOKit -framework CoreFoundation -weak_framework Accelerate -o $@
 
-# The kext's log of each boot into /var/log/rdna4 (userspace/rdna4-logd/install.sh).
-LOGD         = userspace/rdna4-logd
+# The kext's log of each boot into /var/log/rdna4 (src/gpubundle/helpers/rdna4-logd/install.sh).
+LOGD         = src/gpubundle/helpers/rdna4-logd
 $(BIN)/rdna4-logd: $(LOGD)/rdna4-logd.c
 	@mkdir -p $(BIN)
 	$(CXX) -x c $(USER_FLAGS) $(LOGD)/rdna4-logd.c -o $@
 
-# CoreDisplay's IOPresentment switched for the boot (userspace/rdna4-iop/install.sh).
-IOP          = userspace/rdna4-iop
+# CoreDisplay's IOPresentment switched for the boot (src/gpubundle/helpers/rdna4-iop/install.sh).
+IOP          = src/gpubundle/helpers/rdna4-iop
 $(BIN)/rdna4-iop: $(IOP)/rdna4-iop.c
 	@mkdir -p $(BIN)
 	$(CXX) -x c $(USER_FLAGS) $(IOP)/rdna4-iop.c -framework CoreFoundation -o $@
@@ -198,9 +203,9 @@ $(BIN)/rdna4-iop: $(IOP)/rdna4-iop.c
 userspace: $(BIN)/rdna4-run $(BIN)/rdna4-logd $(BIN)/rdna4-iop
 
 # The card test of the Vulkan interface's memory half (docs/vulkan-port.md): runs on the test machine, as root.
-$(BIN)/n48nprobe: $(VULKAN)/n48nprobe.c $(VULKAN)/navi48_native_abi.h include/rdna4vulkan.h
+$(BIN)/n48nprobe: $(VKTEST)/n48nprobe.c src/kext/include/navi48_native_abi.h src/kext/include/rdna4vulkan.h
 	@mkdir -p $(BIN)
-	$(CXX) -x c $(USER_FLAGS) -I$(VULKAN) $(VULKAN)/n48nprobe.c -framework IOKit -framework CoreFoundation -o $@
+	$(CXX) -x c $(USER_FLAGS) $(VKTEST)/n48nprobe.c -framework IOKit -framework CoreFoundation -o $@
 
 n48nprobe: $(BIN)/n48nprobe
 
@@ -225,7 +230,7 @@ $(BIN)/freeze-watch.sh: tools/rig/freeze-watch.sh
 	cp tools/rig/freeze-watch.sh $@
 
 # The Vulkan driver and its test programs for the card tests (docs/todo-vulkantest.md): Mesa with the patches of
-# userspace/vulkan/mesa-patches on the lib/Mesa submodule (fetched the first time, about 150 MB), copied, patched and built in
+# src/gpubundle/vulkan/mesa-patches on the lib/Mesa submodule (fetched the first time, about 150 MB), copied, patched and built in
 # $(BUILD)/radv-build by `make mesa`.
 # `make clean` keeps that tree. Once it is built, every `make` puts the library, vkprobe, swapprobe and coopprobe (built against
 # Mesa's headers) beside the other programs, for whichever configuration is being made.
@@ -247,25 +252,25 @@ vulkan-products:
 	al=$(RADV_DIR)/build/src/vulkan/anti-lag-layer/libVkLayer_MESA_anti_lag.dylib; \
 	[ ! -f $$al ] || cmp -s $$al $(BIN)/libVkLayer_MESA_anti_lag.dylib || { echo "cp $$al $(BIN)/"; cp $$al $(BIN)/; }; \
 	for p in vkprobe swapprobe coopprobe; do \
-		if [ ! -f $(BIN)/$$p ] || [ $(VULKAN)/$$p.c -nt $(BIN)/$$p ]; then \
-			echo "$(CXX) -x c ... $(VULKAN)/$$p.c -o $(BIN)/$$p"; \
-			$(CXX) -x c $(USER_FLAGS) -I$(RADV_DIR)/mesa/include -I$(VULKAN) $(VULKAN)/$$p.c -o $(BIN)/$$p || exit 1; \
+		if [ ! -f $(BIN)/$$p ] || [ $(VKTEST)/$$p.c -nt $(BIN)/$$p ]; then \
+			echo "$(CXX) -x c ... $(VKTEST)/$$p.c -o $(BIN)/$$p"; \
+			$(CXX) -x c $(USER_FLAGS) -I$(RADV_DIR)/mesa/include $(VKTEST)/$$p.c -o $(BIN)/$$p || exit 1; \
 		fi; \
 	done; \
-	if [ ! -f $(BIN)/winprobe ] || [ $(VULKAN)/winprobe.m -nt $(BIN)/winprobe ]; then \
-		echo "$(CXX) -x objective-c ... $(VULKAN)/winprobe.m -o $(BIN)/winprobe"; \
-		$(CXX) -x objective-c $(USER_FLAGS) -fno-objc-arc -I$(RADV_DIR)/mesa/include -I$(VULKAN) $(VULKAN)/winprobe.m -o $(BIN)/winprobe \
+	if [ ! -f $(BIN)/winprobe ] || [ $(VKTEST)/winprobe.m -nt $(BIN)/winprobe ]; then \
+		echo "$(CXX) -x objective-c ... $(VKTEST)/winprobe.m -o $(BIN)/winprobe"; \
+		$(CXX) -x objective-c $(USER_FLAGS) -fno-objc-arc -I$(RADV_DIR)/mesa/include $(VKTEST)/winprobe.m -o $(BIN)/winprobe \
 			-framework Cocoa -framework QuartzCore || exit 1; \
 	fi
 
-# The menu bar app (userspace/gadget): the card's readings, the driver's versions, updates and removal, its settings.
+# The menu bar app (src/gadget): the card's readings, the driver's versions, updates and removal, its settings.
 gadget:
-	sh userspace/gadget/build.sh "$(PRODUCT_DIR)" $(VERSION)
+	sh src/gadget/build.sh "$(PRODUCT_DIR)" $(VERSION)
 
-# The Metal driver bundle with the driver's whole user space in it (tools/metal/native/build.sh; docs/packaging-plan.md): librdna4 and
+# The Metal driver bundle with the driver's whole user space in it (src/gpubundle/build.sh; docs/packaging-plan.md): librdna4 and
 # RADV in Contents/Frameworks, the translator and the programs in Contents/Helpers.
 metal-driver:
-	sh tools/metal/native/build.sh
+	sh src/gpubundle/build.sh
 
 # One installer for the driver bundle and its daemons (tools/package/package.sh): AMDRadeonRDNA4-<version>.pkg in the product dir. Needs
 # the translator (make metal-helper) and RADV (make mesa) built first; the kext is not in it.
@@ -274,13 +279,13 @@ package: metal-driver gadget
 
 # The Metal kernel translator's run-time helper for the rig (M3, docs/m1-stream.md s.5b); builds LLVM for x86_64 the first time.
 metal-helper:
-	tools/metal/m3/build.sh helper
+	src/gpubundle/helpers/air2amdgpu/build.sh helper
 
 # A Vulkan application that is not ours: Khronos's vkcube with their loader and the manifest that tells the loader
-# where the driver of `make mesa` is (bin/vulkan/icd.d/), beside that driver in bin/ (userspace/vulkan/build-app.sh; fetches about 65 MB
+# where the driver of `make mesa` is (bin/vulkan/icd.d/), beside that driver in bin/ (test/vulkan/build-app.sh; fetches about 65 MB
 # into $(BUILD)/vk-app the first time; needs cmake). docs/todo-vulkantest.md has the commands.
 vkcube: mesa
-	$(VULKAN)/build-app.sh $(BUILD)/vk-app $(RADV_BUILT) $(BIN)
+	$(VKTEST)/build-app.sh $(BUILD)/vk-app $(RADV_BUILT) $(BIN)
 	@echo "Built $(BIN)/vkcube with libvulkan.dylib and vulkan/icd.d/radeon_icd.json beside it, and $(BIN)/vkcube.app"
 
 # E1 trigger (docs/metal-spike.md): Objective-C, runs in Recovery next to rdna4-run.
@@ -312,86 +317,86 @@ census-pathlog: $(BIN)/libpathlog.dylib
 # atomdump compiles the kext's own parsers and engines for the host and runs them against the card's ROM dump and
 # against stand-ins for the hardware: the logic is verified without a GPU.
 ATOMDUMP     = $(HOST)/atomdump
-$(ATOMDUMP): test/atomdump.cpp src/atombios.cpp src/atombios.hpp src/ipdiscovery.cpp src/ipdiscovery.hpp src/edid.cpp src/edid.hpp src/otgtiming.cpp src/otgtiming.hpp src/modes.cpp src/modes.hpp src/dmub.hpp src/pipe.cpp src/pipe.hpp src/ndrv.cpp src/ndrv.hpp src/modeset.cpp src/modeset.hpp src/drr.cpp src/drr.hpp src/drr_linux.inc src/dsc.cpp src/dsc.hpp src/pipe2.cpp src/pipe2.hpp src/pipe2_linux.inc src/pipe2_linux_hpd4.inc src/pipe2_linux_dp1.inc src/pipe2_linux_dp2.inc src/pipe2_linux_p0_dp21_144_10.inc src/pipe2_linux_p01_dp21_240_dsc.inc test/ref/dp_retime_linux.inc src/dptrain.cpp src/dptrain.hpp src/dpphy.cpp src/dpphy.hpp src/hpo.cpp src/hpo.hpp test/ref/dp_train_linux.inc src/dcninit.cpp src/dcninit.hpp src/dcn_init_linux.inc test/ref/legacy-vmtable-ref.inc src/amdfw.cpp src/amdfw.hpp src/psp.cpp src/psp.hpp src/hdcpta.hpp lib/linux/drivers/gpu/drm/amd/display/modules/hdcp/hdcp_psp.h src/sdma.cpp src/sdma.hpp src/pm4.cpp src/pm4.hpp src/codeobj.cpp src/codeobj.hpp src/vadd_codeobj.h src/bench_codeobj.h src/gfxregs.hpp src/linuxref.hpp src/gpuheap.cpp src/gpuheap.hpp src/hostrefusals.hpp src/flip.hpp src/hdr.hpp src/audio.cpp src/audio.hpp src/audio_linux.inc include/rdna4compute.h src/ihdecode.cpp src/ih.hpp src/gpuvm.cpp src/vmtree.cpp src/vmtree.hpp src/n48n.cpp src/n48n.hpp test/n48n-host/hostbackend.hpp $(VULKAN)/navi48_native_abi.h src/gpuvm.hpp src/vmid.cpp src/vmid.hpp src/ptpages.cpp src/ptpages.hpp src/gpuvmtable.cpp src/gpuvmtable.hpp
+$(ATOMDUMP): test/atomdump.cpp src/kext/atombios/atombios.cpp src/kext/atombios/atombios.hpp src/kext/amdgpu/ipdiscovery.cpp src/kext/amdgpu/ipdiscovery.hpp src/kext/display/edid.cpp src/kext/display/edid.hpp src/kext/display/otgtiming.cpp src/kext/display/otgtiming.hpp src/kext/display/modes.cpp src/kext/display/modes.hpp src/kext/dmub/dmub.hpp src/kext/display/pipe.cpp src/kext/display/pipe.hpp src/kext/display/ndrv.cpp src/kext/display/ndrv.hpp src/kext/display/modeset.cpp src/kext/display/modeset.hpp src/kext/display/drr.cpp src/kext/display/drr.hpp src/kext/display/drr_linux.inc src/kext/display/dsc.cpp src/kext/display/dsc.hpp src/kext/display/pipe2/pipe2.cpp src/kext/display/pipe2/pipe2.hpp src/kext/display/pipe2/pipe2_linux.inc src/kext/display/pipe2/pipe2_linux_hpd4.inc src/kext/display/pipe2/pipe2_linux_dp1.inc src/kext/display/pipe2/pipe2_linux_dp2.inc src/kext/display/pipe2/pipe2_linux_p0_dp21_144_10.inc src/kext/display/pipe2/pipe2_linux_p01_dp21_240_dsc.inc test/ref/dp_retime_linux.inc src/kext/io/dp/dptrain.cpp src/kext/io/dp/dptrain.hpp src/kext/io/dp/dpphy.cpp src/kext/io/dp/dpphy.hpp src/kext/io/dp/hpo.cpp src/kext/io/dp/hpo.hpp test/ref/dp_train_linux.inc src/kext/display/dcninit.cpp src/kext/display/dcninit.hpp src/kext/display/dcn_init_linux.inc test/ref/legacy-vmtable-ref.inc src/kext/amdgpu/amdfw.cpp src/kext/amdgpu/amdfw.hpp src/kext/amdgpu/psp.cpp src/kext/amdgpu/psp.hpp src/kext/amdgpu/hdcpta.hpp lib/linux/drivers/gpu/drm/amd/display/modules/hdcp/hdcp_psp.h src/kext/amdgpu/sdma.cpp src/kext/amdgpu/sdma.hpp src/kext/gfx/pm4.cpp src/kext/gfx/pm4.hpp src/kext/compute/codeobj.cpp src/kext/compute/codeobj.hpp src/kext/shaders/vadd_codeobj.h src/kext/shaders/bench_codeobj.h src/kext/amdgpu/gfxregs.hpp src/kext/amdgpu/linuxref.hpp src/kext/gpuvm/gpuheap.cpp src/kext/gpuvm/gpuheap.hpp src/kext/compute/hostrefusals.hpp src/kext/display/flip.hpp src/kext/display/hdr.hpp src/kext/audio/audio.cpp src/kext/audio/audio.hpp src/kext/audio/audio_linux.inc src/kext/include/rdna4compute.h src/kext/amdgpu/ihdecode.cpp src/kext/amdgpu/ih.hpp src/kext/gpuvm/gpuvm.cpp src/kext/gpuvm/vmtree.cpp src/kext/gpuvm/vmtree.hpp src/kext/compute/n48n.cpp src/kext/compute/n48n.hpp test/n48n-host/hostbackend.hpp src/kext/include/navi48_native_abi.h src/kext/gpuvm/gpuvm.hpp src/kext/gpuvm/vmid.cpp src/kext/gpuvm/vmid.hpp src/kext/gpuvm/ptpages.cpp src/kext/gpuvm/ptpages.hpp src/kext/gpuvm/gpuvmtable.cpp src/kext/gpuvm/gpuvmtable.hpp
 	@mkdir -p $(HOST)
-	$(CXX) -std=c++17 -Wall -O2 -Iinclude -Itest -o $@ test/atomdump.cpp src/atombios.cpp src/ipdiscovery.cpp src/edid.cpp src/otgtiming.cpp src/modes.cpp src/pipe.cpp src/ndrv.cpp src/modeset.cpp src/drr.cpp src/dsc.cpp src/pipe2.cpp src/dptrain.cpp src/dpphy.cpp src/hpo.cpp src/dcninit.cpp src/amdfw.cpp src/psp.cpp src/sdma.cpp src/ihdecode.cpp src/pm4.cpp src/codeobj.cpp src/gpuheap.cpp src/audio.cpp src/gpuvm.cpp src/vmtree.cpp src/n48n.cpp src/vmid.cpp src/ptpages.cpp src/gpuvmtable.cpp
+	$(CXX) -std=c++17 -Wall -O2 $(KEXT_INC) -Itest -o $@ test/atomdump.cpp src/kext/atombios/atombios.cpp src/kext/amdgpu/ipdiscovery.cpp src/kext/display/edid.cpp src/kext/display/otgtiming.cpp src/kext/display/modes.cpp src/kext/display/pipe.cpp src/kext/display/ndrv.cpp src/kext/display/modeset.cpp src/kext/display/drr.cpp src/kext/display/dsc.cpp src/kext/display/pipe2/pipe2.cpp src/kext/io/dp/dptrain.cpp src/kext/io/dp/dpphy.cpp src/kext/io/dp/hpo.cpp src/kext/display/dcninit.cpp src/kext/amdgpu/amdfw.cpp src/kext/amdgpu/psp.cpp src/kext/amdgpu/sdma.cpp src/kext/amdgpu/ihdecode.cpp src/kext/gfx/pm4.cpp src/kext/compute/codeobj.cpp src/kext/gpuvm/gpuheap.cpp src/kext/audio/audio.cpp src/kext/gpuvm/gpuvm.cpp src/kext/gpuvm/vmtree.cpp src/kext/compute/n48n.cpp src/kext/gpuvm/vmid.cpp src/kext/gpuvm/ptpages.cpp src/kext/gpuvm/gpuvmtable.cpp
 
 atomdump: $(ATOMDUMP)
 
 PVSTREAM_TEST = $(HOST)/pvstream-test
 PVDRAW_TEST   = $(HOST)/pvdraw-test
-$(PVDRAW_TEST): test/pvdraw-test.cpp src/pvdraw.hpp
+$(PVDRAW_TEST): test/pvdraw-test.cpp src/kext/pvgpu/pvdraw.hpp
 	@mkdir -p $(HOST)
-	$(CXX) -std=c++17 -Wall -O1 -o $@ test/pvdraw-test.cpp
+	$(CXX) -std=c++17 -Wall -O1 $(KEXT_INC) -o $@ test/pvdraw-test.cpp
 FSR1_TEST     = $(HOST)/fsr1-test
-$(FSR1_TEST): test/fsr1-test.c src/shaders/fsr1.cl
+$(FSR1_TEST): test/fsr1-test.c src/kext/shaders/fsr1.cl
 	@mkdir -p $(HOST)
 	$(CC) -std=c11 -Wall -O1 -o $@ test/fsr1-test.c
 DMUBLOAD_TEST = $(HOST)/dmubload-test
-$(DMUBLOAD_TEST): test/dmubload-test.cpp src/dmubload.cpp src/dmubload.hpp test/ref/dmub_start_linux.inc
+$(DMUBLOAD_TEST): test/dmubload-test.cpp src/kext/dmub/dmubload.cpp src/kext/dmub/dmubload.hpp test/ref/dmub_start_linux.inc
 	@mkdir -p $(HOST)
-	$(CXX) -std=c++17 -Wall -O1 -o $@ test/dmubload-test.cpp src/dmubload.cpp
+	$(CXX) -std=c++17 -Wall -O1 $(KEXT_INC) -o $@ test/dmubload-test.cpp src/kext/dmub/dmubload.cpp
 DSC_TEST      = $(HOST)/dsc-test
 H264VA_TEST   = $(HOST)/h264va-test
-$(H264VA_TEST): test/h264va-test.cpp tools/metal/native/RDNA4VASlices.h
+$(H264VA_TEST): test/h264va-test.cpp src/gpubundle/vcn/avc/RDNA4VASlices.h
 	@mkdir -p $(HOST)
-	$(CXX) -std=c++17 -Wall -Wextra -Werror -O1 -Itools/metal/native -o $@ test/h264va-test.cpp
-$(HOST)/pagewalk-test: test/pagewalk-test.cpp src/pagewalk.hpp
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -O1 -Isrc/gpubundle/vcn/avc -o $@ test/h264va-test.cpp
+$(HOST)/pagewalk-test: test/pagewalk-test.cpp src/kext/gpuvm/pagewalk.hpp
 	@mkdir -p $(HOST)
-	$(CXX) -std=c++17 -Wall -Wextra -Werror -O1 -o $@ test/pagewalk-test.cpp
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -O1 $(KEXT_INC) -o $@ test/pagewalk-test.cpp
 XR_TEST       = $(HOST)/xr-test
-$(XR_TEST): test/xr-test.cpp tools/metal/native/RDNA4XR.h
+$(XR_TEST): test/xr-test.cpp src/gpubundle/driver/RDNA4XR.h
 	@mkdir -p $(HOST)
-	$(CXX) -std=c++17 -Wall -Wextra -Werror -O1 -Itools/metal/native -o $@ test/xr-test.cpp
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -O1 -Isrc/gpubundle/driver -o $@ test/xr-test.cpp
 PCIBAR_TEST   = $(HOST)/pcibar-test
-$(PCIBAR_TEST): test/pcibar-test.cpp src/pcibar.hpp
+$(PCIBAR_TEST): test/pcibar-test.cpp src/kext/common/pcibar.hpp
 	@mkdir -p $(HOST)
-	$(CXX) -std=c++17 -Wall -Wextra -Werror -O1 -Isrc -o $@ test/pcibar-test.cpp
-$(DSC_TEST): test/dsc-test.cpp src/dsc.cpp src/dsc.hpp src/amdgpu/dsc_qp444.h src/dptrain.cpp src/dptrain.hpp test/ref/dsc_linux.inc test/ref/dsc_regs_linux.inc
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -O1 $(KEXT_INC) -o $@ test/pcibar-test.cpp
+$(DSC_TEST): test/dsc-test.cpp src/kext/display/dsc.cpp src/kext/display/dsc.hpp src/kext/amdgpu/dsc_qp444.h src/kext/io/dp/dptrain.cpp src/kext/io/dp/dptrain.hpp test/ref/dsc_linux.inc test/ref/dsc_regs_linux.inc
 	@mkdir -p $(HOST)
-	$(CXX) -std=c++17 -Wall -O1 -o $@ test/dsc-test.cpp src/dsc.cpp src/dptrain.cpp
-$(PVSTREAM_TEST): test/pvstream-test.cpp src/pvstream.cpp src/pvstream.hpp src/pvopcodes.inc src/pvdevinfo.inc
+	$(CXX) -std=c++17 -Wall -O1 $(KEXT_INC) -o $@ test/dsc-test.cpp src/kext/display/dsc.cpp src/kext/io/dp/dptrain.cpp
+$(PVSTREAM_TEST): test/pvstream-test.cpp src/kext/pvgpu/pvstream.cpp src/kext/pvgpu/pvstream.hpp src/kext/pvgpu/pvopcodes.inc src/kext/pvgpu/pvdevinfo.inc
 	@mkdir -p $(HOST)
-	$(CXX) -std=c++17 -Wall -O1 -o $@ test/pvstream-test.cpp src/pvstream.cpp
+	$(CXX) -std=c++17 -Wall -O1 $(KEXT_INC) -o $@ test/pvstream-test.cpp src/kext/pvgpu/pvstream.cpp
 
 # What rdna4-run records for its triangles, and the ring packets the kernel wraps around a client's graphics work.
-TRI_HDRS     = $(RUN)/gfx12tri.h $(RUN)/gfx12tricol.h $(RUN)/gfx12trirun.h $(RUN)/pm4build.h src/gfx12_draw.h src/gfx12_draw_col.h src/ngg_kernel.h src/psred_kernel.h src/nggcol_kernel.h src/pscol_kernel.h
+TRI_HDRS     = src/kext/gfx/gfx12tri.h src/kext/gfx/gfx12tricol.h src/kext/gfx/gfx12trirun.h src/kext/gfx/pm4build.h src/kext/gfx/gfx12_draw.h src/kext/gfx/gfx12_draw_col.h src/kext/shaders/ngg_kernel.h src/kext/shaders/psred_kernel.h src/kext/shaders/nggcol_kernel.h src/kext/shaders/pscol_kernel.h
 $(HOST)/test-gfx12tri: test/test-gfx12tri.c $(TRI_HDRS)
 	@mkdir -p $(HOST)
-	$(CC) -std=c11 -Wall -Wextra -pedantic -I$(RUN) -Isrc test/test-gfx12tri.c -o $@
+	$(CC) -std=c11 -Wall -Wextra -pedantic $(KEXT_INC) test/test-gfx12tri.c -o $@
 
 $(HOST)/test-gfx12tricol: test/test-gfx12tricol.c $(TRI_HDRS)
 	@mkdir -p $(HOST)
-	$(CC) -std=c11 -Wall -Wextra -pedantic -I$(RUN) -Isrc test/test-gfx12tricol.c -lm -o $@
+	$(CC) -std=c11 -Wall -Wextra -pedantic $(KEXT_INC) test/test-gfx12tricol.c -lm -o $@
 
-$(HOST)/test-w12k-pm4: test/test-w12k-pm4.cpp src/pm4.cpp src/pm4.hpp
+$(HOST)/test-w12k-pm4: test/test-w12k-pm4.cpp src/kext/gfx/pm4.cpp src/kext/gfx/pm4.hpp
 	@mkdir -p $(HOST)
-	$(CXX) -std=c++17 -Wall -Wextra -Isrc test/test-w12k-pm4.cpp src/pm4.cpp -o $@
+	$(CXX) -std=c++17 -Wall -Wextra $(KEXT_INC) test/test-w12k-pm4.cpp src/kext/gfx/pm4.cpp -o $@
 
-$(HOST)/test-clientwork: test/test-clientwork.cpp src/clientwork.hpp
+$(HOST)/test-clientwork: test/test-clientwork.cpp src/kext/compute/clientwork.hpp
 	@mkdir -p $(HOST)
-	$(CXX) -std=c++17 -Wall -Wextra -Werror -Isrc test/test-clientwork.cpp -o $@
+	$(CXX) -std=c++17 -Wall -Wextra -Werror $(KEXT_INC) test/test-clientwork.cpp -o $@
 
-$(HOST)/test-gputimeline: test/test-gputimeline.cpp src/gputimeline.cpp src/gputimeline.hpp
+$(HOST)/test-gputimeline: test/test-gputimeline.cpp src/kext/compute/gputimeline.cpp src/kext/compute/gputimeline.hpp
 	@mkdir -p $(HOST)
-	$(CXX) -std=c++17 -Wall -Wextra -Isrc test/test-gputimeline.cpp src/gputimeline.cpp -o $@
+	$(CXX) -std=c++17 -Wall -Wextra $(KEXT_INC) test/test-gputimeline.cpp src/kext/compute/gputimeline.cpp -o $@
 
-$(HOST)/mesh-test: test/mesh-test.cpp tools/metal/native/RDNA4MeshGrid.h
+$(HOST)/mesh-test: test/mesh-test.cpp src/gpubundle/driver/RDNA4MeshGrid.h
 	@mkdir -p $(HOST)
-	$(CXX) -std=c++17 -Wall -Wextra -Werror -O2 -Itools/metal/native test/mesh-test.cpp -o $@
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -O2 -Isrc/gpubundle/driver test/mesh-test.cpp -o $@
 
 check-isa:
 	bash test/check-isa.sh
 
 MMIO_GUARD_TEST = $(HOST)/mmio-guard-test
-$(MMIO_GUARD_TEST): test/test-mmio-guard.cpp src/mmio_guard.hpp
+$(MMIO_GUARD_TEST): test/test-mmio-guard.cpp src/kext/common/mmio_guard.hpp
 	@mkdir -p $(HOST)
-	$(CXX) -std=c++17 -Wall -Wextra -Werror -pedantic -Isrc -o $@ test/test-mmio-guard.cpp
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -pedantic $(KEXT_INC) -o $@ test/test-mmio-guard.cpp
 
 MACHSYM_TEST = $(HOST)/machsym-test
-$(MACHSYM_TEST): test/machsym-test.cpp src/machsym.cpp src/machsym.hpp
+$(MACHSYM_TEST): test/machsym-test.cpp src/kext/common/machsym.cpp src/kext/common/machsym.hpp
 	@mkdir -p $(HOST)
-	$(CXX) -std=c++17 -Wall -Wextra -Werror -O2 -Isrc -o $@ test/machsym-test.cpp src/machsym.cpp
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -O2 $(KEXT_INC) -o $@ test/machsym-test.cpp src/kext/common/machsym.cpp
 
 test: $(MACHSYM_TEST) $(ATOMDUMP) $(PVSTREAM_TEST) $(PVDRAW_TEST) $(FSR1_TEST) $(DMUBLOAD_TEST) $(DSC_TEST) $(HOST)/test-gfx12tri $(HOST)/test-gfx12tricol $(HOST)/test-w12k-pm4 $(HOST)/test-gputimeline $(HOST)/test-clientwork $(MMIO_GUARD_TEST) $(PCIBAR_TEST) $(H264VA_TEST) $(XR_TEST) $(HOST)/pagewalk-test $(HOST)/mesh-test
 	@if [ -f $(ROM) ]; then echo "$(ATOMDUMP) $(ROM)"; $(ATOMDUMP) $(ROM); else echo "$(ATOMDUMP)   (no $(ROM))"; $(ATOMDUMP); fi

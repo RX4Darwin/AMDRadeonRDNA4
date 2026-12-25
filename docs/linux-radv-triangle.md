@@ -52,7 +52,7 @@ RADV's NGG shader for this triangle (ACO, gfx1201):
     BB12:
     s_endpgm
 
-`src/shaders/ngg.s` and every variant of the W41-W46 ladder (nggmsg, nggstore, nggvgpr, nggconst) did the
+`src/kext/shaders/ngg.s` and every variant of the W41-W46 ladder (nggmsg, nggstore, nggvgpr, nggconst) did the
 opposite: **prim export first, position export after**. Mesa never emits that order on this generation:
 
     radv_shader_info.c:  has_ngg_early_prim_export = gfx_level < GFX11 && exec_list_is_singular(...)

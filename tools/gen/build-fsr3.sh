@@ -1,7 +1,7 @@
 #!/bin/sh
 # AMD FSR 3.1's upscaler passes (lib/FidelityFX-SDK, v1.1.4: the Vulkan backend's GLSL) as one metallib for the Metal bundle's
 # MetalFX temporal scaler (docs/fsr3-metalfx-plan.md): glslang -> SPIR-V, SPIRV-Cross -> MSL, Apple's metal -> AIR, with
-# tools/metal/native/fsr3.metal (the scaler's clears). Our device translates the functions at first use, like any app's.
+# src/gpubundle/metal/fsr3.metal (the scaler's clears). Our device translates the functions at first use, like any app's.
 #
 #   tools/gen/build-fsr3.sh <out.metallib>
 #
@@ -41,6 +41,6 @@ for h in 0 1; do
 		done
 	done
 done
-xcrun -sdk macosx metal -c -target air64-apple-macos13 tools/metal/native/fsr3.metal -o "$b/fsr3_clear.air"
+xcrun -sdk macosx metal -c -target air64-apple-macos13 src/gpubundle/metal/fsr3.metal -o "$b/fsr3_clear.air"
 # shellcheck disable=SC2086
 xcrun -sdk macosx metallib $airs "$b/fsr3_clear.air" -o "$out"

@@ -1,10 +1,10 @@
-// dsc-test: src/dsc.cpp against Linux's own run (test/ref/dsc_linux.inc, tools/gen/pipegen/dscgen.sh): for each sink
+// dsc-test: src/kext/display/dsc.cpp against Linux's own run (test/ref/dsc_linux.inc, tools/gen/pipegen/dscgen.sh): for each sink
 // (its DPCD 0x060-0x06F through DpTrain::parseDscCaps), timing, bit depth, link and clocks, the same decision, the same
 // configuration, the same 128-byte PPS and the same OPTC and encoder values.
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-#include "../src/dsc.hpp"
+#include "../src/kext/display/dsc.hpp"
 
 struct DscRef {
 	uint32_t sink, ha, va, ht, vt, khz, bpc, lanes, rate, dscclk, dispclk, on;

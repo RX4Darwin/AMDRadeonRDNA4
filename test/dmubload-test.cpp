@@ -1,9 +1,9 @@
-// dmubload-test: src/dmubload.cpp against Linux's own run (test/ref/dmub_start_linux.inc, tools/gen/pipegen/
+// dmubload-test: src/kext/dmub/dmubload.cpp against Linux's own run (test/ref/dmub_start_linux.inc, tools/gen/pipegen/
 // dmubgen.sh): the same windows, and the same register reads and writes in the same order, each read answered
 // with what Linux read there.
 #include <stdint.h>
 #include <stdio.h>
-#include "../src/dmubload.hpp"
+#include "../src/kext/dmub/dmubload.hpp"
 #include "ref/dmub_start_linux.inc"
 
 static const uint32_t kSeg2 = 0x34c0;   // dmub_dcn401.c DCN_BASE__INST0_SEG2

@@ -49,7 +49,7 @@ macOS 没有 RDNA 3 或 RDNA 4 的驱动：Apple 对 AMD 的支持止步于 RDNA
 | <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**实验性：仅有用户运行。** 在一张 RX 9060 XT 8 GB 上（Tahoe 26.6.2，两台 HDMI 显示器，issue #34），整个初始化流程跑通，WindowServer 在显卡上合成：Liquid Glass、Metal、144 Hz 与 240 Hz 的 HDMI。在一台带 Intel 核显的机器中的 RX 9060 XT 16 GB 上（Tahoe 26.7.2，issue #42），初始化可以完成，但 WindowServer 在设置显示器时中止（未解决）。另一位用户的 RX 9060 XT 通过 DisplayPort 以 75 Hz 和 100 Hz 驱动一台 MSI MP243X（Tahoe 26.7.4，issue #127）。kext 自带这张卡的整套固件（PSP 14.0.2、SMU 14.0.2、SDMA 7.0.0、GC 12.0.0），根据显卡报告的 GC 版本选用。在 Linux 下对一张 RX 9060 XT 16 GB 的实测：寄存器基址和 `GB_ADDR_CONFIG` 与 RX 9070 XT 相同，2 个着色器引擎、32 个计算单元，其 VBIOS 中的显示通路（两个 DisplayPort、一个 HDMI）可被主机端测试正确解析，kext 的三角形与彩色三角形命令流绘制正确；kext 还能在模拟器中用这张卡的 VBIOS 和固件跑完每个初始化阶段（PR 17）。本项目未在 Navi 44 显卡上运行过它。</sub> |
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>同 RX 9060 XT，未经测试；目前按 RX 9060 XT 命名和计数（32 个计算单元）。</sub> |
 
-各张卡之间的所有差异（显存容量、着色器引擎、显示通路、计算内存池的位置）都从显卡上读取，而不是预设（`src/sku.hpp` 只保存名称和计算单元数量）。当 `lib/linux-firmware/amdgpu/` 中同时有两种芯片的固件时，一个 kext 会同时带上两套固件（`tools/build/fetch-firmware.sh` 会把两套都下载下来）；如果构建时缺少某张卡的固件，该卡会停在固件阶段，并给出相应提示。
+各张卡之间的所有差异（显存容量、着色器引擎、显示通路、计算内存池的位置）都从显卡上读取，而不是预设（`src/kext/amdgpu/sku.hpp` 只保存名称和计算单元数量）。当 `lib/linux-firmware/amdgpu/` 中同时有两种芯片的固件时，一个 kext 会同时带上两套固件（`tools/build/fetch-firmware.sh` 会把两套都下载下来）；如果构建时缺少某张卡的固件，该卡会停在固件阶段，并给出相应提示。
 
 在 Linux 下的一张 RX 9060 XT 上，逐个读取显示引擎的寄存器（`tools/linux/linux-capture.sh`）时，机器在 `ODM_MEM_PWR_CTRL2` 处死机；kext 从不读取这个寄存器，详见 `docs/emu-linux.md`。
 
@@ -87,7 +87,7 @@ macOS 没有 RDNA 3 或 RDNA 4 的驱动：Apple 对 AMD 的支持止步于 RDNA
 
 ### Metal
 
-驱动为这张显卡自带了一个 Metal 驱动：一个由 Apple 的 Metal.framework 加载的 Metal 插件（`AMDRadeonRDNA4MTLDriver.bundle`），运行在驱动自己的加速器和命令提交机制之上——原生 Metal，无需虚拟 GPU。WindowServer 和应用默认使用它（`src/trial.cpp`；`rdna4-accel`、`rdna4-nativews`）。着色器以 Apple 的 AIR 形式送达，由一个辅助程序（`tools/metal/m3/air2amdgpu.cpp`，基于 LLVM）翻译为 gfx1201 代码。
+驱动为这张显卡自带了一个 Metal 驱动：一个由 Apple 的 Metal.framework 加载的 Metal 插件（`AMDRadeonRDNA4MTLDriver.bundle`），运行在驱动自己的加速器和命令提交机制之上——原生 Metal，无需虚拟 GPU。WindowServer 和应用默认使用它（`src/kext/common/trial.cpp`；`rdna4-accel`、`rdna4-nativews`）。着色器以 Apple 的 AIR 形式送达，由一个辅助程序（`src/gpubundle/helpers/air2amdgpu/air2amdgpu.cpp`，基于 LLVM）翻译为 gfx1201 代码。
 
 - 桌面：WindowServer 在显卡上合成，由显卡的显示引擎扫描输出。登录窗口、程序坞、带模糊玻璃效果的 Liquid Glass、应用窗口、动态壁纸。
 - 计算（包括间接调度）和 blit；各种形式的绘制（索引、实例化、间接、图元重启），顶点描述符（包括动态步长），最多八个颜色附件，混合（包括双源混合），深度和模板测试，2x、4x 与 8x 多重采样，sRGB，带 mip 层级的纹理，纹理视图和纹理数组，3D 纹理，IOSurface。
@@ -97,7 +97,7 @@ macOS 没有 RDNA 3 或 RDNA 4 的驱动：Apple 对 AMD 的支持止步于 RDNA
 - Safari 和 Chrome 中的 WebGL（`rdna4-webkitgpu` 允许 Safari 沙盒化的 GPU 进程加载该 bundle，默认开启）。
 - 用 `tools/metal/m1/mtlprobe.m` 进行检查（`mtlprobe all`）。
 
-**Apple 的半虚拟化 GPU**（0.4.0 之前的默认方案；现在是 `rdna4-accel=0 rdna4-pvgpu=1`）作为备选保留：macOS 为其虚拟机的半虚拟化 GPU 自带一个 Metal 驱动（`AppleParavirtGPU`），使用 `make PVGPU=1` 构建时，kext 在显卡上扮演它的宿主（`src/pvgpu.cpp`），在 RX 9070 上执行 Apple 的命令流。它不支持光线追踪、Metal 堆、参数缓冲区或间接命令缓冲区，每个着色器阶段最多只有 16 个纹理，因此部分应用（通过 Dawn 实现的 Chrome WebGL）无法在其上运行。
+**Apple 的半虚拟化 GPU**（0.4.0 之前的默认方案；现在是 `rdna4-accel=0 rdna4-pvgpu=1`）作为备选保留：macOS 为其虚拟机的半虚拟化 GPU 自带一个 Metal 驱动（`AppleParavirtGPU`），使用 `make PVGPU=1` 构建时，kext 在显卡上扮演它的宿主（`src/kext/pvgpu/pvgpu.cpp`），在 RX 9070 上执行 Apple 的命令流。它不支持光线追踪、Metal 堆、参数缓冲区或间接命令缓冲区，每个着色器阶段最多只有 16 个纹理，因此部分应用（通过 Dawn 实现的 Chrome WebGL）无法在其上运行。
 
 ### OpenGL
 
@@ -105,8 +105,8 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 
 ### Vulkan
 
-- **通过 MoltenVK** 运行在 Metal 上：Vulkan 应用和游戏的运行方式与在任何 Mac 上相同（vkQuake 在 3840x2160 下约每秒 82 帧）。驱动自己的 Metal 设备支持 Metal 参数缓冲区，因此 MoltenVK 可以不加修改地在其上运行；在 Apple 的半虚拟化驱动上（它不支持参数缓冲区），`userspace/moltenvk/install.sh`（每个用户运行一次）会将其关闭。
-- **RADV**，Mesa 的 Vulkan 驱动，为 macOS 构建（`make mesa`、`userspace/vulkan/`）：不经 Metal 直接在显卡上运行 Vulkan，可以在窗口中运行（`VK_EXT_metal_surface`），最多同时运行六个程序。使用 Khronos 加载器的程序通过驱动 bundle 中的清单文件找到它（见下文）；`userspace/vulkan/radv-app.sh` 可以为一个基于 MoltenVK 构建的应用制作一份运行在 RADV 上的副本（vkQuake 在 3840x2160 下约每秒 87 帧）。
+- **通过 MoltenVK** 运行在 Metal 上：Vulkan 应用和游戏的运行方式与在任何 Mac 上相同（vkQuake 在 3840x2160 下约每秒 82 帧）。驱动自己的 Metal 设备支持 Metal 参数缓冲区，因此 MoltenVK 可以不加修改地在其上运行；在 Apple 的半虚拟化驱动上（它不支持参数缓冲区），`src/gpubundle/vulkan/moltenvk/install.sh`（每个用户运行一次）会将其关闭。
+- **RADV**，Mesa 的 Vulkan 驱动，为 macOS 构建（`make mesa`、`src/gpubundle/vulkan/`）：不经 Metal 直接在显卡上运行 Vulkan，可以在窗口中运行（`VK_EXT_metal_surface`），最多同时运行六个程序。使用 Khronos 加载器的程序通过驱动 bundle 中的清单文件找到它（见下文）；`src/gpubundle/vulkan/radv-app.sh` 可以为一个基于 MoltenVK 构建的应用制作一份运行在 RADV 上的副本（vkQuake 在 3840x2160 下约每秒 87 帧）。
 
 ### 视频
 
@@ -153,7 +153,7 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 
 </div>
 
-一个用于显卡和驱动的菜单栏应用。安装包会将 `RDNA4Gadget.app` 装到 /Applications；`make gadget` 则从 `userspace/gadget` 构建它。需要 macOS 13 或更高版本。
+一个用于显卡和驱动的菜单栏应用。安装包会将 `RDNA4Gadget.app` 装到 /Applications；`make gadget` 则从 `src/gadget` 构建它。需要 macOS 13 或更高版本。
 
 - **读数**：在菜单栏中显示显卡的温度，也可以选择同时显示功耗。点击后会显示热点温度、GPU 和显存频率、负载、风扇以及已用显存，并附有最近两分钟的温度和功耗曲线图。
 - **Driver**：并列显示已安装的版本与最新发布版本，有新版本时发送通知。它负责安装、更新和卸载驱动：kext 会装进 OpenCore 启动时所用的 EFI，旧的 `config.plist` 会保留下来以便恢复。只有在你主动要求时才会提供测试版本。
@@ -263,9 +263,9 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 
 所有内容都放在 bundle 内部：WindowServer 的沙盒不允许它从 `/Library/Frameworks` 映射库。Metal 只有在 SIP 的文件系统保护关闭时（`csr-active-config` 位 1）才会从 `/Library/GPUBundles` 加载 bundle。kext 和 bundle 必须来自同一发布版本（0.4.0 将 bundle 从 `AMDRadeonRDNA4Metal.bundle` 改了名）。
 
-开发时，`sudo tools/metal/native/install.sh <bundle>` 只会用构建产物替换驱动 bundle。
+开发时，`sudo src/gpubundle/install.sh <bundle>` 只会用构建产物替换驱动 bundle。
 
-无需任何启动参数：驱动的默认设置（`src/trial.cpp`）就是加速桌面，WindowServer 和 Metal 运行在驱动自己的加速器上。如果想改用显卡上的 Apple 半虚拟化 GPU（0.4.0 之前的桌面方案），请设置 `rdna4-accel=0 rdna4-pvgpu=1`。
+无需任何启动参数：驱动的默认设置（`src/kext/common/trial.cpp`）就是加速桌面，WindowServer 和 Metal 运行在驱动自己的加速器上。如果想改用显卡上的 Apple 半虚拟化 GPU（0.4.0 之前的桌面方案），请设置 `rdna4-accel=0 rdna4-pvgpu=1`。
 
 ## 启动参数
 
@@ -328,12 +328,12 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 
 在没有 macOS 驱动的显卡上，macOS 用 Apple 通用的 `IONDRVFramebuffer` 及其启动 NDRV 驱动固件的帧缓冲，而这个 NDRV 只知道一种模式，对显示器一无所知。该驱动向其 NDRV 发出的每个请求都会经过 `IONDRVFramebuffer::doDriverIO`。
 
-1. **挂钩**（`src/plugin.cpp`）：Lilu 接管 `doDriverIO` 的路由；Navi 48 显卡上的帧缓冲由 kext 应答，其余一切仍由 Apple 的代码处理。（独立的 `IOFramebuffer` kext 无法加载：它的框架位于系统内核集合中，而 OpenCore 注入的是启动内核集合，并且 Tahoe 不再允许 ad hoc 签名的 kext 从 `/Library/Extensions` 加载。）
-2. **设备**（`src/device.cpp`）：BAR5 寄存器、VBIOS、IP discovery、固件点亮的 pipe、各显示器的 EDID、模式表。
-3. **应答**（`src/ndrv.cpp`）：模式、时序、连接状态、EDID 和显示器电源都根据 kext 的状态应答；IOFramebuffer 这一侧（模式缓存、控制台、电源管理）仍由 Apple 的代码负责。
-4. **显示**：分辨率切换、额外的 pipe、链路训练和睡眠交由显示引擎处理，主要通过显示微控制器（DMUB）的命令，做法与 `amdgpu` 相同（`src/modeset.cpp`、`src/pipe2.cpp`、`src/dptrain.cpp`）。
-5. **计算**（`src/compute.cpp`、`src/runtime.cpp`）：PSP 加载固件，随后 SMU、图形和计算引擎、复制引擎以及 GPU 的页表依次启动。
-6. **Metal**（`make PVGPU=1`）：默认情况下，kext 发布它自己的加速器（`src/rdna4accel.cpp`、`src/ioaccel_thunks.S`），并把它的 Metal 驱动 bundle 告知 Metal，WindowServer 和应用都运行在其上，命令流通过 kext 的运行时提交（`src/n48nkext.cpp`），着色器由 `air2amdgpu` 从 AIR 翻译。使用 `rdna4-accel=0 rdna4-pvgpu=1` 时，kext 则改为充当 Apple 的 `AppleParavirtGPU` 的宿主（`src/pvgpu.cpp`），在显卡上执行它的命令流。无论哪种方式，显示画面都由显卡的显示引擎扫描输出（`src/pvscanout.hpp`）。
+1. **挂钩**（`src/kext/common/plugin.cpp`）：Lilu 接管 `doDriverIO` 的路由；Navi 48 显卡上的帧缓冲由 kext 应答，其余一切仍由 Apple 的代码处理。（独立的 `IOFramebuffer` kext 无法加载：它的框架位于系统内核集合中，而 OpenCore 注入的是启动内核集合，并且 Tahoe 不再允许 ad hoc 签名的 kext 从 `/Library/Extensions` 加载。）
+2. **设备**（`src/kext/display/device.cpp`）：BAR5 寄存器、VBIOS、IP discovery、固件点亮的 pipe、各显示器的 EDID、模式表。
+3. **应答**（`src/kext/display/ndrv.cpp`）：模式、时序、连接状态、EDID 和显示器电源都根据 kext 的状态应答；IOFramebuffer 这一侧（模式缓存、控制台、电源管理）仍由 Apple 的代码负责。
+4. **显示**：分辨率切换、额外的 pipe、链路训练和睡眠交由显示引擎处理，主要通过显示微控制器（DMUB）的命令，做法与 `amdgpu` 相同（`src/kext/display/modeset.cpp`、`src/kext/display/pipe2/pipe2.cpp`、`src/kext/io/dp/dptrain.cpp`）。
+5. **计算**（`src/kext/compute/compute.cpp`、`src/kext/compute/runtime.cpp`）：PSP 加载固件，随后 SMU、图形和计算引擎、复制引擎以及 GPU 的页表依次启动。
+6. **Metal**（`make PVGPU=1`）：默认情况下，kext 发布它自己的加速器（`src/kext/accel/rdna4accel.cpp`、`src/kext/accel/ioaccel_thunks.S`），并把它的 Metal 驱动 bundle 告知 Metal，WindowServer 和应用都运行在其上，命令流通过 kext 的运行时提交（`src/kext/compute/n48nkext.cpp`），着色器由 `air2amdgpu` 从 AIR 翻译。使用 `rdna4-accel=0 rdna4-pvgpu=1` 时，kext 则改为充当 Apple 的 `AppleParavirtGPU` 的宿主（`src/kext/pvgpu/pvgpu.cpp`），在显卡上执行它的命令流。无论哪种方式，显示画面都由显卡的显示引擎扫描输出（`src/kext/pvgpu/pvscanout.hpp`）。
 
 每一层探测到的信息都发布在注册表中（`AtomBIOS,*`、`Discovery,*`、`Pipe,*`、`Modes,Count`、`VRAM,TotalMB` 等），可以用 `ioreg` 查看。
 
@@ -349,7 +349,7 @@ sudo rdna4-run sensors                # 温度、功耗、频率
 sudo rdna4-run load k.hsaco my_kernel # 加载代码对象，描述一个内核
 ```
 
-在 C 中使用 `userspace/rdna4-run/librdna4.h`：
+在 C 中使用 `src/gpubundle/include/librdna4.h`：
 
 ```c
 rdna4_t gpu;              rdna4_open(&gpu);

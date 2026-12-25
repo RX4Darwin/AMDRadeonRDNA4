@@ -51,7 +51,7 @@ Findings:
   ("device not responding") before anything graphics-related ran. That is the "dequeue timeouts" in the brief; it co-occurs with F2.
 - **F4 [I]** The most economical reading of F2+F3 is one stuck CP/MEC state (a queue or wave that never drains) that keeps GRBM GUI_ACTIVE set, which the PMFW
   reads as 100 % activity and answers with max clock; in round 5 the stuck thing is the faulting VMID 8 HQD (**[M]** above); in round 6 **[U]**: the boot test
-  dequeued (`inactive` is part of its PASS condition, `src/runtime.cpp:1454`), yet later HQD activations on the same slot still cannot dequeue. No round-6
+  dequeued (`inactive` is part of its PASS condition, `src/kext/compute/runtime.cpp:1454`), yet later HQD activations on the same slot still cannot dequeue. No round-6
   survey exists (`rdna4-gfxpm` bit 16 was not set). **Do not build idle policy on top of a card that cannot idle: P0 first.**
 - **F5 [M]** `gfxPark` (W46) never ran on the card: no `park:` line in any log on the stick or in `docs/hw-logs`. Its premise ("the pipe keeps the SMU at 100 %") is
   contradicted by F1.
@@ -61,7 +61,7 @@ Findings:
   after it (the runtime) ended GFXOFF for the boot (sticky design), lost the boot HQD (restored by `gfxOffAfterWake`) and left 100 % / 71-89 W (`054800:797-802,1125`),
   where the same runtime steps in non-GFXOFF boots return to 3 % / 19 W. **The reason is unknown [U]**; candidates [I]: GFXOFF exit leaves a state the PMFW reads as busy
   (RLC/CP regs not in the snapshot list), or the restored HQD is not quite idle.
-- **F8 [M, code]** `gfxOffAllowedNow` refuses GFXOFF while `gfxMode != 0` (`rdna4-gfx` on) or any client is open (`src/compute.cpp:1324-1340`): GFXOFF and a live gfx ring/clients have
+- **F8 [M, code]** `gfxOffAllowedNow` refuses GFXOFF while `gfxMode != 0` (`rdna4-gfx` on) or any client is open (`src/kext/compute/compute.cpp:1324-1340`): GFXOFF and a live gfx ring/clients have
   never been combined on the card. The refusal text: "the gfx ring (rdna4-gfx) is up and its CP_RB0/doorbell registers are not restored after a wake".
 - **F9 [M]** SMU surface we use: `DisallowGfxOff`/`AllowGfxOff` (0x29/0x28), `SetSoftMin/MaxByFreq` (GFXCLK only, cap probe), `SetWorkloadMask` (DEFAULT bit; round 3: "did nothing" at idle).
   The PMFW refuses the allowed-features mask (SCPM, 0xFD) and runs its pptable's features: DPM_GFXCLK, DS_GFXCLK, GFXOFF, DPM_UCLK/FCLK/DCN, DS_FCLK/DCFCLK/UCLK all on
@@ -133,7 +133,7 @@ Interactions:
 
 ### 4.1 Today (code)
 
-- Sleep: `RDNA4ComputeService::setPowerState(0)` (only when `rdna4-pm=1` registered the service's power states, `src/runtime.cpp:416-425`, `src/userclient.cpp:15-38`) -> `powerWillSleep`
+- Sleep: `RDNA4ComputeService::setPowerState(0)` (only when `rdna4-pm=1` registered the service's power states, `src/kext/compute/runtime.cpp:416-425`, `src/kext/compute/userclient.cpp:15-38`) -> `powerWillSleep`
   (`runtime.cpp:2972`): takes `rtLock`, `rtReady=false`, drains the boot HQD and every client HQD (W6 recovery on timeout), `ihStop`, **halts PFP/ME and MEC** (`CpMeCntl`, `CpMecRs64Cntl`),
   `dmaTeardown`. **No gfx drain**: a client gfx IB in flight is cut; nothing fails its fence.
 - Wake: `powerDidWake` (`compute.cpp:577`) -> `resumeMain` (`:553`): `beginBringup`, `resetRuntimeForResume` (`runtime.cpp:3038`: frees every buffer/program/heap, clients marked `aborted`, present state dropped),
@@ -159,7 +159,7 @@ Interactions:
    directly; what we can guarantee is that **the compute path never touches DCN state except IH re-enable and only after the GPU bring-up finished** (no flip self-test on resume) and that **the ring/clients are
    aborted before the display's unblank needs anything from the GPU** (it does not: scanout reads the boot surface from VRAM through DCHUB). [I]
 5. **What apps see**: `kIOReturnAborted` on all selectors, `RDNA4_FLAG_RESUMED` in Info after reopening, new buffers (old handles gone), new VMIDs; gfx IBs/fences of the old connection never complete. Document in
-   `include/rdna4compute.h`'s header and `docs/w12k-gfx-submit.md`.
+   `src/kext/include/rdna4compute.h`'s header and `docs/w12k-gfx-submit.md`.
 6. **GFXOFF across sleep**: amdgpu disallows it (PG ungate) in suspend phase 1; ours: `gcWake(0xffffffff)` starts every bring-up (`compute.cpp:656`) and `quiesceForShutdown` wakes first (`runtime.cpp:300`);
    `powerWillSleep` has **no** `gcWake` (its GC accesses wake through `GcAccess`, fine) but should wake explicitly first for a clean log and to cancel any P6 idle timer.
 
@@ -250,7 +250,7 @@ If the machine does not come back: power-cycle; the last `rdna4-trail` names the
 
 ## 9. Implemented (hub-task-328): P2 idle accounting, P3 post-client idle row, P7 sleep/wake hardening
 
-Branch `power` on `w12k` (f43d3c9). New file `src/pmidle.cpp`; call sites are one-liners (`IdleUse` guards, abort checks, three guards in `runStages`). **Nothing here has run on the card or
+Branch `power` on `w12k` (f43d3c9). New file `src/kext/gfx/pmidle.cpp`; call sites are one-liners (`IdleUse` guards, abort checks, three guards in `runStages`). **Nothing here has run on the card or
 (yet) on the emulator**; build and `nm -u` are the only verification so far (§9.5).
 
 ### 9.1 P2 — idle accounting (`rdna4-gfxidle=1`, default off)

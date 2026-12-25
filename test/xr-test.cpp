@@ -1,6 +1,6 @@
-// xr-test: the extended-range formats' codes to halves and back (tools/metal/native/RDNA4XR.h). Exit 1 on a failed check.
+// xr-test: the extended-range formats' codes to halves and back (src/gpubundle/driver/RDNA4XR.h). Exit 1 on a failed check.
 //
-//   c++ -std=c++17 -Itools/metal/native test/xr-test.cpp -o xr-test
+//   c++ -std=c++17 -Isrc/gpubundle/driver test/xr-test.cpp -o xr-test
 #include "RDNA4XR.h"
 
 #include <stdio.h>

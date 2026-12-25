@@ -5,7 +5,7 @@ memory and fabric deep sleep, GFXOFF.
 
 ## What holds them back today (rig: RX 9070 XT, two displays lit, desktop idle)
 
-- **Memory clock: pinned by us.** `raiseDisplayClocks` (`src/clk.cpp`, `kRaised`) sends `SetHardMinByFreq` UCLK = the top DPM level at
+- **Memory clock: pinned by us.** `raiseDisplayClocks` (`src/kext/display/clk.cpp`, `kRaised`) sends `SetHardMinByFreq` UCLK = the top DPM level at
   start, with DISPCLK/DPPCLK 650 MHz and DCFCLK 600 MHz for a 4K pipe. Idle now: memory 2505 MHz, GFX 90 MHz, 48 W at the socket, fan 0.
   `rdna4-uclk=0` leaves UCLK alone (the option exists, not tried on the card).
 - **The firmware's own features are on.** The board's `FeaturesToRun` (0x048cf19e3afffcfb, logged during the fan work) has DPM_UCLK,
@@ -14,7 +14,7 @@ memory and fabric deep sleep, GFXOFF.
   the memory clock, and with it the fabric, from ever dropping.
 - **What makes a memory clock switch safe:** the display controller must allow a p-state change (DCHUBBUB watermarks set C/D for the DRAM
   switch latency, or FAMS2: DMUB-managed switching in the vertical blank). Our mode-set engine keeps the watermarks the GOP left
-  (`src/modeset.hpp`, "Not programmed"), and FAMS2 is not used. With the hard minimum gone, the PMFW may switch UCLK under scanout: the
+  (`src/kext/display/modeset.hpp`, "Not programmed"), and FAMS2 is not used. With the hard minimum gone, the PMFW may switch UCLK under scanout: the
   display may then underflow (flicker, a torn or black line) at each switch. Screenshots do not show that; it needs eyes on the displays.
 - **GFXOFF:** the kext sends `DisallowGfxOff` for the whole boot. An opt-in exists (`rdna4-gfxoff=1`, the W27 guard: every GC access wakes
   GFX first, an NVRAM flag covers the next boot), but it is refused while the gfx ring or any runtime client is open (section 10 of the
@@ -24,7 +24,7 @@ memory and fabric deep sleep, GFXOFF.
 
 `rdna4-uclk=0` in config.plist for one boot, Sunneva watching both displays: memory 230-860 MHz at the idle desktop (was 2505), socket
 21-33 W (was 47), up to 2495 MHz / 142 W under Quake II and back, 58 MHz / 18 W with the displays asleep, both back after the wake; no
-flicker, line or blank seen, the kext's underflow checks 0. Made the default: `memoryClockFollowDisplays` (`src/clk.cpp`) holds UCLK at
+flicker, line or blank seen, the kext's underflow checks 0. Made the default: `memoryClockFollowDisplays` (`src/kext/display/clk.cpp`) holds UCLK at
 its top level only while an extra display runs a 4K-class mode (its 3840x2160 table or 500 MHz of pixel clock and more: the two-4K case
 that underflowed on 2026-11-04, commit 6c0e4d9), the lowest level otherwise; re-checked when an extra display is lit, taken down or
 switches mode. Default boot after: `UCLK (free)`, memory 96-400 MHz, 19-24 W. Not run: two 4K displays (no second 4K panel here); the hold

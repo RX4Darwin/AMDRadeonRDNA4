@@ -1,5 +1,5 @@
 // Host-only check for E3 (docs/metal-spike.md, hub-task-354): load two gfx1201 code objects with the kext's own code-object reader
-// (src/codeobj.cpp, the reader the card-side runtime uses) and print the kernel descriptor facts side by side: the translated kernel and clang's
+// (src/kext/compute/codeobj.cpp, the reader the card-side runtime uses) and print the kernel descriptor facts side by side: the translated kernel and clang's
 // native build of the same source. No GPU, nothing is run.
 //   check-codeobj <native.hsaco> <translated.hsaco> <kernel>
 #include "codeobj.hpp"

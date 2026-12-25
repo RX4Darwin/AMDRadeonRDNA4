@@ -63,7 +63,7 @@ are needed any more.
 
 ## What changed
 
-Kext (src/runtime.cpp, src/compute.hpp):
+Kext (src/kext/compute/runtime.cpp, src/kext/compute/compute.hpp):
 - fresh queue slot per test on pipes 1-3 (doorbell dwords 0x1c...0x30), E4 as a scratch VMID0 queue (slot 11: pipe 3 queue 3,
   doorbell 0x32), per-test doorbell-control line;
 - new diag bits (mask 511 = all): d IS_PTE on leaf PTEs, e no SNOOPED, g EXECUTABLE, T page tables written by the CPU

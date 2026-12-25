@@ -19,7 +19,7 @@
 //   mtlprobe native <probe.metallib>   the native-Metal spike on our own device (RDNA4MTLDevice; as root, RDNA4_NATIVE_MTL=1): gate 2,
 //                      c = a + b over 1000 floats in groups of 64 (dispatchThreads: the last group is partial), then c *= 3 with setBytes;
 //                      gate 3, a render pass: the kext's colour triangle into a 256x256 RGBA8 texture filled with 0x55 and cleared to 0,
-//                      checked as rdna4-run tricol checks its own (userspace/rdna4-run/gfx12tricol.h); gate 5, ray queries: 1024 rays
+//                      checked as rdna4-run tricol checks its own (src/kext/gfx/gfx12tricol.h); gate 5, ray queries: 1024 rays
 //                      against 300 random triangles in an acceleration structure, each hit checked against the CPU's nearest triangle
 //   mtlprobe two       two kernels of one library in one command buffer: out[i] = in[i] + 1, then out[i] *= 3 (64 threads)
 //   mtlprobe twolib    the same with two libraries of one kernel each: out[i] = in[i] + 7, then out[i] *= out[i]
@@ -87,7 +87,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include "../../../userspace/rdna4-run/gfx12tricol.h"   // rdna4_tricol_check: mtlprobe native
+#include "../../../src/kext/gfx/gfx12tricol.h"   // rdna4_tricol_check: mtlprobe native
 
 #define OUT(fmt, ...) do { printf("mtlprobe: " fmt "\n", ##__VA_ARGS__); fflush(stdout); } while (0)
 

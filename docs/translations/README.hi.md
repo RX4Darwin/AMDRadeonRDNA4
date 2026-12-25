@@ -61,7 +61,7 @@ Navi 48 पर नहीं चलाया जा सकता (उसकी �
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>RX 9060 XT जैसा, टेस्ट नहीं किया गया; फ़िलहाल इसका नाम और गिनती RX 9060 XT (32 कंप्यूट यूनिट) की ही दिखाई जाती है।</sub> |
 
 कार्डों के बीच जो कुछ भी अलग है (VRAM का आकार, शेडर इंजन, डिस्प्ले पाथ, कंप्यूट पूल की जगह), वह मान नहीं लिया जाता,
-कार्ड से पढ़ा जाता है (`src/sku.hpp` में केवल नाम और कंप्यूट यूनिट की संख्याएँ हैं)। जब `lib/linux-firmware/amdgpu/` में दोनों सेट हों, तो एक ही kext में
+कार्ड से पढ़ा जाता है (`src/kext/amdgpu/sku.hpp` में केवल नाम और कंप्यूट यूनिट की संख्याएँ हैं)। जब `lib/linux-firmware/amdgpu/` में दोनों सेट हों, तो एक ही kext में
 दोनों चिप का फ़र्मवेयर होता है (`tools/build/fetch-firmware.sh` दोनों लाता है); जिस कार्ड का सेट बिल्ड में
 नहीं है, वह फ़र्मवेयर स्टेज पर रुक जाता है और संदेश में यही बताया जाता है।
 
@@ -119,8 +119,8 @@ macOS 26 पर Lilu **1.7.1 या नया** चाहिए (पुरान
 
 ड्राइवर के पास कार्ड के लिए अपना Metal ड्राइवर है: एक Metal प्लग-इन (`AMDRadeonRDNA4MTLDriver.bundle`) जिसे Apple का
 Metal.framework लोड करता है और जो ड्राइवर के अपने ऐक्सेलरेटर और कमांड सबमिशन पर चलता है — नेटिव Metal, कोई वर्चुअल GPU नहीं।
-WindowServer और ऐप इसे डिफ़ॉल्ट रूप से इस्तेमाल करते हैं (`src/trial.cpp`; `rdna4-accel`, `rdna4-nativews`)। शेडर Apple के
-AIR के रूप में आते हैं और एक हेल्पर (`tools/metal/m3/air2amdgpu.cpp`, LLVM) उन्हें gfx1201 में ट्रांसलेट करता है।
+WindowServer और ऐप इसे डिफ़ॉल्ट रूप से इस्तेमाल करते हैं (`src/kext/common/trial.cpp`; `rdna4-accel`, `rdna4-nativews`)। शेडर Apple के
+AIR के रूप में आते हैं और एक हेल्पर (`src/gpubundle/helpers/air2amdgpu/air2amdgpu.cpp`, LLVM) उन्हें gfx1201 में ट्रांसलेट करता है।
 
 - डेस्कटॉप: WindowServer कार्ड पर कंपोज़िट करता है और कार्ड का डिस्प्ले इंजन उसे स्कैन आउट करता है। लॉगइन विंडो,
   Dock, धुंधले ग्लास वाला Liquid Glass, ऐप की विंडो, ऐनिमेटेड वॉलपेपर।
@@ -138,7 +138,7 @@ AIR के रूप में आते हैं और एक हेल्प
 
 **Apple का पैरावर्चुअल GPU** (0.4.0 से पहले का डिफ़ॉल्ट; अब `rdna4-accel=0 rdna4-pvgpu=1`) विकल्प के तौर पर रखा गया है:
 macOS अपनी वर्चुअल मशीनों के पैरावर्चुअल GPU के लिए एक Metal ड्राइवर (`AppleParavirtGPU`) के साथ आता है, और `make PVGPU=1` के साथ
-kext कार्ड पर उसके होस्ट की भूमिका निभाता है (`src/pvgpu.cpp`) और Apple की कमांड स्ट्रीम को RX 9070 पर चलाता है। इसमें रे
+kext कार्ड पर उसके होस्ट की भूमिका निभाता है (`src/kext/pvgpu/pvgpu.cpp`) और Apple की कमांड स्ट्रीम को RX 9070 पर चलाता है। इसमें रे
 ट्रेसिंग, Metal heap, आर्ग्युमेंट बफ़र या इनडायरेक्ट कमांड बफ़र नहीं हैं, और यह शेडर को प्रति स्टेज अधिकतम 16 टेक्सचर देता है, इसलिए
 कुछ ऐप (Dawn के ज़रिए Chrome का WebGL) इस पर नहीं चलते।
 
@@ -152,10 +152,10 @@ macOS का OpenGL 4.1, Metal पर चलता है (`AppleMetalOpenGLRend
 
 - Metal पर **MoltenVK के ज़रिए**: Vulkan ऐप और गेम वैसे ही चलते हैं जैसे किसी भी Mac पर (vkQuake 3840x2160 पर, लगभग 82 फ़्रेम
   प्रति सेकंड)। ड्राइवर के अपने Metal डिवाइस में Metal आर्ग्युमेंट बफ़र हैं, इसलिए MoltenVK उस पर बिना बदलाव के चलता है; Apple के
-  पैरावर्चुअल ड्राइवर पर (जिसमें ये नहीं हैं) `userspace/moltenvk/install.sh` (हर यूज़र के लिए एक बार) इन्हें बंद कर देता है।
-- **RADV**, Mesa का Vulkan ड्राइवर, macOS के लिए बिल्ड किया गया (`make mesa`, `userspace/vulkan/`): Metal के बिना कार्ड पर Vulkan,
+  पैरावर्चुअल ड्राइवर पर (जिसमें ये नहीं हैं) `src/gpubundle/vulkan/moltenvk/install.sh` (हर यूज़र के लिए एक बार) इन्हें बंद कर देता है।
+- **RADV**, Mesa का Vulkan ड्राइवर, macOS के लिए बिल्ड किया गया (`make mesa`, `src/gpubundle/vulkan/`): Metal के बिना कार्ड पर Vulkan,
   विंडो में (`VK_EXT_metal_surface`), एक साथ अधिकतम छह प्रोग्राम। Khronos का लोडर इस्तेमाल करने वाले प्रोग्राम इसे ड्राइवर बंडल के
-  manifest से ढूँढ लेते हैं (नीचे); `userspace/vulkan/radv-app.sh` MoltenVK के लिए बिल्ड किए गए ऐप की एक कॉपी बनाता है जो RADV पर
+  manifest से ढूँढ लेते हैं (नीचे); `src/gpubundle/vulkan/radv-app.sh` MoltenVK के लिए बिल्ड किए गए ऐप की एक कॉपी बनाता है जो RADV पर
   चलती है (vkQuake 3840x2160 पर, लगभग 87 फ़्रेम प्रति सेकंड)।
 
 ### वीडियो
@@ -230,7 +230,7 @@ sysctl debug.rdna4_n48nmes=1` (या `rdna4-n48nmes`) इसके बजाय
 </div>
 
 कार्ड और ड्राइवर के लिए एक मेन्यू बार ऐप। इंस्टॉलर `RDNA4Gadget.app` को /Applications में रखता है; `make gadget` इसे
-`userspace/gadget` से बिल्ड करता है। इसके लिए macOS 13 या नया चाहिए।
+`src/gadget` से बिल्ड करता है। इसके लिए macOS 13 या नया चाहिए।
 
 - **रीडिंग**: मेन्यू बार में कार्ड का तापमान, और चाहें तो उसकी पावर भी। क्लिक करने पर हॉटस्पॉट, GPU और मेमोरी के क्लॉक,
   लोड, पंखा और इस्तेमाल हो रही वीडियो मेमोरी दिखती है, साथ में पिछले दो मिनट के तापमान और पावर के ग्राफ़।
@@ -378,9 +378,9 @@ package` (पहली बार शेडर ट्रांसलेटर `Bu
 `/Library/GPUBundles` से बंडल तभी लोड करता है जब SIP का filesystem protection बंद हो (`csr-active-config` बिट 1)। kext
 और बंडल एक ही रिलीज़ के होने चाहिए (0.4.0 में बंडल का नाम `AMDRadeonRDNA4Metal.bundle` से बदला गया)।
 
-डेवलपमेंट के लिए, `sudo tools/metal/native/install.sh <bundle>` केवल ड्राइवर बंडल को किसी बिल्ड वाले बंडल से बदल देता है।
+डेवलपमेंट के लिए, `sudo src/gpubundle/install.sh <bundle>` केवल ड्राइवर बंडल को किसी बिल्ड वाले बंडल से बदल देता है।
 
-किसी boot-arg की ज़रूरत नहीं है: ड्राइवर के डिफ़ॉल्ट (`src/trial.cpp`) ही ऐक्सेलरेटेड डेस्कटॉप हैं, यानी WindowServer और Metal ड्राइवर के
+किसी boot-arg की ज़रूरत नहीं है: ड्राइवर के डिफ़ॉल्ट (`src/kext/common/trial.cpp`) ही ऐक्सेलरेटेड डेस्कटॉप हैं, यानी WindowServer और Metal ड्राइवर के
 अपने ऐक्सेलरेटर पर। इसके बजाय कार्ड पर Apple का पैरावर्चुअल GPU (0.4.0 से पहले का डेस्कटॉप) चाहिए तो `rdna4-accel=0 rdna4-pvgpu=1` सेट करें।
 
 ## बूट आर्ग्युमेंट
@@ -453,25 +453,25 @@ package` (पहली बार शेडर ट्रांसलेटर `Bu
 उसके बूट NDRV से चलाता है, जो एक ही मोड जानता है और मॉनिटर के बारे में कुछ नहीं। वह ड्राइवर अपने NDRV से जो भी अनुरोध करता है, वह
 `IONDRVFramebuffer::doDriverIO` से होकर जाता है।
 
-1. **Hook** (`src/plugin.cpp`): Lilu `doDriverIO` को route करता है; Navi 48 कार्ड के फ़्रेमबफ़र का जवाब kext देता है,
+1. **Hook** (`src/kext/common/plugin.cpp`): Lilu `doDriverIO` को route करता है; Navi 48 कार्ड के फ़्रेमबफ़र का जवाब kext देता है,
    बाक़ी सबका Apple का कोड। (अलग से बना `IOFramebuffer` kext लोड नहीं हो सकता: उसका framework सिस्टम
    कर्नेल कलेक्शन में है, OpenCore बूट वाले में इंजेक्ट करता है, और Tahoe `/Library/Extensions` को ad-hoc साइन किए गए
    kext के लिए बंद कर देता है।)
-2. **डिवाइस** (`src/device.cpp`): BAR5 रजिस्टर, VBIOS, IP discovery, फ़र्मवेयर का चालू किया हुआ pipe, मॉनिटर के
+2. **डिवाइस** (`src/kext/display/device.cpp`): BAR5 रजिस्टर, VBIOS, IP discovery, फ़र्मवेयर का चालू किया हुआ pipe, मॉनिटर के
    EDID, मोड टेबल।
-3. **जवाब** (`src/ndrv.cpp`): मोड, टाइमिंग, कनेक्शन की स्थिति, EDID और डिस्प्ले पावर के जवाब kext की अपनी
+3. **जवाब** (`src/kext/display/ndrv.cpp`): मोड, टाइमिंग, कनेक्शन की स्थिति, EDID और डिस्प्ले पावर के जवाब kext की अपनी
    स्थिति से दिए जाते हैं; IOFramebuffer वाला हिस्सा (मोड कैशिंग, कंसोल, पावर मैनेजमेंट) Apple के कोड के पास रहता है।
 4. **डिस्प्ले**: मोड स्विच, अतिरिक्त pipe, लिंक ट्रेनिंग और स्लीप डिस्प्ले इंजन तक जाते हैं, ज़्यादातर
-   डिस्प्ले माइक्रोकंट्रोलर (DMUB) के कमांड के ज़रिए, जैसे `amdgpu` करता है (`src/modeset.cpp`, `src/pipe2.cpp`,
-   `src/dptrain.cpp`)।
-5. **कंप्यूट** (`src/compute.cpp`, `src/runtime.cpp`): PSP फ़र्मवेयर लोड करता है, फिर SMU, ग्राफ़िक्स और
+   डिस्प्ले माइक्रोकंट्रोलर (DMUB) के कमांड के ज़रिए, जैसे `amdgpu` करता है (`src/kext/display/modeset.cpp`, `src/kext/display/pipe2/pipe2.cpp`,
+   `src/kext/io/dp/dptrain.cpp`)।
+5. **कंप्यूट** (`src/kext/compute/compute.cpp`, `src/kext/compute/runtime.cpp`): PSP फ़र्मवेयर लोड करता है, फिर SMU, ग्राफ़िक्स और
    कंप्यूट इंजन, कॉपी इंजन और GPU के पेज टेबल चालू होते हैं।
-6. **Metal** (`make PVGPU=1`): डिफ़ॉल्ट रूप से kext अपना ऐक्सेलरेटर publish करता है (`src/rdna4accel.cpp`,
-   `src/ioaccel_thunks.S`) और Metal को अपने Metal ड्राइवर बंडल का नाम बताता है, और WindowServer और ऐप उसी पर चलते हैं; कमांड
-   स्ट्रीम kext के रनटाइम (`src/n48nkext.cpp`) से सबमिट होती है और `air2amdgpu` शेडर को AIR से
+6. **Metal** (`make PVGPU=1`): डिफ़ॉल्ट रूप से kext अपना ऐक्सेलरेटर publish करता है (`src/kext/accel/rdna4accel.cpp`,
+   `src/kext/accel/ioaccel_thunks.S`) और Metal को अपने Metal ड्राइवर बंडल का नाम बताता है, और WindowServer और ऐप उसी पर चलते हैं; कमांड
+   स्ट्रीम kext के रनटाइम (`src/kext/compute/n48nkext.cpp`) से सबमिट होती है और `air2amdgpu` शेडर को AIR से
    ट्रांसलेट करता है। `rdna4-accel=0 rdna4-pvgpu=1` के साथ kext इसके बजाय Apple के `AppleParavirtGPU` का होस्ट बनता है
-   (`src/pvgpu.cpp`) और उसकी कमांड स्ट्रीम कार्ड पर चलाता है। दोनों ही स्थितियों में डिस्प्ले को कार्ड का
-   डिस्प्ले इंजन स्कैन आउट करता है (`src/pvscanout.hpp`)।
+   (`src/kext/pvgpu/pvgpu.cpp`) और उसकी कमांड स्ट्रीम कार्ड पर चलाता है। दोनों ही स्थितियों में डिस्प्ले को कार्ड का
+   डिस्प्ले इंजन स्कैन आउट करता है (`src/kext/pvgpu/pvscanout.hpp`)।
 
 हर लेयर को जो मिला, वह registry में publish होता है (`AtomBIOS,*`, `Discovery,*`, `Pipe,*`, `Modes,Count`,
 `VRAM,TotalMB`, ...), और `ioreg` से देखा जा सकता है।
@@ -489,7 +489,7 @@ sudo rdna4-run sensors                # temperature, power, clocks
 sudo rdna4-run load k.hsaco my_kernel # load a code object, describe a kernel
 ```
 
-C से, `userspace/rdna4-run/librdna4.h`:
+C से, `src/gpubundle/include/librdna4.h`:
 
 ```c
 rdna4_t gpu;              rdna4_open(&gpu);

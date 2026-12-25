@@ -27,13 +27,13 @@ done later in the Metal bundle (EASU on the drawable at present), a separate pro
 
 ## Where the display-mode route would have gone (not taken)
 
-- Native present path: `RDNA4PvHost` present code (`src/pvgpu.cpp`, about line 8500) copies or scales each frame into the head's
+- Native present path: `RDNA4PvHost` present code (`src/kext/pvgpu/pvgpu.cpp`, about line 8500) copies or scales each frame into the head's
   scanout with a compute dispatch in the frame's IB. `scale.cl` already runs there for "looks like" frames larger than the head
   (`scaleKernel`, `scaleFrame`). FSR goes beside it: frames smaller than the head both ways.
-- Mode switch: `deviceSwitchTo` and `head2SwitchTo` (`src/plugin.cpp`) already keep the head on its largest mode for a
-  `Modes::SourceScaled` mode. `Translator::scaledFrame` (`src/ndrv.cpp`) tells the cursor (`PvScanout::cursorMove`) and the pipe's mode
-  attribute 0x10 (`src/rdna4accel.cpp`) the frame's size. Upscaled modes reuse all of that.
-- Kernels: OpenCL C compiled by clang for gfx1201 with `-nogpulib` (`tools/gen/build-shaders.sh` -> `src/*_codeobj.h`), loaded with
+- Mode switch: `deviceSwitchTo` and `head2SwitchTo` (`src/kext/common/plugin.cpp`) already keep the head on its largest mode for a
+  `Modes::SourceScaled` mode. `Translator::scaledFrame` (`src/kext/display/ndrv.cpp`) tells the cursor (`PvScanout::cursorMove`) and the pipe's mode
+  attribute 0x10 (`src/kext/accel/rdna4accel.cpp`) the frame's size. Upscaled modes reuse all of that.
+- Kernels: OpenCL C compiled by clang for gfx1201 with `-nogpulib` (`tools/gen/build-shaders.sh` -> `src/kext/shaders/*_codeobj.h`), loaded with
   `rtLoad`.
 
 ## Step 0 result (2026-11-24, on the test machine: Samsung 4K over DP, Tahoe 26.6.2)
@@ -55,7 +55,7 @@ EASU/RCAS kernels, run from the bundle on the drawable) and replaces steps 2 and
 
 ## Route chosen: the Metal bundle (2026-11-24, Sunneva)
 
-Built (`tools/metal/native/RDNA4MTLDevice.mm`, "Super Resolution" at its end; off unless `RDNA4_FSR=1` or RDNA4Gadget's
+Built (`src/gpubundle/driver/RDNA4MTLDevice.mm`, "Super Resolution" at its end; off unless `RDNA4_FSR=1` or RDNA4Gadget's
 `SuperResolution` preference is on, `defaults write com.rx4darwin.RDNA4Gadget SuperResolution -bool true`; sharpness `Sharpness` or
 `RDNA4_FSR_SHARPNESS`, thousandths of a stop, default 200):
 
@@ -64,7 +64,7 @@ Built (`tools/metal/native/RDNA4MTLDevice.mm`, "Super Resolution" at its end; of
   window's backing scale) in both directions, in an 8-bit or 10-bit format, keeps its own size; the app is told the size it asked for.
 - `nextDrawable` gives the app an `RDNA4UpscaledDrawable`: its texture a private one of the asked size (one per real drawable texture).
 - Presenting it (a command buffer's `presentDrawable:`, or its own `present`) records a step after the app's draws: EASU into an
-  intermediate VRAM image of the layer's size, RCAS into the real drawable's texture (`src/shaders/fsr1.cl`, `src/fsr1_codeobj.h`,
+  intermediate VRAM image of the layer's size, RCAS into the real drawable's texture (`src/kext/shaders/fsr1.cl`, `src/kext/shaders/fsr1_codeobj.h`,
   `rdna4_dispatch`), then the real drawable is presented.
 
 Card-tested (2026-11-24, rig): a test window (1280x720 points at 2x, drawables of 640x360) shows FSR's output, 2560x1440, sharp edges

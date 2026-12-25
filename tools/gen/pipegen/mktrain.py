@@ -3,12 +3,12 @@
 
 What Linux does to bring a DisplayPort link up (pipegen's "dplink" scenario: dp_enable_link_phy and
 dp_perform_link_training inside perform_link_training_with_retries), one run per simulated sink, as the
-sequence of things src/dptrain.cpp asks of its Io: the transmitter on and off, the training pattern, each
+sequence of things src/kext/io/dp/dptrain.cpp asks of its Io: the transmitter on and off, the training pattern, each
 lane's drive, every DPCD transfer with its bytes, and the delays. test/atomdump.cpp runs DpTrain against the
 same sinks and holds its sequence against these.
 
 In that sequence a pattern or a transmitter command is one event. The link encoder registers Linux writes for
-them are a second table per run, in order, for src/dpphy.cpp's steps to be held against."""
+them are a second table per run, in order, for src/kext/io/dp/dpphy.cpp's steps to be held against."""
 import re, sys
 
 commit, runs = sys.argv[1], sys.argv[2:]

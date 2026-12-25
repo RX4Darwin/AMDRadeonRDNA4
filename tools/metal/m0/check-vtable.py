@@ -54,7 +54,7 @@ def norm(s):
 for i in sorted(h):
     ha, aa = h[i], a.get(i, '<none>')
     # A different method is a mismatch; so is the same method that Tahoe's IOPCIDevice overrides where the header inherits it from a base class: the
-    # kext linker then redirects that base-class symbol to IOPCIDevice's method for the whole kext, unless the nub overrides it (src/pvgpu.hpp).
+    # kext linker then redirects that base-class symbol to IOPCIDevice's method for the whole kext, unless the nub overrides it (src/kext/pvgpu/pvgpu.hpp).
     redirected = aa.startswith('IOPCIDevice::') and not ha.startswith('IOPCIDevice::') and '~' not in aa
     if ha != aa and (redirected or norm(ha).split('::')[1:] != norm(aa).split('::')[1:]):
         bad += 1

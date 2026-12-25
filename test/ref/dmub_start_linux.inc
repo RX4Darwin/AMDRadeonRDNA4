@@ -5,7 +5,7 @@
 // windows (offset and size in its framebuffer, all in VRAM), then dmub_srv_hw_reset, dmub_srv_hw_init (no
 // backdoor load) and dmub_srv_wait_for_auto_load, as the register reads and writes they made against a
 // model (a running firmware that stops at once and comes up at once). Registers are DCN dword offsets; the
-// framebuffer is at kDmubLinuxFb. test/dmubload-test.cpp holds src/dmubload.cpp against it.
+// framebuffer is at kDmubLinuxFb. test/dmubload-test.cpp holds src/kext/dmub/dmubload.cpp against it.
 
 static const uint32_t kDmubLinuxFwVersion = 0x0a005000, kDmubLinuxFbSize = 0x15d000;
 static const uint64_t kDmubLinuxFb = 0x00f0000000000000ull;

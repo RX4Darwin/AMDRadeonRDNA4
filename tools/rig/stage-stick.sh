@@ -52,7 +52,7 @@ fi
 [ -f "$RUN_BIN" ] || die "$RUN_BIN does not exist (run tools/build/build-osxcross.sh, or pass --rebuild)"
 # Up to date = no tracked build input is newer than the binary. Conservative (a checkout or merge touches files): then rebuild.
 stale_kext="$(git ls-files src include Makefile tools/build/build-osxcross.sh lib 2>/dev/null | while read -r f; do [ -f "$f" ] && [ "$f" -nt "$KEXT_BIN" ] && echo "$f"; done | head -3)"
-stale_run="$(git ls-files userspace/rdna4-run include Makefile 2>/dev/null | while read -r f; do [ -f "$f" ] && [ "$f" -nt "$RUN_BIN" ] && echo "$f"; done | head -3)"
+stale_run="$(git ls-files src/gpubundle/helpers/rdna4-run include Makefile 2>/dev/null | while read -r f; do [ -f "$f" ] && [ "$f" -nt "$RUN_BIN" ] && echo "$f"; done | head -3)"
 if [ "$DRY" = 0 ] || [ "$REBUILD" = 0 ]; then
 	[ -z "$stale_kext" ] || die "$PROD/AMDRadeonRDNA4.kext is older than $(echo $stale_kext | tr '\n' ' ')- rebuild (tools/build/build-osxcross.sh or --rebuild)"
 	[ -z "$stale_run" ] || die "$PROD/bin/rdna4-run is older than $(echo $stale_run | tr '\n' ' ')- rebuild (tools/build/build-osxcross.sh or --rebuild)"

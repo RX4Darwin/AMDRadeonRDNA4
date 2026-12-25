@@ -32,7 +32,7 @@ Lilu provides (`nm -u`, the same set in RELEASE and DEBUG, except DEBUG also has
 | `FileIO::readFileData` | one file read in `pvgpu.cpp` |
 | `_lilu_os_log` (`_kern_os_free` in DEBUG) | `SYSLOG`/`DBGLOG` inside `plugin_start.cpp` and Lilu headers |
 
-Our own logging (`rdna4Log`, `FBLOG`, `PLOG`) is ours (`src/klog.cpp`). Our code never calls `DBGLOG` or `SYSLOG`. `UserPatcher`,
+Our own logging (`rdna4Log`, `FBLOG`, `PLOG`) is ours (`src/kext/common/klog.cpp`). Our code never calls `DBGLOG` or `SYSLOG`. `UserPatcher`,
 `MachInfo`, `NVStorage`, `Disassembler` and `applyLookupPatch` are not used either.
 
 Only four source files include Lilu headers: `plugin.cpp` (`plugin_start.hpp`, `kern_api.hpp`, `kern_util.hpp`), `pvhooks.cpp`
@@ -58,7 +58,7 @@ Only four source files include Lilu headers: `plugin.cpp` (`plugin_start.hpp`, `
 Things that look like Lilu but are not:
 
 - **Boot-args.** `PE_parse_boot_argn` (94 uses in 16 files) is a kernel KPI. `Trial::bootArg` and `Trial::option` (67 uses) are ours
-  (`src/trial.cpp`: boot-arg, then the `rdna4-settings` NVRAM variable, then built-in defaults). Lilu's `checkKernelArgument` and
+  (`src/kext/common/trial.cpp`: boot-arg, then the `rdna4-settings` NVRAM variable, then built-in defaults). Lilu's `checkKernelArgument` and
   `lilu_get_boot_args` are called only inside `plugin_start.cpp`.
 - **NVRAM.** `compute.cpp` and `trial.cpp` use Lilu's vendor GUID `4D1FDA02-…` as a string constant. They go through
   `IORegistryEntry` directly, not Lilu's `NVStorage`.
@@ -94,7 +94,7 @@ Lilu's first `saveLoadedKextPanicList` notice. IOSurface was missed on Sequoia 1
   `getControllerWorkLoop`.
 - IOAcceleratorFamily2: `enableAccelerator`, `getPlaneIOSurface`, `writePerformanceStats`, a reserved slot,
   `IOAccelSysMemory::withMemoryDescriptor`; **531 thunk targets**, **16 vtables** (468 slot checks), **6 base metaclasses**
-  (`src/ioaccel_*.inc`, generated from KDK 26.5.2).
+  (`src/kext/accel/ioaccel_*.inc`, generated from KDK 26.5.2).
 - IOSurface: 15 accessor functions.
 
 This is by far the largest use by count. It needs only a symbol reader, not a patcher.
@@ -224,7 +224,7 @@ Nothing to replace: our user-space patches are applied by our own code inside th
 
 ### E. Utilities
 
-The kmod start function and the IOResources IOService replace `plugin_start.cpp` (~50 lines). `src/kmod_info.c` already exists by
+The kmod start function and the IOResources IOService replace `plugin_start.cpp` (~50 lines). `src/kext/common/kmod_info.c` already exists by
 hand, and `_realmain`/`_antimain` would point at our own functions. `getKernelVersion()` becomes `version_major`, `FunctionCast` becomes
 `reinterpret_cast`. The run-mode gating (normal, installer/recovery, safe mode) and the kernel range `BigSur..Tahoe` become our own
 checks. One behaviour change to note: Lilu disables itself, and so us, on `-s` single-user boots (issue 22). A standalone kext would
@@ -377,7 +377,7 @@ What each path means for us:
   again afterwards never brings the card back. Lilu loaded from the same auxiliary collection would arrive just as late.
   Lilu is also built to be injected by a bootloader.
 - **What path 2 makes possible in return:** linking against the system collection. That allows a real `IOFramebuffer`
-  subclass of our own, as the kext was before it became a Lilu plugin (`src/device.cpp` header), and a real
+  subclass of our own, as the kext was before it became a Lilu plugin (`src/kext/display/device.cpp` header), and a real
   `IOGraphicsAccelerator2` subclass, with no run-time thunks and no `solveSymbol` for public C++ symbols.
 - **What stays the same on both paths:** the 26 routes of section 4 still need an inline patcher, our own (option 2 or
   3), because Lilu cannot be counted on there. The private kernel symbols (`_kmod`, `_physmap_base`, `cs_validate_page`
@@ -455,7 +455,7 @@ Liberator already sets.
 
 Built (RELEASE and DEBUG) and host-tested; **not card-run**. The default boot is unchanged.
 
-- **Own symbol reader:** `src/machsym.cpp`. It follows Lilu's `kern_mach.cpp`: the running kernel's header is found from
+- **Own symbol reader:** `src/kext/common/machsym.cpp`. It follows Lilu's `kern_mach.cpp`: the running kernel's header is found from
   `IOLog` down in 1 MiB steps to the boot collection's `MH_FILESET` header, then at that collection's `__TEXT_EXEC`; a
   kext's header is its `kmod_info` address; symbols come from the image's `__LINKEDIT` with every range bounds-checked.
   `make test` runs `test/machsym-test.sh`, which checks it against `nm` on the newest KDK's kernel and kexts and on this
@@ -464,7 +464,7 @@ Built (RELEASE and DEBUG) and host-tested; **not card-run**. The default boot is
 - **Card check of the reader:** `sudo sysctl debug.rdna4_symcheck=1` compares it with Lilu's `solveSymbol` on 10 kernel
   symbols we use and 9 in IONDRVSupport, IOGraphicsFamily, IOPCIFamily and IOSurface; the log says
   `symcheck: N of M symbols as Lilu finds them`. It only reads.
-- **Own kext-load notices:** boot-arg `rdna4-kextpoll=1`. All eight watches (`rdna4WatchKexts`, `src/kextwatch.hpp`) then
+- **Own kext-load notices:** boot-arg `rdna4-kextpoll=1`. All eight watches (`rdna4WatchKexts`, `src/kext/common/kextwatch.hpp`) then
   go to one poll of the kernel's `kmod` list, lateNdrvCheck's poll made general: every 20 ms to 60 s, every 2 s to
   120 s, then every 10 s while a watched kext is still missing; a kext is handled on the poll after the one that first
   lists it, oldest first. None goes to Lilu's `onKextLoad`. Indices still come from Lilu's patcher (`loadKinfo`, in our

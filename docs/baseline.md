@@ -63,7 +63,7 @@ The memory clock stays at its highest step with the displays on; how much of the
 Install the kext and `.pkg` from one commit and close other apps. `mtlprobe` is built from this repository:
 
 ```bash
-clang -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -O2 -w -Iinclude -framework Foundation -framework Metal -framework AppKit -framework QuartzCore -framework IOSurface -framework IOKit tools/metal/m1/mtlprobe.m -o mtlprobe
+clang -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -O2 -w -Isrc/kext/include -framework Foundation -framework Metal -framework AppKit -framework QuartzCore -framework IOSurface -framework IOKit tools/metal/m1/mtlprobe.m -o mtlprobe
 ```
 
 ```bash

@@ -1,4 +1,4 @@
-// pcibar-test: src/pcibar.hpp's search for IOPCIFamily's 1 GiB BAR cap, on made-up bytes and, given one, on the probe
+// pcibar-test: src/kext/common/pcibar.hpp's search for IOPCIFamily's 1 GiB BAR cap, on made-up bytes and, given one, on the probe
 // function of a real IOPCIFamily (x86_64 slice, whose __TEXT starts at file offset 0):
 //   pcibar-test [<IOPCIFamily x86_64 file> <hex offset of probeBaseAddressRegister>]
 #include "pcibar.hpp"

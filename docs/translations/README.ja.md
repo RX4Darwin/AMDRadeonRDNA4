@@ -49,7 +49,7 @@ macOS には RDNA 3 や RDNA 4 のドライバーがありません。Apple の 
 | <sub>Radeon RX 9060 XT</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590` (`0xC0`)</sub> | <sub>**実験的：ユーザー環境でのみ動作。** RX 9060 XT 8 GB（Tahoe 26.6.2、HDMI ディスプレイ 2 台、issue #34）では初期化処理がすべて完了し、WindowServer がカード上で合成します：Liquid Glass、Metal、144 Hz と 240 Hz の HDMI。Intel iGPU を搭載したマシン上の RX 9060 XT 16 GB（Tahoe 26.7.2、issue #42）では初期化は完了するものの、WindowServer がディスプレイのセットアップ中に異常終了します（未解決）。別のユーザーの RX 9060 XT は、MSI MP243X を DisplayPort 経由で 75 Hz と 100 Hz で駆動しています（Tahoe 26.7.4、issue #127）。kext はこのカード専用のファームウェア一式（PSP 14.0.2、SMU 14.0.2、SDMA 7.0.0、GC 12.0.0）を同梱しており、カードが報告する GC バージョンに応じて選択します。Linux 上の RX 9060 XT 16 GB での実測：レジスタベースと `GB_ADDR_CONFIG` は RX 9070 XT と同一、シェーダーエンジン 2 基とコンピュートユニット 32 基。その VBIOS のディスプレイパス（DisplayPort 2 系統、HDMI 1 系統）はホストテストで解析でき、kext の三角形およびカラー三角形のストリームも正しく描画されました。さらに、このカードの VBIOS とファームウェアを使ったエミュレーター上で、kext は初期化の全ステージを通過します（PR 17）。こちらでは Navi 44 カードで動かしたことがありません。</sub> |
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>RX 9060 XT と同様ですが未テストです。現時点では RX 9060 XT（コンピュートユニット 32 基）として名前付け・カウントされます。</sub> |
 
-カードごとに異なる情報（VRAM 容量、シェーダーエンジン、ディスプレイパス、コンピュートプールの配置）は、決め打ちせずカードから読み取ります（`src/sku.hpp` にあるのは名前とコンピュートユニット数だけです）。`lib/linux-firmware/amdgpu/` に両チップ分のファームウェアがあれば、1 つの kext に両方が同梱されます（`tools/build/fetch-firmware.sh` が両方を取得します）。ビルドに含まれていないファームウェアを必要とするカードは、ファームウェアのステージでその旨のメッセージを出して停止します。
+カードごとに異なる情報（VRAM 容量、シェーダーエンジン、ディスプレイパス、コンピュートプールの配置）は、決め打ちせずカードから読み取ります（`src/kext/amdgpu/sku.hpp` にあるのは名前とコンピュートユニット数だけです）。`lib/linux-firmware/amdgpu/` に両チップ分のファームウェアがあれば、1 つの kext に両方が同梱されます（`tools/build/fetch-firmware.sh` が両方を取得します）。ビルドに含まれていないファームウェアを必要とするカードは、ファームウェアのステージでその旨のメッセージを出して停止します。
 
 Linux 上の RX 9060 XT でディスプレイエンジンのレジスタを順に読み出したところ（`tools/linux/linux-capture.sh`）、`ODM_MEM_PWR_CTRL2` でマシンがフリーズしました。kext はこのレジスタを読みません。詳細は `docs/emu-linux.md` を参照してください。
 
@@ -87,7 +87,7 @@ macOS 26 では Lilu **1.7.1 以降**が必要です（それより古い Lilu �
 
 ### Metal
 
-ドライバーはカード専用の Metal ドライバーを持っています。Apple の Metal.framework が読み込む Metal プラグイン（`AMDRadeonRDNA4MTLDriver.bundle`）で、ドライバー独自のアクセラレーターとコマンドサブミッション上で動作します。つまり仮想 GPU なしのネイティブ Metal です。WindowServer とアプリはデフォルトでこれを使います（`src/trial.cpp`、`rdna4-accel`、`rdna4-nativews`）。シェーダーは Apple の AIR として渡され、ヘルパー（`tools/metal/m3/air2amdgpu.cpp`、LLVM）が gfx1201 向けに変換します。
+ドライバーはカード専用の Metal ドライバーを持っています。Apple の Metal.framework が読み込む Metal プラグイン（`AMDRadeonRDNA4MTLDriver.bundle`）で、ドライバー独自のアクセラレーターとコマンドサブミッション上で動作します。つまり仮想 GPU なしのネイティブ Metal です。WindowServer とアプリはデフォルトでこれを使います（`src/kext/common/trial.cpp`、`rdna4-accel`、`rdna4-nativews`）。シェーダーは Apple の AIR として渡され、ヘルパー（`src/gpubundle/helpers/air2amdgpu/air2amdgpu.cpp`、LLVM）が gfx1201 向けに変換します。
 
 - デスクトップ：WindowServer はカード上で合成し、カードのディスプレイエンジンがスキャンアウトします。ログインウインドウ、Dock、ぼかしガラスを含む Liquid Glass、アプリのウインドウ、アニメーション壁紙。
 - コンピュート（間接ディスパッチを含む）とブリット。あらゆる形式の描画（インデックス、インスタンス、間接、プリミティブリスタート）、頂点ディスクリプタ（動的ストライドを含む）、最大 8 個のカラーアタッチメント、ブレンディング（デュアルソースブレンディングを含む）、深度テストとステンシルテスト、2x・4x・8x マルチサンプリング、sRGB、ミップレベル付きテクスチャ、テクスチャビューと配列、3D テクスチャ、IOSurface。
@@ -97,7 +97,7 @@ macOS 26 では Lilu **1.7.1 以降**が必要です（それより古い Lilu �
 - Safari と Chrome での WebGL（Safari のサンドボックス化された GPU プロセスは `rdna4-webkitgpu` によってバンドルの読み込みが許可されます。デフォルトで有効）。
 - 動作確認には `tools/metal/m1/mtlprobe.m` を使います（`mtlprobe all`）。
 
-**Apple の準仮想化 GPU**（0.4.0 より前のデフォルト。現在は `rdna4-accel=0 rdna4-pvgpu=1`）も代替手段として残してあります。macOS には仮想マシン用の準仮想化 GPU（`AppleParavirtGPU`）向け Metal ドライバーが同梱されており、`make PVGPU=1` でビルドすると kext がカード上でそのホスト役を務め（`src/pvgpu.cpp`）、Apple のコマンドストリームを RX 9070 上で実行します。このモードにはレイトレーシング、Metal ヒープ、引数バッファ、間接コマンドバッファがなく、シェーダーが使えるテクスチャはステージあたり最大 16 枚のため、一部のアプリ（Dawn 経由の Chrome の WebGL）は動作しません。
+**Apple の準仮想化 GPU**（0.4.0 より前のデフォルト。現在は `rdna4-accel=0 rdna4-pvgpu=1`）も代替手段として残してあります。macOS には仮想マシン用の準仮想化 GPU（`AppleParavirtGPU`）向け Metal ドライバーが同梱されており、`make PVGPU=1` でビルドすると kext がカード上でそのホスト役を務め（`src/kext/pvgpu/pvgpu.cpp`）、Apple のコマンドストリームを RX 9070 上で実行します。このモードにはレイトレーシング、Metal ヒープ、引数バッファ、間接コマンドバッファがなく、シェーダーが使えるテクスチャはステージあたり最大 16 枚のため、一部のアプリ（Dawn 経由の Chrome の WebGL）は動作しません。
 
 ### OpenGL
 
@@ -105,8 +105,8 @@ macOS の OpenGL 4.1 は Metal 上で動作します（`AppleMetalOpenGLRenderer
 
 ### Vulkan
 
-- Metal 上の **MoltenVK 経由**：Vulkan アプリやゲームは通常の Mac と同じように動作します（vkQuake が 3840x2160 で約 82 fps）。ドライバー独自の Metal デバイスは Metal 引数バッファに対応しているため、MoltenVK はそのまま動作します。Apple の準仮想化ドライバー（引数バッファ非対応）上では、`userspace/moltenvk/install.sh`（ユーザーごとに 1 回）で引数バッファを無効にします。
-- macOS 向けにビルドした Mesa の Vulkan ドライバー **RADV**（`make mesa`、`userspace/vulkan/`）：Metal を介さずにカード上で Vulkan が動作し、ウインドウ表示（`VK_EXT_metal_surface`）、最大 6 プログラムの同時実行に対応します。Khronos のローダーを使うプログラムは、ドライバーバンドル内のマニフェスト（後述）から RADV を見つけます。`userspace/vulkan/radv-app.sh` は、MoltenVK 向けにビルドされたアプリを RADV で動かすコピーを作成します（vkQuake が 3840x2160 で約 87 fps）。
+- Metal 上の **MoltenVK 経由**：Vulkan アプリやゲームは通常の Mac と同じように動作します（vkQuake が 3840x2160 で約 82 fps）。ドライバー独自の Metal デバイスは Metal 引数バッファに対応しているため、MoltenVK はそのまま動作します。Apple の準仮想化ドライバー（引数バッファ非対応）上では、`src/gpubundle/vulkan/moltenvk/install.sh`（ユーザーごとに 1 回）で引数バッファを無効にします。
+- macOS 向けにビルドした Mesa の Vulkan ドライバー **RADV**（`make mesa`、`src/gpubundle/vulkan/`）：Metal を介さずにカード上で Vulkan が動作し、ウインドウ表示（`VK_EXT_metal_surface`）、最大 6 プログラムの同時実行に対応します。Khronos のローダーを使うプログラムは、ドライバーバンドル内のマニフェスト（後述）から RADV を見つけます。`src/gpubundle/vulkan/radv-app.sh` は、MoltenVK 向けにビルドされたアプリを RADV で動かすコピーを作成します（vkQuake が 3840x2160 で約 87 fps）。
 
 ### ビデオ
 
@@ -153,7 +153,7 @@ macOS の OpenGL 4.1 は Metal 上で動作します（`AppleMetalOpenGLRenderer
 
 </div>
 
-カードとドライバーのためのメニューバーアプリです。インストーラーが `RDNA4Gadget.app` を /Applications に入れます。`make gadget` を使うと `userspace/gadget` からビルドできます。macOS 13 以降が必要です。
+カードとドライバーのためのメニューバーアプリです。インストーラーが `RDNA4Gadget.app` を /Applications に入れます。`make gadget` を使うと `src/gadget` からビルドできます。macOS 13 以降が必要です。
 
 - **読み取り値**：メニューバーにカードの温度を表示し、必要なら電力も表示します。クリックすると、ホットスポット温度、GPU とメモリのクロック、負荷、ファン、使用中のビデオメモリと、直近 2 分間の温度と電力のグラフが表示されます。
 - **Driver**：インストール済みのバージョンを最新リリースと並べて表示し、新しいリリースが出ると通知します。ドライバーのインストール、アップデート、削除を行えます。kext は OpenCore を起動した EFI に配置され、元に戻せるように古い `config.plist` が残されます。テストビルドは、希望した場合にのみ提示されます。
@@ -263,9 +263,9 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 
 すべてバンドル内に収まっています。WindowServer のサンドボックスでは `/Library/Frameworks` のライブラリをマップできないためです。Metal は SIP のファイルシステム保護がオフ（`csr-active-config` のビット 1）の場合にのみ `/Library/GPUBundles` からバンドルを読み込みます。kext とバンドルは同じリリースのものでなければなりません（0.4.0 でバンドル名が `AMDRadeonRDNA4Metal.bundle` から変わりました）。
 
-開発時は、`sudo tools/metal/native/install.sh <bundle>` でドライバーバンドルだけをビルド成果物に置き換えられます。
+開発時は、`sudo src/gpubundle/install.sh <bundle>` でドライバーバンドルだけをビルド成果物に置き換えられます。
 
-ブート引数は不要です。ドライバーのデフォルト（`src/trial.cpp`）は高速化デスクトップで、WindowServer と Metal がドライバー独自のアクセラレーター上で動作します。代わりにカード上で Apple の準仮想化 GPU を使う場合（0.4.0 より前のデスクトップ）は、`rdna4-accel=0 rdna4-pvgpu=1` を指定します。
+ブート引数は不要です。ドライバーのデフォルト（`src/kext/common/trial.cpp`）は高速化デスクトップで、WindowServer と Metal がドライバー独自のアクセラレーター上で動作します。代わりにカード上で Apple の準仮想化 GPU を使う場合（0.4.0 より前のデスクトップ）は、`rdna4-accel=0 rdna4-pvgpu=1` を指定します。
 
 ## ブート引数
 
@@ -328,12 +328,12 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 
 macOS ドライバーのないカードでは、macOS は Apple の汎用 `IONDRVFramebuffer` とそのブート NDRV でファームウェアのフレームバッファを駆動します。この NDRV は 1 つのモードしか知らず、モニターについても何も知りません。このドライバーが NDRV に出すリクエストは、すべて `IONDRVFramebuffer::doDriverIO` を通ります。
 
-1. **フック**（`src/plugin.cpp`）：Lilu が `doDriverIO` をルーティングし、Navi 48 カード上のフレームバッファには kext が応答し、それ以外は Apple のコードが処理します。（単体の `IOFramebuffer` kext はロードできません。そのフレームワークはシステムのカーネルコレクションにあり、OpenCore が注入するのはブートコレクションのほうで、さらに Tahoe ではアドホック署名の kext に対して `/Library/Extensions` が閉じられているためです。）
-2. **デバイス**（`src/device.cpp`）：BAR5 レジスタ、VBIOS、IP discovery、ファームウェアが点灯させたパイプ、モニターの EDID、モードテーブル。
-3. **応答**（`src/ndrv.cpp`）：モード、タイミング、接続状態、EDID、ディスプレイ電源には kext の状態から応答します。IOFramebuffer 側（モードのキャッシュ、コンソール、電源管理）は Apple のコードが引き続き担当します。
-4. **ディスプレイ**：モード切り替え、追加パイプ、リンクトレーニング、スリープはディスプレイエンジンに送られます。その多くはディスプレイマイクロコントローラー（DMUB）のコマンド経由で、`amdgpu` と同じ方法で行います（`src/modeset.cpp`、`src/pipe2.cpp`、`src/dptrain.cpp`）。
-5. **コンピュート**（`src/compute.cpp`、`src/runtime.cpp`）：PSP がファームウェアを読み込み、続いて SMU、グラフィックスエンジンとコンピュートエンジン、コピーエンジン、GPU のページテーブルが立ち上がります。
-6. **Metal**（`make PVGPU=1`）：デフォルトでは kext が独自のアクセラレーター（`src/rdna4accel.cpp`、`src/ioaccel_thunks.S`）を公開し、Metal にその Metal ドライバーバンドルの名前を伝えます。WindowServer とアプリはその上で動作し、コマンドストリームは kext のランタイム（`src/n48nkext.cpp`）経由でサブミットされ、シェーダーは `air2amdgpu` によって AIR から変換されます。`rdna4-accel=0 rdna4-pvgpu=1` の場合は、kext が代わりに Apple の `AppleParavirtGPU` のホスト役を務め（`src/pvgpu.cpp`）、そのコマンドストリームをカード上で実行します。どちらの場合も、ディスプレイのスキャンアウトはカードのディスプレイエンジンが行います（`src/pvscanout.hpp`）。
+1. **フック**（`src/kext/common/plugin.cpp`）：Lilu が `doDriverIO` をルーティングし、Navi 48 カード上のフレームバッファには kext が応答し、それ以外は Apple のコードが処理します。（単体の `IOFramebuffer` kext はロードできません。そのフレームワークはシステムのカーネルコレクションにあり、OpenCore が注入するのはブートコレクションのほうで、さらに Tahoe ではアドホック署名の kext に対して `/Library/Extensions` が閉じられているためです。）
+2. **デバイス**（`src/kext/display/device.cpp`）：BAR5 レジスタ、VBIOS、IP discovery、ファームウェアが点灯させたパイプ、モニターの EDID、モードテーブル。
+3. **応答**（`src/kext/display/ndrv.cpp`）：モード、タイミング、接続状態、EDID、ディスプレイ電源には kext の状態から応答します。IOFramebuffer 側（モードのキャッシュ、コンソール、電源管理）は Apple のコードが引き続き担当します。
+4. **ディスプレイ**：モード切り替え、追加パイプ、リンクトレーニング、スリープはディスプレイエンジンに送られます。その多くはディスプレイマイクロコントローラー（DMUB）のコマンド経由で、`amdgpu` と同じ方法で行います（`src/kext/display/modeset.cpp`、`src/kext/display/pipe2/pipe2.cpp`、`src/kext/io/dp/dptrain.cpp`）。
+5. **コンピュート**（`src/kext/compute/compute.cpp`、`src/kext/compute/runtime.cpp`）：PSP がファームウェアを読み込み、続いて SMU、グラフィックスエンジンとコンピュートエンジン、コピーエンジン、GPU のページテーブルが立ち上がります。
+6. **Metal**（`make PVGPU=1`）：デフォルトでは kext が独自のアクセラレーター（`src/kext/accel/rdna4accel.cpp`、`src/kext/accel/ioaccel_thunks.S`）を公開し、Metal にその Metal ドライバーバンドルの名前を伝えます。WindowServer とアプリはその上で動作し、コマンドストリームは kext のランタイム（`src/kext/compute/n48nkext.cpp`）経由でサブミットされ、シェーダーは `air2amdgpu` によって AIR から変換されます。`rdna4-accel=0 rdna4-pvgpu=1` の場合は、kext が代わりに Apple の `AppleParavirtGPU` のホスト役を務め（`src/kext/pvgpu/pvgpu.cpp`）、そのコマンドストリームをカード上で実行します。どちらの場合も、ディスプレイのスキャンアウトはカードのディスプレイエンジンが行います（`src/kext/pvgpu/pvscanout.hpp`）。
 
 各レイヤーが取得した情報はレジストリに公開され（`AtomBIOS,*`、`Discovery,*`、`Pipe,*`、`Modes,Count`、`VRAM,TotalMB` など）、`ioreg` で確認できます。
 
@@ -349,7 +349,7 @@ sudo rdna4-run sensors                # 温度、電力、クロック
 sudo rdna4-run load k.hsaco my_kernel # コードオブジェクトを読み込み、カーネルの情報を表示
 ```
 
-C からは `userspace/rdna4-run/librdna4.h` を使います：
+C からは `src/gpubundle/include/librdna4.h` を使います：
 
 ```c
 rdna4_t gpu;              rdna4_open(&gpu);

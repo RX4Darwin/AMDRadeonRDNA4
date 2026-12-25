@@ -11,7 +11,7 @@ A checklist for each binary release, from reading the build on 2026-11-23. It is
 | kext | Tables and register sequences from Linux's amdgpu | MIT | `Contents/Resources/LICENSE.amdgpu-code` |
 | bundle, `bin/` | Mesa's RADV | MIT, one file BSL-1.0 | `Contents/Resources/Licenses/Mesa-*` |
 | bundle, `bin/` | The Mesa patches and ABI header from Navi48-MacOS and Navi48-bringup | MIT, BSD 3-Clause | `Contents/Resources/Licenses/Navi48-*` |
-| bundle | LLVM and lld, linked statically into `air2amdgpu` (LLVM with our `tools/metal/m3/llvm-dpp-combine.patch`) | Apache-2.0 with LLVM exception | `Contents/Resources/Licenses/LLVM` |
+| bundle | LLVM and lld, linked statically into `air2amdgpu` (LLVM with our `src/gpubundle/helpers/air2amdgpu/llvm-dpp-combine.patch`) | Apache-2.0 with LLVM exception | `Contents/Resources/Licenses/LLVM` |
 | bundle | Microsoft's reference tessellator from Mesa (`lib/Mesa/src/gallium/auxiliary/tessellator`), compiled into the driver | MIT | `Contents/Resources/Licenses/Microsoft-tessellator` |
 | bundle | AMD FidelityFX SDK's FSR 3.1 upscaler passes, compiled into `fsr3.metallib` (`lib/FidelityFX-SDK`) | MIT | `Contents/Resources/Licenses/FidelityFX-SDK` |
 
@@ -31,6 +31,6 @@ A checklist for each binary release, from reading the build on 2026-11-23. It is
 - **APSL 2.0** asks that the source of the covered code is available. MacKernelSDK is public, and the repository pins its commit.
 - **Mesa's MIT notices** name many copyright holders, in each source file. The bundle carries Mesa's licence and the MIT text, not a list of
   every holder.
-- **AMD FidelityFX FSR 1 (MIT).** `src/shaders/fsr1.cl` is a port of `ffx_fsr1.h` (the `lib/FidelityFX-FSR` submodule) and carries
+- **AMD FidelityFX FSR 1 (MIT).** `src/kext/shaders/fsr1.cl` is a port of `ffx_fsr1.h` (the `lib/FidelityFX-FSR` submodule) and carries
   AMD's notice. Nothing ships it yet; once the kext or bundle embeds its code object, its licence text goes with the others above.
 - **LGPL references.** `docs/metal-spike.md` names reims-vgpu (LGPL-3.0-or-later) as read-only reference. Nothing here was compared against it.

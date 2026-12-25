@@ -61,7 +61,7 @@ nombre.
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>Como la RX 9060 XT, sin probar; por ahora se nombra y se cuenta como una RX 9060 XT (32 unidades de cómputo).</sub> |
 
 Todo lo que difiere entre las tarjetas (tamaño de la VRAM, motores de sombreado, rutas de pantalla, ubicación del grupo de cómputo) se lee
-de la tarjeta, no se supone (`src/sku.hpp` solo contiene los nombres y el número de unidades de cómputo). Un solo kext lleva el firmware de
+de la tarjeta, no se supone (`src/kext/amdgpu/sku.hpp` solo contiene los nombres y el número de unidades de cómputo). Un solo kext lleva el firmware de
 ambos chips cuando los dos conjuntos están en `lib/linux-firmware/amdgpu/` (`tools/build/fetch-firmware.sh` descarga ambos); una tarjeta cuyo conjunto
 falte en la compilación se detiene en la etapa del firmware con un mensaje que lo indica.
 
@@ -120,8 +120,8 @@ En macOS 26 se necesita Lilu **1.7.1 o posterior** (las versiones anteriores de 
 
 El controlador tiene su propio controlador Metal para la tarjeta: un plug-in de Metal (`AMDRadeonRDNA4MTLDriver.bundle`) que carga el
 Metal.framework de Apple, ejecutándose sobre el acelerador y el envío de comandos propios del controlador: Metal de forma nativa, sin GPU virtual.
-WindowServer y las aplicaciones lo usan de forma predeterminada (`src/trial.cpp`; `rdna4-accel`, `rdna4-nativews`). Los shaders llegan en el formato
-AIR de Apple y un programa auxiliar los traduce a gfx1201 (`tools/metal/m3/air2amdgpu.cpp`, LLVM).
+WindowServer y las aplicaciones lo usan de forma predeterminada (`src/kext/common/trial.cpp`; `rdna4-accel`, `rdna4-nativews`). Los shaders llegan en el formato
+AIR de Apple y un programa auxiliar los traduce a gfx1201 (`src/gpubundle/helpers/air2amdgpu/air2amdgpu.cpp`, LLVM).
 
 - El escritorio: WindowServer compone en la tarjeta, y el motor de pantalla de la tarjeta envía la imagen a las pantallas. La ventana de inicio de sesión, el
   Dock, Liquid Glass con su vidrio desenfocado, las ventanas de las aplicaciones, los fondos de pantalla animados.
@@ -139,7 +139,7 @@ AIR de Apple y un programa auxiliar los traduce a gfx1201 (`tools/metal/m3/air2a
 
 **La GPU paravirtual de Apple** (la opción predeterminada antes de la 0.4.0; ahora `rdna4-accel=0 rdna4-pvgpu=1`) se conserva como alternativa:
 macOS incluye un controlador Metal para la GPU paravirtual de sus máquinas virtuales (`AppleParavirtGPU`), y con `make PVGPU=1`
-el kext hace de anfitrión de esa GPU en la tarjeta (`src/pvgpu.cpp`), ejecutando el flujo de comandos de Apple en la RX 9070. No tiene trazado
+el kext hace de anfitrión de esa GPU en la tarjeta (`src/kext/pvgpu/pvgpu.cpp`), ejecutando el flujo de comandos de Apple en la RX 9070. No tiene trazado
 de rayos, heaps de Metal, búferes de argumentos ni búferes de comandos indirectos, y da a los shaders como máximo 16 texturas por etapa, por lo que
 algunas aplicaciones (el WebGL de Chrome mediante Dawn) no funcionan con ella.
 
@@ -154,10 +154,10 @@ El OpenGL 4.1 de macOS funciona sobre Metal (`AppleMetalOpenGLRenderer`) y, por 
 - **A través de MoltenVK** sobre Metal: las aplicaciones y juegos Vulkan funcionan como en cualquier Mac (vkQuake a 3840x2160,
   unos 82 fotogramas por segundo). El dispositivo Metal propio del controlador tiene búferes de argumentos de Metal, así que
   MoltenVK funciona sobre él sin cambios; en el controlador paravirtual de Apple (que carece de ellos)
-  `userspace/moltenvk/install.sh` (una vez por usuario) los desactiva.
-- **RADV**, el controlador Vulkan de Mesa, compilado para macOS (`make mesa`, `userspace/vulkan/`): Vulkan en la tarjeta sin
+  `src/gpubundle/vulkan/moltenvk/install.sh` (una vez por usuario) los desactiva.
+- **RADV**, el controlador Vulkan de Mesa, compilado para macOS (`make mesa`, `src/gpubundle/vulkan/`): Vulkan en la tarjeta sin
   Metal, en ventanas (`VK_EXT_metal_surface`), hasta seis programas a la vez. Los programas que usan el cargador de Khronos lo
-  encuentran a través del manifiesto del bundle del controlador (ver más abajo); `userspace/vulkan/radv-app.sh` crea una copia de
+  encuentran a través del manifiesto del bundle del controlador (ver más abajo); `src/gpubundle/vulkan/radv-app.sh` crea una copia de
   una aplicación compilada para MoltenVK que funciona con RADV (vkQuake a 3840x2160, unos 87 fotogramas por segundo).
 
 ### Video
@@ -233,7 +233,7 @@ cuantizadas. Hasta ahora solo se han probado operaciones sueltas, no un modelo c
 </div>
 
 Una aplicación de la barra de menús para la tarjeta y el controlador. El instalador coloca `RDNA4Gadget.app` en /Applications; `make gadget` la
-compila a partir de `userspace/gadget`. Necesita macOS 13 o posterior.
+compila a partir de `src/gadget`. Necesita macOS 13 o posterior.
 
 - **Lecturas**: la temperatura de la tarjeta, y su potencia si lo deseas, en la barra de menús. Un clic muestra el punto más caliente (hotspot), los
   relojes de la GPU y de la memoria, la carga, el ventilador y la memoria de video en uso, con gráficas de la temperatura y la potencia de los
@@ -383,9 +383,9 @@ Todo se queda dentro del bundle: el sandbox de WindowServer no le permite mapear
 carga un bundle de `/Library/GPUBundles` solo con la protección del sistema de archivos de SIP desactivada (bit 1 de `csr-active-config`). El kext
 y el bundle deben ser de la misma versión (la 0.4.0 renombró el bundle, que antes era `AMDRadeonRDNA4Metal.bundle`).
 
-Para desarrollo, `sudo tools/metal/native/install.sh <bundle>` sustituye solo el bundle del controlador por uno de una compilación.
+Para desarrollo, `sudo src/gpubundle/install.sh <bundle>` sustituye solo el bundle del controlador por uno de una compilación.
 
-No hacen falta argumentos de arranque: los valores predeterminados del controlador (`src/trial.cpp`) son el escritorio acelerado, con WindowServer y Metal sobre el
+No hacen falta argumentos de arranque: los valores predeterminados del controlador (`src/kext/common/trial.cpp`) son el escritorio acelerado, con WindowServer y Metal sobre el
 acelerador propio del controlador. Para usar en su lugar la GPU paravirtual de Apple en la tarjeta (el escritorio antes de la 0.4.0), define `rdna4-accel=0 rdna4-pvgpu=1`.
 
 ## Argumentos de arranque
@@ -458,25 +458,25 @@ En una tarjeta sin controlador de macOS, macOS maneja el framebuffer del firmwar
 su NDRV de arranque, que conoce un solo modo y nada del monitor. Cada petición que ese controlador hace a su NDRV pasa
 por `IONDRVFramebuffer::doDriverIO`.
 
-1. **Enganche** (`src/plugin.cpp`): Lilu redirige `doDriverIO`; a los framebuffers de una tarjeta Navi 48 les responde el kext,
+1. **Enganche** (`src/kext/common/plugin.cpp`): Lilu redirige `doDriverIO`; a los framebuffers de una tarjeta Navi 48 les responde el kext,
    a todo lo demás el código de Apple. (Un kext `IOFramebuffer` independiente no puede cargarse: su framework está en la colección
    de kernel del sistema, OpenCore inyecta en la de arranque, y Tahoe cierra `/Library/Extensions` a los kexts con firma
    ad hoc.)
-2. **Dispositivo** (`src/device.cpp`): los registros del BAR5, la VBIOS, el IP discovery, la canalización que encendió el firmware, los EDID
+2. **Dispositivo** (`src/kext/display/device.cpp`): los registros del BAR5, la VBIOS, el IP discovery, la canalización que encendió el firmware, los EDID
    de los monitores, la tabla de modos.
-3. **Respuestas** (`src/ndrv.cpp`): los modos, las temporizaciones, el estado de conexión, el EDID y la energía de la pantalla se responden desde el estado
+3. **Respuestas** (`src/kext/display/ndrv.cpp`): los modos, las temporizaciones, el estado de conexión, el EDID y la energía de la pantalla se responden desde el estado
    del kext; el código de Apple conserva la parte de IOFramebuffer (caché de modos, consola, gestión de energía).
 4. **Pantallas**: los cambios de modo, las canalizaciones adicionales, el entrenamiento de enlace y el reposo van al motor de pantalla, sobre todo mediante los
-   comandos del microcontrolador de pantalla (DMUB), tal como los hace `amdgpu` (`src/modeset.cpp`, `src/pipe2.cpp`,
-   `src/dptrain.cpp`).
-5. **Cómputo** (`src/compute.cpp`, `src/runtime.cpp`): el PSP carga el firmware, y luego se ponen en marcha el SMU, los motores gráficos y
+   comandos del microcontrolador de pantalla (DMUB), tal como los hace `amdgpu` (`src/kext/display/modeset.cpp`, `src/kext/display/pipe2/pipe2.cpp`,
+   `src/kext/io/dp/dptrain.cpp`).
+5. **Cómputo** (`src/kext/compute/compute.cpp`, `src/kext/compute/runtime.cpp`): el PSP carga el firmware, y luego se ponen en marcha el SMU, los motores gráficos y
    de cómputo, los motores de copia y las tablas de páginas de la GPU.
-6. **Metal** (`make PVGPU=1`): de forma predeterminada el kext publica su propio acelerador (`src/rdna4accel.cpp`,
-   `src/ioaccel_thunks.S`) e indica a Metal su bundle de controlador Metal, y WindowServer y las aplicaciones se ejecutan sobre él, con el
-   flujo de comandos enviado a través del entorno de ejecución del kext (`src/n48nkext.cpp`) y los shaders traducidos desde AIR por
+6. **Metal** (`make PVGPU=1`): de forma predeterminada el kext publica su propio acelerador (`src/kext/accel/rdna4accel.cpp`,
+   `src/kext/accel/ioaccel_thunks.S`) e indica a Metal su bundle de controlador Metal, y WindowServer y las aplicaciones se ejecutan sobre él, con el
+   flujo de comandos enviado a través del entorno de ejecución del kext (`src/kext/compute/n48nkext.cpp`) y los shaders traducidos desde AIR por
    `air2amdgpu`. Con `rdna4-accel=0 rdna4-pvgpu=1` el kext hace en cambio de anfitrión del `AppleParavirtGPU` de Apple
-   (`src/pvgpu.cpp`), ejecutando su flujo de comandos en la tarjeta. En ambos casos, el motor de pantalla de la tarjeta envía la imagen a las
-   pantallas (`src/pvscanout.hpp`).
+   (`src/kext/pvgpu/pvgpu.cpp`), ejecutando su flujo de comandos en la tarjeta. En ambos casos, el motor de pantalla de la tarjeta envía la imagen a las
+   pantallas (`src/kext/pvgpu/pvscanout.hpp`).
 
 Lo que encontró cada capa se publica en el registro (`AtomBIOS,*`, `Discovery,*`, `Pipe,*`, `Modes,Count`,
 `VRAM,TotalMB`, ...), visible con `ioreg`.
@@ -494,7 +494,7 @@ sudo rdna4-run sensors                # temperature, power, clocks
 sudo rdna4-run load k.hsaco my_kernel # load a code object, describe a kernel
 ```
 
-Desde C, `userspace/rdna4-run/librdna4.h`:
+Desde C, `src/gpubundle/include/librdna4.h`:
 
 ```c
 rdna4_t gpu;              rdna4_open(&gpu);

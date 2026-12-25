@@ -1,9 +1,9 @@
-// h264-test: the VideoToolbox plug-in's H.264 front end (tools/metal/native/RDNA4H264.cpp) over an Annex B stream, on the host.
+// h264-test: the VideoToolbox plug-in's H.264 front end (src/gpubundle/vcn/avc/RDNA4H264.cpp) over an Annex B stream, on the host.
 // Each picture: its slice type, frame_num, POCs, the DPB slot it decodes into and how many references it sees. Checked: every
 // picture parses, POCs are unique between IDRs, no picture decodes into a slot a reference holds, the references never exceed
 // max_num_ref_frames. Exit 1 on a failed check.
 //
-//   c++ -std=c++17 -Itools/metal/native test/h264-test.cpp tools/metal/native/RDNA4H264.cpp -o h264-test
+//   c++ -std=c++17 -Isrc/gpubundle/driver test/h264-test.cpp src/gpubundle/vcn/avc/RDNA4H264.cpp -o h264-test
 //   h264-test clip.h264 [-v]
 #include "RDNA4H264.h"
 

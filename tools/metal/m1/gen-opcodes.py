@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate src/pvopcodes.inc: the name/size tables of the paravirtual GPU's three command layers (docs/m1-stream.md).
+"""Generate src/kext/pvgpu/pvopcodes.inc: the name/size tables of the paravirtual GPU's three command layers (docs/m1-stream.md).
 
   stream      commands the Metal bundle's PGSerializer encoders write into command buffers (8-byte header {u32 id, u32 size} + payload)
   operation   commands PGSerializer writes into the 4 KiB 'operation' buffer (object creation / deletion), same header
@@ -9,7 +9,7 @@ getCommandBytes:forCommand: / allocateOperationBytes: calls); a few ids that rea
 by hand (found with the same tools). The fifo ids come from the call sites of AppleParavirtCommandAllocator::init in the kext (tools/metal/m0/pvdis.py); the
 names are the calling functions', not Apple's enumerators. No Apple bytes are written, only numbers and our own names.
 
-  gen-opcodes.py > src/pvopcodes.inc
+  gen-opcodes.py > src/kext/pvgpu/pvopcodes.inc
   gen-opcodes.py --md > docs/m1-opcodes.md        (the same tables with the store layouts the scanner saw, for people)"""
 import collections
 import json

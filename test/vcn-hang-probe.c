@@ -1,8 +1,8 @@
 // Broken jobs on the video engine's queue, one kind a run, and whether it still works for a new client afterwards (the kext resets it when
-// a job does not finish: vcnReset, src/vcn.cpp). The good job is amdgpu's own test, a decoder made and destroyed. A broken one takes the ten
+// a job does not finish: vcnReset, src/kext/vcn/vcn.cpp). The good job is amdgpu's own test, a decoder made and destroyed. A broken one takes the ten
 // seconds after which the kext calls work lost. On the card only; it can leave the video engine stuck until a restart.
 //
-//   clang -arch x86_64 -O2 -Iuserspace/vulkan -Iinclude test/vcn-hang-probe.c -framework IOKit -o vcn-hang-probe
+//   clang -arch x86_64 -O2 -Isrc/kext/include test/vcn-hang-probe.c -framework IOKit -o vcn-hang-probe
 //   vcn-hang-probe [good | garbage | nomessage | badmessage | nobuffers | noise]     (without one: good)
 #include "navi48_native_abi.h"
 #include "rdna4vulkan.h"

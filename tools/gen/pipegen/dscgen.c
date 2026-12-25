@@ -1,7 +1,7 @@
 /*
  * dscgen.c: run Linux's DSC policy and PPS code (dc_dsc.c, dcn20_dsc.c, dcn401_dsc.c, rc_calc*.c, drm_dsc_helper.c) on the
  * host for a matrix of sinks, timings, links and clocks, and print test/ref/dsc_linux.inc, which test/dsc-test.cpp holds
- * src/dsc.cpp against. Built by dscgen.sh.
+ * src/kext/display/dsc.cpp against. Built by dscgen.sh.
  *
  * Each case is what amdgpu does for a DP SST stream: dc_dsc_parse_dsc_dpcd on the sink's DPCD 0x060-0x06F,
  * dc_dsc_compute_config with the default options against the link's bandwidth (dp_link_bandwidth_kbps, 8b/10b with FEC),

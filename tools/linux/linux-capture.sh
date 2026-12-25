@@ -1767,7 +1767,7 @@ DCN_VM_FAULT_CNTL 2 0x05cb
 DCN_VM_FAULT_STATUS 2 0x05cc
 DCN_VM_FAULT_ADDR_MSB 2 0x05cd
 DCN_VM_FAULT_ADDR_LSB 2 0x05ce
-# DSC 4K144: every other register src/pipe2_linux_p0_dp1_dsc144.inc writes (names from dcn_4_1_0_offset.h)
+# DSC 4K144: every other register src/kext/display/pipe2/pipe2_linux_p0_dp1_dsc144.inc writes (names from dcn_4_1_0_offset.h)
 CURSOR0_0_HUBP_3DLUT_CONTROL 2 0x068a
 CURSOR0_0_HUBP_3DLUT_DLG_PARAM 2 0x068d
 CNVC_CFG0_FCNV_FP_BIAS_R 2 0x0cd1

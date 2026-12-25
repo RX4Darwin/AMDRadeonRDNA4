@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Every shader word the kext runs on the GPU must mean what it is meant to mean on gfx1201 (hub-task-347: vmtest.cpp used the gfx6-10 s_endpgm, which is
 # s_setkill on this ISA). Uses llvm-mc's own assembler and disassembler (LLVM_MC=llvm-mc by default; skipped, loudly, when it is missing).
-#   1. src/isa.hpp: each hand-written word is what `llvm-mc` assembles the named instruction to, and disassembles back to it.
-#   2. src/*_kernel.h: each generated header equals a fresh assembly of src/shaders/<name>.s, disassembles without an invalid word, contains no instruction
+#   1. src/kext/gfx/isa.hpp: each hand-written word is what `llvm-mc` assembles the named instruction to, and disassembles back to it.
+#   2. src/kext/shaders/*_kernel.h: each generated header equals a fresh assembly of src/kext/shaders/<name>.s, disassembles without an invalid word, contains no instruction
 #      outside an allow-list of the kinds these probes use, and ends in s_endpgm.
-#   3. no raw SOPP-looking literal (0xbf8/9/a/b/c......) is written in src/*.cpp outside isa.hpp: hand-written words go through src/isa.hpp.
+#   3. no raw SOPP-looking literal (0xbf8/9/a/b/c......) is written in the kext's .cpp and .hpp outside isa.hpp: hand-written words go through src/kext/gfx/isa.hpp.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 # The stale-header check needs the LLVM the headers were made with (23, Homebrew's llvm; tools/gen/build-shaders.sh): LLVM 19 encodes
@@ -40,20 +40,20 @@ PY
 # 1. isa.hpp
 for pair in "kSEndpgm:s_endpgm" "kSCodeEnd:s_code_end"; do
 	name=${pair%%:*}; insn=${pair##*:}
-	have=$(sed -n "s/.*${name}  *= *\(0x[0-9a-fA-F]*\)u.*/\1/p" src/isa.hpp)
+	have=$(sed -n "s/.*${name}  *= *\(0x[0-9a-fA-F]*\)u.*/\1/p" src/kext/gfx/isa.hpp)
 	want=$(echo "$insn" | asm_words)
-	[ -n "$have" ] && [ "$have" = "$want" ] || bad "src/isa.hpp $name = ${have:-?} but $insn assembles to ${want:-?}"
+	[ -n "$have" ] && [ "$have" = "$want" ] || bad "src/kext/gfx/isa.hpp $name = ${have:-?} but $insn assembles to ${want:-?}"
 	dis=$(disasm "$have" | tr -d '\t' | grep -v '^\s*\.' | sed 's/ *;.*//' | head -1)
-	[ "$dis" = "$insn" ] || bad "src/isa.hpp $name ($have) disassembles to '$dis', not $insn"
+	[ "$dis" = "$insn" ] || bad "src/kext/gfx/isa.hpp $name ($have) disassembles to '$dis', not $insn"
 done
 
 # 2. generated kernels
-for hdr in src/*_kernel.h; do
+for hdr in src/kext/shaders/*_kernel.h; do
 	name=$(basename "$hdr" _kernel.h)
 	attr=; case "$name" in *64) attr=-mattr=+wavefrontsize64 ;; esac
-	[ -f "src/shaders/$name.s" ] || { bad "$hdr has no src/shaders/$name.s"; continue; }
+	[ -f "src/kext/shaders/$name.s" ] || { bad "$hdr has no src/kext/shaders/$name.s"; continue; }
 	have=$(grep -o '0x[0-9a-f]\{8\}' "$hdr" | paste -sd' ' -)
-	want=$("$MC" -triple=amdgcn-amd-amdhsa -mcpu=gfx1201 $attr -filetype=obj -o /tmp/check-isa.$$.o "src/shaders/$name.s" 2>&1 \
+	want=$("$MC" -triple=amdgcn-amd-amdhsa -mcpu=gfx1201 $attr -filetype=obj -o /tmp/check-isa.$$.o "src/kext/shaders/$name.s" 2>&1 \
 	       && (command -v "$OBJCOPY" >/dev/null && "$OBJCOPY" -O binary --only-section=.text /tmp/check-isa.$$.o /tmp/check-isa.$$.bin \
 	           && python3 -c '
 import sys
@@ -61,9 +61,9 @@ d=open(sys.argv[1],"rb").read()
 print(" ".join("0x%08x" % int.from_bytes(d[i:i+4],"little") for i in range(0,len(d),4)))' /tmp/check-isa.$$.bin))
 	rm -f /tmp/check-isa.$$.o /tmp/check-isa.$$.bin
 	if [ -z "$want" ]; then
-		bad "$name: could not assemble src/shaders/$name.s (llvm-objcopy missing?)"
+		bad "$name: could not assemble src/kext/shaders/$name.s (llvm-objcopy missing?)"
 	elif [ "$have" != "$want" ]; then
-		bad "$hdr is stale: it differs from a fresh assembly of src/shaders/$name.s (run tools/gen/build-shaders.sh)"
+		bad "$hdr is stale: it differs from a fresh assembly of src/kext/shaders/$name.s (run tools/gen/build-shaders.sh)"
 	fi
 	text=$(DISASM_ATTR=$attr disasm $have)
 	echo "$text" | grep -qi "invalid\|unknown\|warning\|error" && bad "$name: llvm-mc cannot disassemble the header's words: $(echo "$text" | grep -i 'invalid\|unknown\|warning\|error' | head -2 | tr '\n' ' ')"
@@ -73,9 +73,9 @@ print(" ".join("0x%08x" % int.from_bytes(d[i:i+4],"little") for i in range(0,len
 done
 
 # 3. no raw instruction-looking literals
-hits=$(grep -n "0xbf[89a-c][0-9a-fA-F]\{5\}" src/*.cpp src/*.hpp 2>/dev/null | grep -v "^src/isa.hpp:" | grep -v "0xbf000000\|0xbf800000")
-[ -z "$hits" ] || bad "raw SOPP-looking literals outside src/isa.hpp (use Isa::k...):
+hits=$(grep -rn "0xbf[89a-c][0-9a-fA-F]\{5\}" src/kext --include="*.cpp" --include="*.hpp" 2>/dev/null | grep -v "^src/kext/gfx/isa.hpp:" | grep -v "0xbf000000\|0xbf800000")
+[ -z "$hits" ] || bad "raw SOPP-looking literals outside src/kext/gfx/isa.hpp (use Isa::k...):
 $hits"
 
-[ $fail = 0 ] && echo "check-isa: ok (isa.hpp constants, $(ls src/*_kernel.h | wc -l) generated kernels assemble/disassemble as intended)"
+[ $fail = 0 ] && echo "check-isa: ok (isa.hpp constants, $(ls src/kext/shaders/*_kernel.h | wc -l) generated kernels assemble/disassemble as intended)"
 exit $fail

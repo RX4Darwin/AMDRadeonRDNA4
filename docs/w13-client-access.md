@@ -17,7 +17,7 @@ W13 (per-client GPU address spaces, per-client job submission, hang containment)
 
 ## 2. What the code does today [READ]
 
-`RDNA4ComputeClient::initWithTask` (`src/userclient.cpp:47-52`) calls `clientHasPrivilege(securityToken, kIOClientPrivilegeAdministrator)`:
+`RDNA4ComputeClient::initWithTask` (`src/kext/compute/userclient.cpp:47-52`) calls `clientHasPrivilege(securityToken, kIOClientPrivilegeAdministrator)`:
 only root can open. The comment gives the reason: *"A kernel runs in VMID0 and can reach all of VRAM"*. That reason stops being true for
 a client that runs only inside its own address space (VMID ≠ 0 tables, unprivileged IBs), which is exactly what W12k/W13 build, **but**:
 

@@ -1,7 +1,7 @@
 # Boot 9: the VM-client diagnostic (final real-card plan entry)
 
 Author: Anvil, branch `vmdiag` (from `w13` adf24e0; scripts and this document only, no kext code). Context: `docs/vm-client-rootcause.md`
-(hub-task-311), Forge's S1 diagnostic `docs/w13-vmid.md` s.8.1 / `src/vmtest.cpp` (`rdna4-vmid-test`). Evidence tags as there: [M] measured, [I] inferred, [U] unknown.
+(hub-task-311), Forge's S1 diagnostic `docs/w13-vmid.md` s.8.1 / `src/kext/gpuvm/vmtest.cpp` (`rdna4-vmid-test`). Evidence tags as there: [M] measured, [I] inferred, [U] unknown.
 
 ## 0. Why two boots, and an erratum to hub-task-311
 

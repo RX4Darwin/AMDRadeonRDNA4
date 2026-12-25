@@ -1,7 +1,7 @@
-// vkencode: the driver's H.264, HEVC and AV1 encoder (tools/metal/native/RDNA4Encoder.mm) on the card, without VideoToolbox: raw NV12 frames
+// vkencode: the driver's H.264, HEVC and AV1 encoder (src/gpubundle/vcn/RDNA4Encoder.mm) on the card, without VideoToolbox: raw NV12 frames
 // in, an Annex B stream out, to decode back and compare with ffmpeg's psnr filter. RADV comes from the installed driver bundle.
 //
-//   N=tools/metal/native; clang++ -std=c++17 -fobjc-arc -arch x86_64 -mmacosx-version-min=13.0 -Ilib/Mesa/include -I$N \
+//   N=src/gpubundle/driver; clang++ -std=c++17 -fobjc-arc -arch x86_64 -mmacosx-version-min=13.0 -Ilib/Mesa/include -I$N \
 //       test/vkencode.mm $N/RDNA4Encoder.mm $N/RDNA4VkVideo.mm -framework IOSurface -framework Foundation -o vkencode
 //   vkencode in.nv12 1280x720 out.h264|out.hevc|out.obu [kbps=N] [qp=N] [gop=N] [profile=66|77|100] [frames=N]   (.hevc: HEVC, .obu: AV1 low-overhead OBUs)
 #import <Foundation/Foundation.h>

@@ -3,7 +3,7 @@
 Read-only source review, 2026-10-03. Nothing was built or booted. Tags: **[F]** fact with a citation, **[I]** inference
 from facts, **[G]** guess.
 
-Question: the plugin (`src/plugin.cpp`) lets Apple's `IONDRVFramebuffer` be the framebuffer and answers its NDRV
+Question: the plugin (`src/kext/common/plugin.cpp`) lets Apple's `IONDRVFramebuffer` be the framebuffer and answers its NDRV
 requests. Today that gives exactly one display. Can a second `IONDRVFramebuffer` exist for a second head, given that
 the boot NDRV only knows the console?
 
@@ -49,7 +49,7 @@ the same as in the source [F].
   itself: `ndrv: framebuffer ... on provider VGA` in `docs/hw-logs/`, and `"IOName"="display"` in the standalone
   build's ioreg). Personalities 1 and 3 both match it, they share a match category, and personality 1 has the higher
   score, so it starts and the expander never runs.
-- **[F]** `src/plugin.cpp` already allows for a framebuffer whose provider is a nub: `pciFor` tries the provider, then
+- **[F]** `src/kext/common/plugin.cpp` already allows for a framebuffer whose provider is a nub: `pciFor` tries the provider, then
   the provider's provider.
 
 ## 3. The obstacle: the boot NDRV refuses dependent index != 0
@@ -113,7 +113,7 @@ State after the card boots of section 7: 1 and 3 are answered for Big Sur 11.6.6
 
 1. **Head 0's controller.** With route B, head 0 has no `IOFBDependentID` unless the property is on the PCI device
    before head 0's `IOFramebuffer::start` runs (`FB.cpp:4813`). The plugin may be routed too late for that (see the
-   comment on `attach` in `src/plugin.cpp`). Without it the two heads get separate controllers [F] and are not linked
+   comment on `attach` in `src/kext/common/plugin.cpp`). Without it the two heads get separate controllers [F] and are not linked
    as dependents. Whether that matters (power sequencing, mirroring, WindowServer's view of the card) is not
    known [G: probably it works, the way two cards do].
 2. **WindowServer.** Whether Big Sur and Tahoe accept a second unaccelerated NDRV head and extend the desktop onto
@@ -125,7 +125,7 @@ State after the card boots of section 7: 1 and 3 are answered for Big Sur 11.6.6
 
 ## 7. The experiment that answers section 6: a phantom head
 
-Implemented as `rdna4-head2=1` (`createHead2` / `fillHead2` / `head2DriverIO` in `src/plugin.cpp`). No display
+Implemented as `rdna4-head2=1` (`createHead2` / `fillHead2` / `head2DriverIO` in `src/kext/common/plugin.cpp`). No display
 register is written.
 
 **First card boot (2026-10-03, Big Sur 11.6.6, 4K DP boot display plus a 1080p HDMI sink; first version of the code).**

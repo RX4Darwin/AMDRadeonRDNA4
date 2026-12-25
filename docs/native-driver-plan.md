@@ -52,15 +52,15 @@ collection would not help either: every system-collection kext that uses them (t
 is prelinked against the system collection's copies.
 
 - **D. Derive at run time (chosen, needs no boot change and no approval).** The base classes are declared from the KDK
-  (`tools/gen/accelgen.py` -> `src/ioaccel.hpp`: vtable order and instance size; Tahoe's IOService vtable has the SDK's 266 slots).
-  Every base function our classes reach is a thunk in our kext (`src/ioaccel_thunks.S`), a jump through a table that
-  `src/rdna4accel.cpp` fills with Lilu's `solveSymbol` when IOAcceleratorFamily2 loads, after checking each virtual against the
+  (`tools/gen/accelgen.py` -> `src/kext/accel/ioaccel.hpp`: vtable order and instance size; Tahoe's IOService vtable has the SDK's 266 slots).
+  Every base function our classes reach is a thunk in our kext (`src/kext/accel/ioaccel_thunks.S`), a jump through a table that
+  `src/kext/accel/rdna4accel.cpp` fills with Lilu's `solveSymbol` when IOAcceleratorFamily2 loads, after checking each virtual against the
   running vtable's slot and the class size. The base's `gMetaClass` is a placeholder; our metaclass's superclass link (+16) is set to the
   real one then. Our classes' metaclasses are written out, without the `superClass` pointer symbol that
   `OSDefineMetaClassAndStructors` makes: OpenCore's linker patches every class with one against its superclass's vtable, which must be
   one it linked itself (only the kext's own patched vtables and its dependencies count); a copy of the base's vtable in our kext did not
   count, and the first try made OpenCore drop the whole kext (the rig booted without it; restored from `~/rdna4/kext.prev`).
-  Checked with the build: the base's vtable compiled from `src/ioaccel.hpp` equals the KDK's slot for slot.
+  Checked with the build: the base's vtable compiled from `src/kext/accel/ioaccel.hpp` equals the KDK's slot for slot.
 - Milestone 1 under D: `debug.rdna4_accel=1` (a sysctl, not a boot-arg: a mistake costs one boot, not every boot) makes an
   `RDNA4Accelerator` under the GPU with `IOService::start` only, user clients refused, the 17 required functions empty.
 - **Card, 2026-11-20 (Tahoe 26.6.2, kext 80b30b47):** the kext loads with the accelerator in it; at IOAcceleratorFamily2's load all 84
@@ -132,7 +132,7 @@ is prelinked against the system collection's copies.
     place in 0x980's list; 0x10 is its mode, height before width): the "no devices" assert is gone. CoreDisplay then asserted "Failed to
     create MetalDevice for accelerator": our bundle's RDNA4MTLDevice made no device without `RDNA4_NATIVE_MTL`; it now does on our
     accelerator (the `RDNA4Accelerator` property). The translator helper's request slot was made only by the paravirtual host, so
-    every shader WindowServer's device sent was refused (not ready): our accelerator makes it too (`translatorInit`, src/translator.cpp).
+    every shader WindowServer's device sent was refused (not ready): our accelerator makes it too (`translatorInit`, src/kext/accel/translator.cpp).
   - **Now:** WindowServer runs the Metal compositor on our device, starts loginwindow, and dies 2-8 s in:
     `CA::OGL::Context::push_surface` asserts "found != slist->end ()" after "context(2) transient surface %p not found", from
     `FlattenNode::retain_surface` (flattened layers are IOSurfaces; `MetalContext::create_surface_from_iosurface` tracks the surface it

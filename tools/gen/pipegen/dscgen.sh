@@ -1,7 +1,7 @@
 #!/bin/bash
 #
 # Run Linux's DSC configuration and PPS code on the host (dscgen.c) and write test/ref/dsc_linux.inc, which
-# test/dsc-test.cpp holds src/dsc.cpp against (docs/dsc-plan.md step 2).
+# test/dsc-test.cpp holds src/kext/display/dsc.cpp against (docs/dsc-plan.md step 2).
 #
 #   tools/gen/pipegen/dscgen.sh <linux tree>
 #

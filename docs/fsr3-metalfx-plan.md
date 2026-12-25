@@ -40,7 +40,7 @@ exists extracts its model from that DLL (see the FSR 1 plan and fsr-and-submodul
    `MTLFXSpatialScaler` (colorTexture, outputTexture, inputContentWidth/Height, colorProcessingMode, encodeToCommandBuffer:), backed by the
    FSR 1 kernels already in the bundle (`upscale:into:`, extended to RGBA16Float for HDR colour). Small, and testable with Quake II's and
    MetalQuake's spatial modes. Replaces the nil of today, so those modes work at all.
-   **Done 2026-11-25:** `RDNA4FXSpatialScaler` (end of `tools/metal/native/RDNA4MTLDevice.mm`) answers
+   **Done 2026-11-25:** `RDNA4FXSpatialScaler` (end of `src/gpubundle/driver/RDNA4MTLDevice.mm`) answers
    `newSpatialScalerWithDevice:` on our device (MetalFX found by name, not linked). The FSR kernels gained RGBA16Float and, in HDR
    mode, AMD's reversible tonemap. Quake II (`r_metalfx 1`, `r_metalfx_scale 0.5`) draws its 3D view at 1600x900, upscaled to
    3200x1800 on the card, in BGRA8 and in RGBA16Float HDR (`r_hdr 1`). MetalQuake's MetalFX preset not yet run.
@@ -49,7 +49,7 @@ exists extracts its model from that DLL (see the FSR 1 plan and fsr-and-submodul
    reactiveMask on macOS 14+, reset, depthReversed, inputContentWidth/Height); `encodeToCommandBuffer:` records the passes as compute
    dispatches on our command buffer, FSR's own resources (history, lock and luma textures, the SPD counter) kept by the scaler. Report
    `supportedInputContentMin/MaxScaleForDevice` as FSR's (1x to 3x).
-   **Done 2026-11-25:** `tools/metal/native/RDNA4FXTemporal.mm`. `lib/FidelityFX-SDK` (v1.1.4, shallow, checked out sparse here: the
+   **Done 2026-11-25:** `src/gpubundle/driver/RDNA4FXTemporal.mm`. `lib/FidelityFX-SDK` (v1.1.4, shallow, checked out sparse here: the
    shaders and the host code, 4 MB of 427) -> `tools/gen/build-fsr3.sh` -> `Resources/fsr3.metallib`: seven passes (prepare inputs, luma
    pyramid, shading change pyramid, shading change, prepare reactivity, luma instability, accumulate) in four permutations (HDR for float
    colour, inverted depth from `depthReversed`), plus two clears of ours (`fsr3.metal`). The translator needed `extract_bits`,

@@ -67,7 +67,7 @@ jobs:
 
       - name: Native Metal bundle and mtlprobe
         run: |
-          sh tools/metal/native/build.sh
+          sh src/gpubundle/build.sh
           clang -arch x86_64 -mmacosx-version-min=11.0 -fobjc-arc tools/metal/m1/mtlprobe.m -framework Foundation -framework Metal \
             -framework IOSurface -framework AppKit -framework QuartzCore -framework IOKit -o Build/mtlprobe
 

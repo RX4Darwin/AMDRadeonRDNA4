@@ -3,7 +3,7 @@ import sys
 BASE = {1: 0xc0, 2: 0x34c0, 3: 0x9000, 'mp0': 0x16000}
 IDX = {1: 1, 2: 2, 3: 3, 'mp0': 0}
 regs = [
-    ('# OTG0: CEA 1920x1080@60 (148.5 MHz), images as src/otgtiming.cpp computes them', None),
+    ('# OTG0: CEA 1920x1080@60 (148.5 MHz), images as src/kext/display/otgtiming.cpp computes them', None),
     ('OTG0_OTG_H_TOTAL', 2, 0x1b2a, 0x00000897),
     ('OTG0_OTG_H_BLANK_START_END', 2, 0x1b2b, 0x00c00840),
     ('OTG0_OTG_H_SYNC_A', 2, 0x1b2c, 0x002c0000),

@@ -721,7 +721,7 @@ static void sequence(const struct cfg *c)
  * Linux has no such sequence: for a timing change it takes the link down and trains it again. These are the
  * functions it runs on the stream between those two points, in its order (dce110_blank_stream, the timing
  * generator off, dcn401_enable_stream_timing, the MSA, dcn401_enable_stream, dcn401_unblank_stream). The
- * output is a reference for test/atomdump.cpp to hold src/modeset.cpp's DisplayPort plan against. */
+ * output is a reference for test/atomdump.cpp to hold src/kext/display/modeset.cpp's DisplayPort plan against. */
 static void sequence_dp(const struct cfg *c)
 {
 	struct dc *dc = &g_dc;
@@ -757,7 +757,7 @@ static void sequence_dp(const struct cfg *c)
  * What amdgpu does when a stream's refresh becomes variable (dc_stream_adjust_vmin_vmax -> hwss.set_drr), when it
  * becomes fixed again, and after each flip while it is variable (the manual trigger in dc.c's commit_planes_for_stream,
  * which ends the stretched blank). V totals 0x2001 (minimum) and 0x3001 (maximum) mark the values the driver puts in for
- * the mode's own (src/drr.cpp). */
+ * the mode's own (src/kext/display/drr.cpp). */
 static void sequence_drr(void)
 {
 	struct dc *dc = &g_dc;
@@ -887,7 +887,7 @@ static void emit(void)
  *
  * What amdgpu does to the display hardware when it starts it, here as after a power loss (resume from S3): the
  * card's four connectors as links (DisplayPort on links 0 and 1, HPD1-2; HDMI on 2 and 3, HPD3-4), every pipe
- * off, an empty committed state, and the clocks left to the kext's own SMU requests (src/clk.cpp): the clock
+ * off, an empty committed state, and the clocks left to the kext's own SMU requests (src/kext/display/clk.cpp): the clock
  * manager's update_clocks is a mark. The part of lighting the displays from nothing that comes before
  * lighting a pipe. */
 static void clk_update(struct clk_mgr *c, struct dc_state *s, bool safe) { rec_mark("clk:update_clocks", 0); }

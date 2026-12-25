@@ -1,6 +1,6 @@
 # Hardware video decode and encode (VCN), plan
 
-Status, 2026-11-29: step 0 is done. On the card, the kext starts VCN 5 (`rdna4-vcn=1`, src/vcn.cpp), the MM hub translates
+Status, 2026-11-29: step 0 is done. On the card, the kext starts VCN 5 (`rdna4-vcn=1`, src/kext/vcn/vcn.cpp), the MM hub translates
 client address spaces for it, the Vulkan interface has a video queue (ABI 1.10), and RADV's Vulkan Video decodes H.264
 through it (mesa-patches/0011): an 8-frame 1280x720 clip decoded by `ffmpeg -hwaccel vulkan` (tools/build/ffmpeg-vulkan.sh)
 gives the same bytes as the CPU decode. Next: step 1, picking the route to VideoToolbox. Goal: VideoToolbox's hardware decode (H.264,
@@ -72,13 +72,13 @@ GVA ones are `AppleGVAHEVCDecoder.bundle` (HEVC, needs `IOGVAHEVCDecode`, capabi
 `AVFCODEC_CreateMediaAcceleratorInterface`. H.264 and AV1 have no GVA plug-in on Tahoe: their only hardware decoders are Apple's
 own AVD (`AppleVideoDecoder.bundle`, `IOAVD*` keys), and `VTCopyVideoDecoderList` on the rig lists just the software ones (VCP
 AVC, VCP HEVC, SW AV1). So route 3 brings **HEVC and VP9** decode to VideoToolbox (Safari's YouTube uses VP9; HEVC is what
-Apple's apps prefer); H.264 stays on the CPU, and `userspace/video/vtdecode.m` with `hw` fails on it with -12906
+Apple's apps prefer); H.264 stays on the CPU, and `test/video/vtdecode.m` with `hw` fails on it with -12906
 (kVTCouldNotFindVideoDecoderErr) as it must. H.264 and AV1 in hardware would need Apple's AVD interface instead (a different,
 firmware-message protocol; clee/avd read it for Apple silicon).
 
 **The chain runs to our code (2026-11-29, rig):** with `rdna4-gva=1` the accelerator publishes AMD's HEVC keys with
 `IODVDBundleName` = `AMDRadeonRDNA4MTLDriver`, so AppleGVA opens the Metal driver binary, which exports the pair
-(`tools/metal/native/RDNA4VA.mm`). A hardware-required HEVC session (`vtdecode clip-hevc.mp4 out hw`) now goes
+(`src/gpubundle/vcn/RDNA4VA.mm`). A hardware-required HEVC session (`vtdecode clip-hevc.mp4 out hw`) now goes
 VTDecoderXPCService -> AppleGVAHEVCDecoder -> AppleGVA -> our `AVD_CreateAVDAccelerator`. Its call, from AppleGVA's call site:
 `int Create(void **accelerator, const struct { int flag; void *p; int i; uint8_t zero[16]; } *params, void *caps)` with
 `*accelerator` zeroed before and required non-null after, `caps` 0x128 bytes zeroed before (AppleGVA writes the renderer ID into
@@ -114,7 +114,7 @@ Not a route: MediaExtension (above).
    Then, if route 3 is closed: the VA driver's calls into AMDRadeonX6000 (selectors and submission layout) and the virtio-VT
    message set (guest kext plus host framework). Write the findings here, then decide.
 2. Decode on the chosen route: H.264 and HEVC in QuickTime and Safari; then AV1 and VP9. **Route 3, HEVC: done (2026-11-29)**:
-   VideoToolbox's hardware HEVC session runs through `tools/metal/native/RDNA4VA.mm` and `RDNA4VAHevc.mm`, RADV's Vulkan Video
+   VideoToolbox's hardware HEVC session runs through `src/gpubundle/vcn/RDNA4VA.mm` and `RDNA4VAHevc.mm`, RADV's Vulkan Video
    in the decoder service (reached through our accelerator, Mesa patch 0012). Main and Main 10, scaling lists, several slices,
    B-frame GOPs, 4K, HEIC tile decoding (the Wallpaper settings' previews) all card-verified, frames bit for bit as the CPU
    decode; 4K60 at 74 frames/s. The driver declines when RADV cannot reach the card. Long-term references since 2026-12-17
@@ -131,7 +131,7 @@ Not a route: MediaExtension (above).
    as a git stash ("experiment: H.264 through VideoToolbox's GVA decoder").
    **Route 4, H.264, VP9 and AV1: decoding in-process (2026-11-29).** Our own VideoToolbox decoder plug-in, the idea from
    wh0ami7/vcn-video-decoders (AV1 and VP9 on Navi 21, MIT), with none of its code: `RDNA4VideoDecoders.bundle` in the Metal
-   driver bundle's `Contents/PlugIns` (`tools/metal/native/RDNA4VTDecoder.mm`, its interface read from Apple's AV1DecoderSW),
+   driver bundle's `Contents/PlugIns` (`src/gpubundle/vcn/videotoolbox/RDNA4VTDecoder.mm`, its interface read from Apple's AV1DecoderSW),
    decoding with RADV in-process through the shared core `RDNA4VkVideo.mm`. It parses the headers itself, written from the
    specifications: `RDNA4H264.cpp` (SPS, PPS, slice headers, POC and reference marking), `RDNA4VP9.cpp` (uncompressed header,
    superframes) and `RDNA4AV1.cpp` (OBUs, sequence and frame headers, tile groups; `test/av1-test.cpp` checks it against
@@ -194,7 +194,7 @@ Not a route: MediaExtension (above).
    - H.264: done 2026-11-29. Card: VTCompressionSession reports VideoToolbox's "Apple H.264 (HW)" (`h264.gva`), and the
      streams decode cleanly: 720p 50.5 dB (constant QP), 1080p 47.2 dB at 8 Mbit/s (7.5 kept), 4K 45.1 dB at 20 Mbit/s,
      1366x766 51.6 dB, real-time 720p at 3 Mbit/s 44.4 dB (3.19 kept); `avconvert` (AVFoundation export) re-encodes a 4K HEVC
-     clip to 1080p H.264 through it. Test tool: `userspace/video/vtencode.m`; the encoder alone: `test/vkencode.mm`.
+     clip to 1080p H.264 through it. Test tool: `test/video/vtencode.m`; the encoder alone: `test/vkencode.mm`.
    - HEVC: done 2026-11-29. VideoToolbox's "Apple HEVC (HW)" (AppleGVAHEVCEncoder, its own plug-in with its own rate
      control) finds our accelerator by AMD's Navi 21 name (the kext's `compareName`) and dlopens our driver through
      `/Library/GPUBundles/AMDRadeonVADriver2.bundle`, a link the installer makes. Card (kext 27541358): 720p 44.1 dB at
@@ -226,7 +226,7 @@ Needs the rig for step 0 on: video files to decode and someone to look at the re
 - **What gets the engine stuck:** of `test/vcn-hang-probe.c`'s broken jobs only a command buffer of noise (no header). A message at an
   unmapped address, noise for a message, and a picture without its buffers or out of noise are finished by the firmware as if nothing were
   wrong. Before the reset the queue then served nobody until the next boot.
-- **The reset** (`vcnReset`, `src/vcn.cpp`) is amdgpu's `vcn_v5_0_0_ring_reset`: `stop_dpg_mode`, PowerDownVcn, PowerUpVcn,
+- **The reset** (`vcnReset`, `src/kext/vcn/vcn.cpp`) is amdgpu's `vcn_v5_0_0_ring_reset`: `stop_dpg_mode`, PowerDownVcn, PowerUpVcn,
   `start_dpg_mode` with the register list through the PSP again; the firmware image stays where the PSP put it. Neither of the stop's waits
   ends with a job stuck (the VCPU stays powered, the read pointer stays). The jobs behind the stuck one are put on the ring again; the
   decoders they belong to carried on in 24 of 24 videos. Clearing the firmware's stack and context changed nothing.

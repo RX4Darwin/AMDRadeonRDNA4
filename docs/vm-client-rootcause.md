@@ -218,7 +218,7 @@ with such a queue on this rig, and nothing here ran a kernel **MEC** queue with 
 graphics ring are other engines).
 
 **The change (`devel/address-space`)**: `rdna4-vm=1` now means the shared kernel queues (`rdna4-vmshared` defaults to 1;
-0 gives the old path), and in that mode the boot proof is `vmSharedBootTest` (`src/vmshared.cpp`): a client opened like
+0 gives the old path), and in that mode the boot proof is `vmSharedBootTest` (`src/kext/gpuvm/vmshared.cpp`): a client opened like
 any other, two command buffers in its address space submitted through the shared queue with the same code `SubmitIb`
 uses (`submitIbLocked`), each writing two words through its tables. No queue is built inside an address space anywhere
 on that path. This is W13's step S1 and the old boot 12, made the default. `vmBootSelfTest` and its diagnostics are
@@ -274,7 +274,7 @@ The kext's own `linux diff` prints this on every boot (`GCVM_L2_CNTL ours 0x0008
 of `vmBootSelfTest` was written to try it. Whether the hub honours a default page in VRAM at all is not known. **H11**:
 it does not, so the faulting access is retried or dropped and its wave never ends.
 
-**The change**: `faultPageToSystem` (`src/runtime.cpp`), called once DMA is up and again after a wake: one wired page of
+**The change**: `faultPageToSystem` (`src/kext/compute/runtime.cpp`), called once DMA is up and again after a wake: one wired page of
 host memory, its bus address in `GCVM_L2_PROTECTION_FAULT_DEFAULT_ADDR`, the bit on in `GCVM_L2_CNTL`, for the whole
 boot and for every address space, as amdgpu has it. `scrubFaultPage` clears it too. `rdna4-faultpage=0` keeps the VRAM
 page. Compile-checked; `docs/todo-vmtest.md` has the run that tells: the same boot again, and the two fault tests either
@@ -302,7 +302,7 @@ with no translation is this card's normal behaviour, and it is the driver's page
 emulator answers such an access from the default page and lets the job end, which is why the tests pass there.
 **H12**: that is all that is missing here.
 
-**The change**: `vmRedirectFault` / `vmEndRedirects` (`src/runtime.cpp`). The loops that wait for a client's job (the
+**The change**: `vmRedirectFault` / `vmEndRedirects` (`src/kext/compute/runtime.cpp`). The loops that wait for a client's job (the
 dispatch, `WaitFence`, the graphics wait) look at the hub's fault status once a millisecond after their first 2 ms. A
 latched fault for a client's address space, on a page with no translation, not from the command processor's own
 fetches: the fault page is mapped at that address in the client's table, the fault cleared, the address space's cache

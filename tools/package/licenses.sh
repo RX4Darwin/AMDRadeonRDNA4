@@ -31,8 +31,8 @@ bundle)
 		put "$m/docs/license.rst" "$d/Mesa-license.rst"
 		put "$m/licenses/MIT" "$d/Mesa-MIT"
 		put "$m/licenses/BSL-1.0" "$d/Mesa-BSL-1.0"
-		put userspace/vulkan/LICENSE-Navi48-MacOS "$d/Navi48-MacOS"
-		put userspace/vulkan/LICENSE-Navi48-bringup "$d/Navi48-bringup"
+		put src/gpubundle/vulkan/LICENSE-Navi48-MacOS "$d/Navi48-MacOS"
+		put src/gpubundle/vulkan/LICENSE-Navi48-bringup "$d/Navi48-bringup"
 	fi
 	if [ -e "$b/Contents/Resources/fsr3.metallib" ]; then
 		put lib/FidelityFX-SDK/LICENSE.txt "$d/FidelityFX-SDK"   # FSR 3.1's upscaler passes (MIT)

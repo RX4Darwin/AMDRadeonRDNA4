@@ -11,7 +11,7 @@ Decided by Sunneva on 2026-10-06, after looking at https://github.com/Almosst-DE
 kext BSD 3-Clause; commit `69695975`):
 
 - **Take** its Vulkan driver port: five patches that make RADV, Mesa's Vulkan driver, run on macOS against this
-  card (`userspace/vulkan/`).
+  card (`src/gpubundle/vulkan/`).
 - **Use as a reference** its kernel-side way of giving a process its own GPU address space.
 - **Leave** its Metal bundle, its helper accelerator kext and its hooks into Apple's Radeon driver.
 
@@ -28,18 +28,18 @@ Mesa compiles the shaders.
 ## 2. What the port needs from a kext
 
 The patched RADV opens an IOKit user client (service `Navi48Bringup`, type `'N48N'`) and uses the calls in
-`userspace/vulkan/navi48_native_abi.h`, a close copy of the Linux amdgpu ioctls RADV uses.
+`src/kext/include/navi48_native_abi.h`, a close copy of the Linux amdgpu ioctls RADV uses.
 
 | Need | Their kext | This repository today | Gap |
 |---|---|---|---|
-| Card brought up for graphics: firmware loaded, graphics and copy engines running | yes; it also starts the firmware scheduler (whether its graphics queue depends on that was not checked) | `rdna4-compute=7` loads the same firmware and runs the engines (`src/compute.cpp`); on the card per `docs/metal-readiness.md` | none known |
-| The connection itself: `Hello`, `QueryInfo` (memory sizes, address ranges, chip configuration) | selectors 0, 1 | `RDNA4ComputeClient` (`src/userclient.cpp`), another interface: `Info`, root only | a second client type speaking this interface, or the patches changed to speak ours |
+| Card brought up for graphics: firmware loaded, graphics and copy engines running | yes; it also starts the firmware scheduler (whether its graphics queue depends on that was not checked) | `rdna4-compute=7` loads the same firmware and runs the engines (`src/kext/compute/compute.cpp`); on the card per `docs/metal-readiness.md` | none known |
+| The connection itself: `Hello`, `QueryInfo` (memory sizes, address ranges, chip configuration) | selectors 0, 1 | `RDNA4ComputeClient` (`src/kext/compute/userclient.cpp`), another interface: `Info`, root only | a second client type speaking this interface, or the patches changed to speak ours |
 | Buffers: in VRAM the CPU can reach, in VRAM it cannot, in system memory; freed on request and on close | `BoCreate`, `BoFree`, 4,095 handles | `Alloc`/`Free` from a VRAM heap, `AllocHost` for system memory | handles and the three placements behind one call |
 | A buffer mapped into the process | `IOConnectMapMemory64` with the handle | none: `Write`/`Read` copy | new |
-| The process's own GPU address space: a buffer mapped at an address **the process chooses**, anywhere in 48 bits, with page flags; unmapped again | `GemVa`; one fresh 4-level table per client, in VRAM | per-client tables exist (`src/gpuvmtable.cpp`, `src/ptpages.cpp`): 3 levels, about 4 GiB, addresses chosen by the kext | a 4-level table and caller-chosen addresses |
+| The process's own GPU address space: a buffer mapped at an address **the process chooses**, anywhere in 48 bits, with page flags; unmapped again | `GemVa`; one fresh 4-level table per client, in VRAM | per-client tables exist (`src/kext/gpuvm/gpuvmtable.cpp`, `src/kext/gpuvm/ptpages.cpp`): 3 levels, about 4 GiB, addresses chosen by the kext | a 4-level table and caller-chosen addresses |
 | Contexts | `Ctx` alloc, free, reset query | none as such | small |
 | Submitting work: up to 64 command buffers at the process's addresses, run in its address space; a fence written into one of its buffers; a sequence number to wait on | `Submit`, `WaitSeq`; through the kernel's own graphics queue, the address space named in each command-buffer packet | `SubmitGfxIb`/`WaitGfxFence` (`docs/w12k-gfx-submit.md`): written, passes in the emulator, **not run on the card** | the unproven piece, see section 3 |
-| Showing a picture: take the plane, register up to three buffers, present one at a vertical blank, give the console back | `Scan*`, selectors 9 to 14 | page flips and `Present`/`PresentAsync` (`src/flip.cpp`), on the card; since then the Lilu plugin owns two displays | adapt, and decide what "present" means with two heads |
+| Showing a picture: take the plane, register up to three buffers, present one at a vertical blank, give the console back | `Scan*`, selectors 9 to 14 | page flips and `Present`/`PresentAsync` (`src/kext/display/flip.cpp`), on the card; since then the Lilu plugin owns two displays | adapt, and decide what "present" means with two heads |
 | Importing the caller's own memory as a buffer | `BoImportHost` (selector 21) | `AllocHost` is close | small |
 
 Not needed for Vulkan: their selectors for display-clock experiments, mode trials and the Metal nub (15 to 20).
@@ -52,7 +52,7 @@ space fails here, and the cause was not found (`docs/vm-client-rootcause.md`).
 | | Their kext (read in `amd/native_s1b.cpp`, `amd/native_s1c.cpp`) | This repository |
 |---|---|---|
 | Who runs the work | the kernel's own graphics queue, which stays in address space 0; the packet that starts a command buffer names the client's address space | first design: a compute queue of its own per client, set to the client's address space. **Fails on the card.** Second design (`rdna4-vmshared=1`, `docs/w13-vmid.md`): two shared kernel compute queues, the address space named in the packet. Emulator only |
-| Clients | one at a time | many (a pool of address-space numbers, `src/vmid.cpp`) |
+| Clients | one at a time | many (a pool of address-space numbers, `src/kext/gpuvm/vmid.cpp`) |
 | Address-space number | 8, fixed | 8 to 15, from the pool |
 | Page table | 4 levels, 48 bits, built fresh per client in VRAM | 3 levels, about 4 GiB, demand-allocated |
 | What is written | the table, the registers of that one address space (base, start, end), and translation-cache flushes | the same registers, plus the queue's own setup in the first design |
@@ -98,14 +98,14 @@ Each step has something that shows it is done. Steps 0 and 1 need no card.
 
 ## 6. Step 0: the port builds and runs against its stand-in kext (2026-10-06)
 
-On an Apple-silicon Mac (macOS 26.5). `userspace/vulkan/build-mesa.sh <directory>` does all of it from an empty directory;
+On an Apple-silicon Mac (macOS 26.5). `src/gpubundle/vulkan/build-mesa.sh <directory>` does all of it from an empty directory;
 that script was run end to end.
 
 - Mesa at `f5cb8ee0` fetched; the five patches applied with `git am` without a conflict.
 - The AMD Vulkan driver alone builds, for arm64 and cross-built for x86_64, the card's machines.
 - **Two things in the build were tied to newer macOS, and neither is needed.** The port's own code opened its
   IOKit connection with a symbol that only exists from macOS 12 on: a driver built for macOS 11 would have read
-  through a null address there. `userspace/vulkan/mesa-patches/0006` replaces it (one line). And Mesa's window-system layer
+  through a null address there. `src/gpubundle/vulkan/mesa-patches/0006` replaces it (one line). And Mesa's window-system layer
   for macOS brings in Apple's Metal and two more macOS 12 symbols: the driver builds without that layer
   (`-Dplatforms=`), and the port presents through its own calls anyway.
 - The result, as the script builds it: `libvulkan_radeon.dylib`, x86_64, minimum macOS 11.0, no availability
@@ -115,7 +115,7 @@ that script was run end to end.
 - One defect left alone: with Mesa's tests switched on, two of its AMD tests fail to link, because the patches
   make `libamd_common` need IOKit and those tests do not ask for it. The driver is not affected; the script
   leaves the tests off.
-- `userspace/vulkan/vkprobe.c`, a small program that drives the driver through its entry point with no Vulkan loader, ran
+- `test/vulkan/vkprobe.c`, a small program that drives the driver through its entry point with no Vulkan loader, ran
   with `RADV_DARWIN_FAKE=1 RADV_DARWIN_MOCK=1` (Mesa's in-process stand-in for the kext, which checks arguments
   the way their kext does but runs nothing): the driver offers `AMD Radeon RX 9070 XT (RADV GFX1201)`, Vulkan
   1.4.363, heaps of 15448, 512 and 168 MiB (the stand-in's figures); device creation, a buffer with mapped
@@ -144,10 +144,10 @@ call has to enforce, argument by argument; it is the closest thing to a specific
 
 ## 7. Step 1, first part: the engine, with the real driver on top of it (2026-10-06)
 
-- `src/vmtree.{hpp,cpp}`: a process's page table, four levels and 48 bits, pages mapped wherever the caller asks,
+- `src/kext/gpuvm/vmtree.{hpp,cpp}`: a process's page table, four levels and 48 bits, pages mapped wherever the caller asks,
   directory and table pages taken one at a time from whoever owns the memory. It uses the entry encoding the
-  runtime's own table uses (`src/gpuvm.cpp`).
-- `src/n48n.{hpp,cpp}`: one client's side of the interface, selectors 0 to 6 (`Hello`, `QueryInfo`, `ReadRegs`,
+  runtime's own table uses (`src/kext/gpuvm/gpuvm.cpp`).
+- `src/kext/compute/n48n.{hpp,cpp}`: one client's side of the interface, selectors 0 to 6 (`Hello`, `QueryInfo`, `ReadRegs`,
   `BoCreate`, `BoFree`, `GemVa`, `Ctx`): the buffer table, the mappings, the contexts, and the rules each call
   enforces. The rules are the ones Mesa's stand-in for the kext states; Navi48-MacOS's kernel code was read as a
   reference, none of it is copied. `Submit` and `WaitSeq` answer "unsupported" until step 2. Memory and registers
@@ -162,9 +162,9 @@ call has to enforce, argument by argument; it is the closest thing to a specific
   its mappings out of the table and flushes before the memory is given back; closing leaves nothing behind. Three
   planted faults were caught.
 - **The real driver on this engine**: `test/n48n-host/run.sh <build directory>` inserts a small library into
-  `userspace/vulkan/vkprobe.c` that answers the driver's IOKit calls (find the service, open it, call a method, map a
+  `test/vulkan/vkprobe.c` that answers the driver's IOKit calls (find the service, open it, call a method, map a
   buffer) with the engine over ordinary memory. RADV's device creation, its ten buffers, eleven mappings, nine
-  context calls and the CPU mapping of the program's buffer all go through `src/n48n.cpp` and succeed; the first
+  context calls and the CPU mapping of the program's buffer all go through `src/kext/compute/n48n.cpp` and succeed; the first
   connection closes with nothing left behind; `vkQueueSubmit` is refused at selector 7, as it must be for now.
 
 What the kext still has to supply for this half, each a function of the backend interface (`N48N::Backend`):
@@ -175,9 +175,9 @@ carries the calls and maps a buffer into the process. One connection at a time.
 
 ## 8. Step 1, second part: the engine connected to the kext (2026-10-06, verified on the card)
 
-`src/n48nkext.cpp` is all of it; the runtime's own files change by a few lines (declarations in
-`src/compute.hpp` and `src/userclient.hpp`, one call in the wake's cleanup in `src/runtime.cpp`, one packet in
-`src/sdma.{hpp,cpp}`).
+`src/kext/compute/n48nkext.cpp` is all of it; the runtime's own files change by a few lines (declarations in
+`src/kext/compute/compute.hpp` and `src/kext/compute/userclient.hpp`, one call in the wake's cleanup in `src/kext/compute/runtime.cpp`, one packet in
+`src/kext/amdgpu/sdma.{hpp,cpp}`).
 
 | What the engine asks for | What stands behind it |
 |---|---|
@@ -200,11 +200,11 @@ ended the next job, and one waves reset was not always enough; with kext `DCD5BF
 per job.
 
 **The proof on the card** is a call of this kext's own, outside the Vulkan interface
-(`include/rdna4vulkan.h`): the kernel's copy queue, which stays in address space 0, is given a command buffer to
+(`src/kext/include/rdna4vulkan.h`): the kernel's copy queue, which stays in address space 0, is given a command buffer to
 run **in the client's address space** and copies between two ranges the client mapped. That is how Linux runs a
 process's copy work, and it is the same idea step 2 needs on the graphics queue, tried first where a failure is
 easy to read. The kext looks both ranges up in the client's table before it lets the card try.
-`userspace/vulkan/n48nprobe.c` (`make n48nprobe`) uses it: a buffer of each kind, mapped at 4 GiB, at the top of the lower
+`test/vulkan/n48nprobe.c` (`make n48nprobe`) uses it: a buffer of each kind, mapped at 4 GiB, at the top of the lower
 half and in the upper half of the address space; a pattern written by the CPU, copied by the GPU from the first to
 the second to the third and back, and compared.
 
@@ -235,7 +235,7 @@ the firmware (`docs/todo-vulkantest.md`).
 
 ## 9. Step 2: submitting work and waiting for it (2026-10-06, verified on the card)
 
-**The engine** (`src/n48n.cpp`, selectors 7 and 8) decides what a submission may be, with the rules of Mesa's
+**The engine** (`src/kext/compute/n48n.cpp`, selectors 7 and 8) decides what a submission may be, with the rules of Mesa's
 stand-in: 1 to 64 command buffers for the graphics queue, each dword-aligned, at most 20 bits of dwords long, and
 lying end to end in mappings the client made executable (a command buffer the card cannot read would stop the queue
 for everyone); a context the client allocated; an optional fence, eight bytes in one of its buffers. Each accepted
@@ -251,7 +251,7 @@ it is still busy.
 - **Freeing under work in flight.** `BoFree`, an unmap and the close first wait for everything on the queue. At
   most 16 submissions are on the queue at a time; the 17th waits for the oldest.
 
-**On the card** (`src/n48nkext.cpp`) the work goes onto the kernel's graphics ring the way the runtime puts its
+**On the card** (`src/kext/compute/n48nkext.cpp`) the work goes onto the kernel's graphics ring the way the runtime puts its
 own clients' there (`gfxClientEmit`, `docs/w12k-gfx-submit.md`): the ring stays in address space 0; a
 `CONTEXT_CONTROL`, one `INDIRECT_BUFFER` packet per command buffer naming address space 8, and a `RELEASE_MEM`
 that writes the sequence to a dword of the kext's. No page-table packets on the ring: the address space is fixed
@@ -265,7 +265,7 @@ that gives up after exactly its timeout; a full queue and a ring with no room wa
 work in flight; lost work noticed after 10 s, in the fifth 2 s wait, and what follows it. Four planted faults
 were caught. `test/n48n-host/run.sh`: the real driver now gets through `vkQueueSubmit`, `vkWaitForFences`,
 `vkDeviceWaitIdle` and its teardown on the engine (the stand-in queue reports everything finished at once), and
-closes with nothing left behind. `userspace/vulkan/vkprobe.c` checks two fills, which only a GPU can make true.
+closes with nothing left behind. `test/vulkan/vkprobe.c` checks two fills, which only a GPU can make true.
 
 **On the card, 2026-10-06** (the boot of section 8; `vkprobe.txt`, no kernel log taken after it): the driver
 opened the interface, created its device and submitted twice; a 1024-byte fill by the command processor's own
@@ -309,7 +309,7 @@ The copy test of section 8 is there to tell a broken address space from a broken
 1. `rdna4-compute=7 rdna4-trace=1`: the bring-up's own results first (`compute:` lines, `runtime: PASS service
    ready`), then `sudo Build/AMDRadeonRDNA4-<version>-RELEASE/bin/n48nprobe`.
 2. The same plus `rdna4-gfx=2`: `sudo ./vkprobe ./libvulkan_radeon.dylib`, with the library
-   from `userspace/vulkan/build-mesa.sh` copied over. `docs/real-card-plan.md` ran its graphics-ring boots with
+   from `src/gpubundle/vulkan/build-mesa.sh` copied over. `docs/real-card-plan.md` ran its graphics-ring boots with
    `rdna4-ih=2 rdna4-hang=1` as well.
 
 The guide for the card tests, with what to look for and what failure looks like: `docs/todo-vulkantest.md`.
@@ -321,7 +321,7 @@ The interface's way of showing a picture is not a Vulkan swapchain. The driver e
 buffers of exactly the plane's shape, show one of them at a vertical blank, ask how that went, give the plane
 back. A program renders into an image, copies it into a registered buffer and presents that.
 
-**The engine** (`src/n48n.cpp`) keeps the rules: a buffer can only be registered once the display is taken; it
+**The engine** (`src/kext/compute/n48n.cpp`) keeps the rules: a buffer can only be registered once the display is taken; it
 must be VRAM (the display reads it by its own address, not through the client's page table), page aligned, and
 hold a whole picture of the width, height and pitch the plane had when it was taken, 8:8:8:8. Freeing a
 registered buffer, a release and the close all give the display back first. Two things differ from the reference
@@ -332,8 +332,8 @@ kext, both on purpose:
 - **A present returns when the picture is on the display.** There is no pending state and no count of
   vertical-blank interrupts; the frame it appeared in comes back with the call.
 
-**On the card** (`src/n48nkext.cpp`) the display is the lowest-numbered pipe that is running, which is the boot
-display, and the flip is the runtime's own (`Flip::findPipe`, `Flip::flipTo` in `src/flip.cpp`, which ran on the
+**On the card** (`src/kext/compute/n48nkext.cpp`) the display is the lowest-numbered pipe that is running, which is the boot
+display, and the flip is the runtime's own (`Flip::findPipe`, `Flip::flipTo` in `src/kext/display/flip.cpp`, which ran on the
 card in September): the new address written under the pipe's update lock, the latch and the next frame waited
 for. Before every present the plane is looked at again, and a present is refused if its shape is no longer what
 the client registered for (macOS changed the mode). macOS goes on drawing its desktop into the console's memory,
@@ -346,7 +346,7 @@ when it is not to be had), seven kinds of buffer that cannot be shown (system me
 pitch, off a page, too small, off the buffer's end), three buffers and no fourth, a present and the status after
 it, a present refused after the plane changed shape, and the display given back by freeing the shown buffer, by a
 release and by the close. Five planted faults were caught, two of them only after the test's cases were made to
-check one rule each. `userspace/vulkan/vkprobe.c` has a `show` mode (a triangle sliding over a dark blue ground, an image of
+check one rule each. `test/vulkan/vkprobe.c` has a `show` mode (a triangle sliding over a dark blue ground, an image of
 the display's size, two buffers shown in turn); with it the real driver ran 350,000 frames in a second against
 the engine's stand-in display, none refused, the display given back, nothing left behind.
 
@@ -388,7 +388,7 @@ faults", has the runs.
 Everything up to here was shown with `vkprobe`, which presents by calling the driver's scanout functions. No other
 program does that. Two things were missing for a program somebody else wrote: swapchains, and a Vulkan loader.
 
-**Swapchains** (`userspace/vulkan/mesa-patches/0008`). Mesa's window-system code has a headless platform that needs nothing
+**Swapchains** (`src/gpubundle/vulkan/mesa-patches/0008`). Mesa's window-system code has a headless platform that needs nothing
 from an operating system, and an image type whose pictures are copied into a linear buffer at present. The patch
 turns both on for macOS and makes that buffer the scanout buffer: the display's shape and row pitch, VRAM, registered
 as a slot, flipped to at present after the copy has finished. Three things had to be found out on the way: RADV
@@ -397,7 +397,7 @@ DRM image type (the CPU type is used instead); and RADV sends the copy to a priv
 kext does not give a client (the copy now goes on the presenting queue). The buffers are not mapped and come from the
 large VRAM heap, as `vkprobe show`'s did on the card.
 
-**A loader and vkcube** (`userspace/vulkan/build-app.sh`, `make vkcube`). Khronos's Vulkan-Loader builds for macOS as it is
+**A loader and vkcube** (`test/vulkan/build-app.sh`, `make vkcube`). Khronos's Vulkan-Loader builds for macOS as it is
 and finds the driver through a manifest; the one built here is in `vulkan/icd.d/` beside the program, where the loader looks without being told. Their `vkcube` on macOS draws into a Metal
 layer, which this driver has no surface for; `cube.c` also has a mode for a bare display, and an 18-line patch gives
 that mode a headless surface, and makes vkcube open the loader beside itself (it would otherwise take a Vulkan SDK's, if the machine has one).

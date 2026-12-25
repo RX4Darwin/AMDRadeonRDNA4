@@ -1,6 +1,6 @@
-// The pre-S8 page-table writing of runtime.cpp (vmMap, vmMapHost, vmUnmap), copied from commit 0cfa416 (git show 0cfa416:src/runtime.cpp, lines
+// The pre-S8 page-table writing of runtime.cpp (vmMap, vmMapHost, vmUnmap), copied from commit 0cfa416 (git show 0cfa416:src/kext/compute/runtime.cpp, lines
 // 492-596 and 614-635). It is the REFERENCE the differential host test (test/atomdump.cpp, testVmTableDifferential) compares the code the kext now
-// runs (src/gpuvmtable.cpp) against. Only the plumbing around the statements changed, so that it compiles on the host:
+// runs (src/kext/gpuvm/gpuvmtable.cpp) against. Only the plumbing around the statements changed, so that it compiles on the host:
 //   c.tableShadow -> ref.shadow, c.rootPhys -> ref.rootPhys, kVmTableBytes -> ref.tableBytes, vmIsPteOff/vmExecOff/vmPteSet/vmPteClear -> ref.pol.*,
 //   gpuPhysical(mc, physical) -> GpuVm::mcToPhysical(mc, ref.fbMcBase, ref.fbOffset, physical), and vmTableSync(...) -> ref.sync(offset, bytes).
 // Do not "fix" or modernise anything in here: its value is that it is the old code.

@@ -1,4 +1,4 @@
-// mesh-test: the arithmetic of mesh draws (tools/metal/native/RDNA4MeshGrid.h) against counting them out: products
+// mesh-test: the arithmetic of mesh draws (src/gpubundle/driver/RDNA4MeshGrid.h) against counting them out: products
 // that do not fit 32 bits, nothing past the arena. (Object threadgroups' grids, numbered on the card: test/mesh-shader-probe.m.)
 #include "RDNA4MeshGrid.h"
 #include <cstdio>

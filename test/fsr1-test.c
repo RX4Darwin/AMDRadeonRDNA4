@@ -1,9 +1,9 @@
-// fsr1-test.c: src/shaders/fsr1.cl's EASU and RCAS pixel functions run as C on the Mac (`make test`): a flat image stays flat,
+// fsr1-test.c: src/kext/shaders/fsr1.cl's EASU and RCAS pixel functions run as C on the Mac (`make test`): a flat image stays flat,
 // a 1:1 pass on gradients is close to the input, an upscaled edge stays sharp and is not rung, RCAS sharpens an edge within range.
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "../src/shaders/fsr1.cl"
+#include "../src/kext/shaders/fsr1.cl"
 
 static uint px(uint g) { return g | g << 8 | g << 16 | 0xffu << 24; }   // a grey pixel
 static uint grey(uint p) { return p & 0xff; }

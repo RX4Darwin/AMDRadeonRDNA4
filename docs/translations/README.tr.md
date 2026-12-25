@@ -60,7 +60,7 @@ taşır.
 | <sub>Radeon RX 9060</sub> | <sub>Navi 44 (gfx1200)</sub> | <sub>`1002:7590`</sub> | <sub>RX 9060 XT gibi, test edilmedi; şimdilik RX 9060 XT olarak adlandırılır ve sayılır (32 hesaplama birimi).</sub> |
 
 Kartlar arasında farklı olan her şey (VRAM boyutu, shader motorları, ekran yolları, hesaplama havuzunun yeri) varsayılmaz, karttan
-okunur (`src/sku.hpp` yalnızca adları ve hesaplama birimi sayılarını tutar). Her iki set de `lib/linux-firmware/amdgpu/` içindeyse tek
+okunur (`src/kext/amdgpu/sku.hpp` yalnızca adları ve hesaplama birimi sayılarını tutar). Her iki set de `lib/linux-firmware/amdgpu/` içindeyse tek
 bir kext iki çipin bellenimini de taşır (`tools/build/fetch-firmware.sh` ikisini de indirir); setini derlemenin içermediği bir kart,
 bunu belirten bir mesajla bellenim aşamasında durur.
 
@@ -118,8 +118,8 @@ macOS 26'da Lilu **1.7.1 veya daha yenisi** gerekir (daha eski Lilu orada kendin
 
 Sürücünün kart için kendi Metal sürücüsü vardır: Apple'ın Metal.framework'ünün yüklediği, sürücünün kendi hızlandırıcısı ve komut
 gönderimi üzerinde çalışan bir Metal eklentisi (`AMDRadeonRDNA4MTLDriver.bundle`) — yerel Metal, sanal GPU yok. WindowServer ve
-uygulamalar varsayılan olarak onu kullanır (`src/trial.cpp`; `rdna4-accel`, `rdna4-nativews`). Shader'lar Apple'ın AIR biçiminde
-gelir ve bir yardımcı program tarafından gfx1201'e çevrilir (`tools/metal/m3/air2amdgpu.cpp`, LLVM).
+uygulamalar varsayılan olarak onu kullanır (`src/kext/common/trial.cpp`; `rdna4-accel`, `rdna4-nativews`). Shader'lar Apple'ın AIR biçiminde
+gelir ve bir yardımcı program tarafından gfx1201'e çevrilir (`src/gpubundle/helpers/air2amdgpu/air2amdgpu.cpp`, LLVM).
 
 - Masaüstü: WindowServer kartta birleştirme yapar, görüntüyü kartın ekran motoru tarar (scanout). Giriş penceresi, Dock, bulanık
   camıyla Liquid Glass, uygulama pencereleri, hareketli duvar kâğıtları.
@@ -138,7 +138,7 @@ gelir ve bir yardımcı program tarafından gfx1201'e çevrilir (`tools/metal/m3
 
 **Apple'ın paravirtual GPU'su** (0.4.0'dan önceki varsayılan; artık `rdna4-accel=0 rdna4-pvgpu=1`) alternatif olarak korunur:
 macOS, sanal makinelerinin paravirtual GPU'su için bir Metal sürücüsüyle gelir (`AppleParavirtGPU`) ve `make PVGPU=1` ile kext
-kartta onun host'u rolünü oynar (`src/pvgpu.cpp`), Apple'ın komut akışını RX 9070 üzerinde çalıştırır. Bu modda ışın izleme, Metal
+kartta onun host'u rolünü oynar (`src/kext/pvgpu/pvgpu.cpp`), Apple'ın komut akışını RX 9070 üzerinde çalıştırır. Bu modda ışın izleme, Metal
 heap'leri, argument buffer'lar ve dolaylı komut arabellekleri (indirect command buffer) yoktur ve shader'lara aşama başına en fazla
 16 doku verilir; bu yüzden bazı uygulamalar (Chrome'un Dawn üzerinden WebGL'i) onda çalışmaz.
 
@@ -152,11 +152,11 @@ Yalnızca Tahoe 26.6.2'nin renderer'ı ile (kext onu yüklenirken yamalar).
 
 - Metal üzerinde **MoltenVK aracılığıyla**: Vulkan uygulamaları ve oyunları her Mac'te olduğu gibi çalışır (3840x2160'ta vkQuake,
   saniyede yaklaşık 82 kare). Sürücünün kendi Metal aygıtında Metal argument buffer'ları vardır, bu yüzden MoltenVK onda
-  değiştirilmeden çalışır; Apple'ın paravirtual sürücüsünde (bunlar onda yoktur) `userspace/moltenvk/install.sh` (kullanıcı başına
+  değiştirilmeden çalışır; Apple'ın paravirtual sürücüsünde (bunlar onda yoktur) `src/gpubundle/vulkan/moltenvk/install.sh` (kullanıcı başına
   bir kez) onları kapatır.
-- **RADV**, Mesa'nın Vulkan sürücüsü, macOS için derlenmiş (`make mesa`, `userspace/vulkan/`): Metal olmadan kartta Vulkan,
+- **RADV**, Mesa'nın Vulkan sürücüsü, macOS için derlenmiş (`make mesa`, `src/gpubundle/vulkan/`): Metal olmadan kartta Vulkan,
   pencerelerde (`VK_EXT_metal_surface`), aynı anda altı programa kadar. Khronos'un loader'ını kullanan programlar onu sürücü
-  bundle'ındaki manifest aracılığıyla bulur (aşağıda); `userspace/vulkan/radv-app.sh`, MoltenVK'ya karşı derlenmiş bir uygulamanın
+  bundle'ındaki manifest aracılığıyla bulur (aşağıda); `src/gpubundle/vulkan/radv-app.sh`, MoltenVK'ya karşı derlenmiş bir uygulamanın
   RADV üzerinde çalışan bir kopyasını oluşturur (3840x2160'ta vkQuake, saniyede yaklaşık 87 kare).
 
 ### Video
@@ -232,7 +232,7 @@ vardır. Şimdiye kadar yalnızca tek tek işlemler denendi, dil modeli gibi eks
 </div>
 
 Kart ve sürücü için bir menü çubuğu uygulaması. Yükleyici `RDNA4Gadget.app` uygulamasını /Applications içine koyar; `make gadget`
-onu `userspace/gadget` içinden derler. macOS 13 veya daha yenisi gerekir.
+onu `src/gadget` içinden derler. macOS 13 veya daha yenisi gerekir.
 
 - **Ölçümler**: menü çubuğunda kartın sıcaklığı ve isterseniz gücü. Tıklandığında en sıcak noktanın sıcaklığını (hotspot), GPU ve
   bellek saat hızlarını, yükü, fanı ve kullanılan video belleğini, son iki dakikanın sıcaklık ve güç grafikleriyle birlikte
@@ -383,9 +383,9 @@ Her şey bundle'ın içinde kalır: WindowServer'ın sandbox'ı, `/Library/Frame
 `/Library/GPUBundles` içinden bir bundle'ı yalnızca SIP'in dosya sistemi koruması kapalıyken yükler (`csr-active-config` bit 1). Kext
 ve bundle aynı sürümden gelmelidir (0.4.0 bundle'ın adını `AMDRadeonRDNA4Metal.bundle`'dan değiştirdi).
 
-Geliştirme için `sudo tools/metal/native/install.sh <bundle>` yalnızca sürücü bundle'ını bir derlemeden gelenle değiştirir.
+Geliştirme için `sudo src/gpubundle/install.sh <bundle>` yalnızca sürücü bundle'ını bir derlemeden gelenle değiştirir.
 
-Boot-arg gerekmez: sürücünün varsayılanları (`src/trial.cpp`) hızlandırılmış masaüstüdür; WindowServer ve Metal sürücünün kendi
+Boot-arg gerekmez: sürücünün varsayılanları (`src/kext/common/trial.cpp`) hızlandırılmış masaüstüdür; WindowServer ve Metal sürücünün kendi
 hızlandırıcısında çalışır. Bunun yerine kartta Apple'ın paravirtual GPU'su için (0.4.0 öncesi masaüstü) `rdna4-accel=0 rdna4-pvgpu=1`
 ayarlayın.
 
@@ -459,24 +459,24 @@ macOS sürücüsü olmayan bir kartta macOS, bellenimin framebuffer'ını Apple'
 ile sürer; bu NDRV tek bir mod bilir ve monitör hakkında hiçbir şey bilmez. Bu sürücünün NDRV'sine yaptığı her istek
 `IONDRVFramebuffer::doDriverIO` üzerinden geçer.
 
-1. **Hook** (`src/plugin.cpp`): Lilu `doDriverIO`'yu yönlendirir; bir Navi 48 kartındaki framebuffer'ları kext yanıtlar, diğer her
+1. **Hook** (`src/kext/common/plugin.cpp`): Lilu `doDriverIO`'yu yönlendirir; bir Navi 48 kartındaki framebuffer'ları kext yanıtlar, diğer her
    şeyi Apple'ın kodu. (Bağımsız bir `IOFramebuffer` kext'i yüklenemez: framework'ü sistem çekirdek koleksiyonunda (system kernel
    collection) bulunur, OpenCore ise önyükleme koleksiyonuna enjekte eder ve Tahoe `/Library/Extensions`'ı ad hoc imzalı kext'lere
    kapatır.)
-2. **Aygıt** (`src/device.cpp`): BAR5 register'ları, VBIOS, IP discovery, bellenimin açtığı pipe, monitörlerin EDID'leri, mod
+2. **Aygıt** (`src/kext/display/device.cpp`): BAR5 register'ları, VBIOS, IP discovery, bellenimin açtığı pipe, monitörlerin EDID'leri, mod
    tablosu.
-3. **Yanıtlar** (`src/ndrv.cpp`): modlar, zamanlamalar, bağlantı durumu, EDID ve ekran gücü kext'in durumundan yanıtlanır; Apple'ın
+3. **Yanıtlar** (`src/kext/display/ndrv.cpp`): modlar, zamanlamalar, bağlantı durumu, EDID ve ekran gücü kext'in durumundan yanıtlanır; Apple'ın
    kodu IOFramebuffer tarafını korur (mod önbelleği, konsol, güç yönetimi).
 4. **Ekranlar**: mod değişimleri, ek pipe'lar, bağlantı eğitimi ve uyku, `amdgpu`'nun yaptığı gibi, çoğunlukla ekran
-   mikrodenetleyicisinin (DMUB) komutları üzerinden ekran motoruna gider (`src/modeset.cpp`, `src/pipe2.cpp`,
-   `src/dptrain.cpp`).
-5. **Hesaplama** (`src/compute.cpp`, `src/runtime.cpp`): PSP bellenimi yükler, ardından SMU, grafik ve hesaplama motorları,
+   mikrodenetleyicisinin (DMUB) komutları üzerinden ekran motoruna gider (`src/kext/display/modeset.cpp`, `src/kext/display/pipe2/pipe2.cpp`,
+   `src/kext/io/dp/dptrain.cpp`).
+5. **Hesaplama** (`src/kext/compute/compute.cpp`, `src/kext/compute/runtime.cpp`): PSP bellenimi yükler, ardından SMU, grafik ve hesaplama motorları,
    kopyalama motorları ve GPU'nun sayfa tabloları ayağa kalkar.
-6. **Metal** (`make PVGPU=1`): varsayılan olarak kext kendi hızlandırıcısını yayımlar (`src/rdna4accel.cpp`,
-   `src/ioaccel_thunks.S`) ve Metal sürücü bundle'ını Metal'e bildirir; WindowServer ve uygulamalar bunun üzerinde çalışır, komut
-   akışı kext'in çalışma zamanı üzerinden gönderilir (`src/n48nkext.cpp`) ve shader'lar `air2amdgpu` tarafından AIR'den çevrilir.
-   `rdna4-accel=0 rdna4-pvgpu=1` ile kext bunun yerine Apple'ın `AppleParavirtGPU`'su için host rolünü oynar (`src/pvgpu.cpp`) ve
-   onun komut akışını kartta çalıştırır. Her iki durumda da ekranları kartın ekran motoru tarar (`src/pvscanout.hpp`).
+6. **Metal** (`make PVGPU=1`): varsayılan olarak kext kendi hızlandırıcısını yayımlar (`src/kext/accel/rdna4accel.cpp`,
+   `src/kext/accel/ioaccel_thunks.S`) ve Metal sürücü bundle'ını Metal'e bildirir; WindowServer ve uygulamalar bunun üzerinde çalışır, komut
+   akışı kext'in çalışma zamanı üzerinden gönderilir (`src/kext/compute/n48nkext.cpp`) ve shader'lar `air2amdgpu` tarafından AIR'den çevrilir.
+   `rdna4-accel=0 rdna4-pvgpu=1` ile kext bunun yerine Apple'ın `AppleParavirtGPU`'su için host rolünü oynar (`src/kext/pvgpu/pvgpu.cpp`) ve
+   onun komut akışını kartta çalıştırır. Her iki durumda da ekranları kartın ekran motoru tarar (`src/kext/pvgpu/pvscanout.hpp`).
 
 Her katmanın bulduğu şey registry'de yayımlanır (`AtomBIOS,*`, `Discovery,*`, `Pipe,*`, `Modes,Count`, `VRAM,TotalMB`, ...),
 `ioreg` ile görülebilir.
@@ -494,7 +494,7 @@ sudo rdna4-run sensors                # sıcaklık, güç, saat hızları
 sudo rdna4-run load k.hsaco my_kernel # bir kod nesnesi yükle, bir kernel'i tanımla
 ```
 
-C'den, `userspace/rdna4-run/librdna4.h`:
+C'den, `src/gpubundle/include/librdna4.h`:
 
 ```c
 rdna4_t gpu;              rdna4_open(&gpu);

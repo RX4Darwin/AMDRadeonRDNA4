@@ -34,7 +34,7 @@ clang -arch x86_64 -mmacosx-version-min=11.0 -fobjc-arc tools/metal/m1/mtlprobe.
 ```
 
 Outputs: `Build/AMDRadeonRDNA4-0.1.0-RELEASE/AMDRadeonRDNA4.kext`, `Build/m3/x86_64/air2amdgpu`, `Build/mtlprobe`. Copy the
-helper, mtlprobe, `tools/metal/m3/install-helper.sh` and `test/glyphs2-ref.raw` to `~/rdna4/` on the test machine.
+helper, mtlprobe, `src/gpubundle/helpers/air2amdgpu/install-helper.sh` and `test/glyphs2-ref.raw` to `~/rdna4/` on the test machine.
 
 ## 2. Install (test machine)
 

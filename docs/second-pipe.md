@@ -39,9 +39,9 @@ it [F]:
   (`dml2_build_mode_programming`) for the 4K DisplayPort stream plus this one, with the static DCN 4.01 bounding box.
 - `rec.c` replaces Linux's register helpers and records every write, update, wait and delay, with the name of the
   Linux function that made it.
-- `mkinc.py` names each register from `dcn_4_1_0_offset.h` and writes `src/pipe2_linux.inc`.
+- `mkinc.py` names each register from `dcn_4_1_0_offset.h` and writes `src/kext/display/pipe2/pipe2_linux.inc`.
 
-`src/pipe2.cpp` turns that table into a plan and adds what only exists at run time: the three DMUB commands (set
+`src/kext/display/pipe2/pipe2.cpp` turns that table into a plan and adds what only exists at run time: the three DMUB commands (set
 pixel clock for OTG1 on PLL 2, stream setup for DIG2 twice as Linux sends it, transmitter enable for link 2), the
 surface address, and the lit pipe's VM aperture.
 
@@ -129,9 +129,9 @@ Escape: remove the boot-arg. The plan has no undo; a reboot restores the firmwar
 ## 6. Limits
 
 - Four configurations to light, one per connector of this card, all pipe 1 at 1920x1080@60 (148.5 MHz): DIG2
-  and link 2 for HPD3 (`src/pipe2_linux.inc`), DIG3 and link 3 for HPD4 (`src/pipe2_linux_hpd4.inc`, run on the
+  and link 2 for HPD3 (`src/kext/display/pipe2/pipe2_linux.inc`), DIG3 and link 3 for HPD4 (`src/kext/display/pipe2/pipe2_linux_hpd4.inc`, run on the
   card 2026-10-06: lit at boot, 144 Hz, display sleep and wake), and for DisplayPort DIG0 and link 0 for HPD1
-  (`src/pipe2_linux_dp1.inc`) and DIG1 and link 1 for HPD2 (`src/pipe2_linux_dp2.inc`). The two DisplayPort ones
+  (`src/kext/display/pipe2/pipe2_linux_dp1.inc`) and DIG1 and link 1 for HPD2 (`src/kext/display/pipe2/pipe2_linux_dp2.inc`). The two DisplayPort ones
   are host-tested like the others and not yet run on the card. The plan is picked by the connector the second display
   answers on (`Pipe2::use`). Another board, or another mode to start in, needs `tools/gen/pipegen/run.sh` run with other
   arguments. Once lit the pipe can change mode (below) and move between the two HDMI connectors (hot-plug, below).
@@ -143,7 +143,7 @@ Escape: remove the boot-arg. The plan has no undo; a reboot restores the firmwar
 ### Mode switching
 
 Verified on the card 2026-10-05 (section 7). With `rdna4-modeset=1` the second head offers the sink's
-other modes, and a switch runs the boot display's mode-set engine (`src/modeset.cpp`) pointed at pipe 1, DIG2 and
+other modes, and a switch runs the boot display's mode-set engine (`src/kext/display/modeset.cpp`) pointed at pipe 1, DIG2 and
 link 2: blank, stream and timing generator off, `SET_PIXEL_CLOCK`, new timing, stream on, viewport and output
 rectangle, unblank. Then the AVI infoframe is sent again for the new timing (VIC, picture aspect, bar ends and
 checksum; `testPipe2` holds the words against what Linux sends for five modes). Display sleep and wake follow the
@@ -242,7 +242,7 @@ PLL command and infoframes. Five kinds of step exist only there:
 - `a`: a DPCD write the sink is sent outside training (the source OUI and device ID, and D3 on the way to sleep),
   carried in the table's `kAux`. As in amdgpu, a sink that does not take one does not stop the plan.
 - `t`: where Linux trained the link. The table does not carry Linux's training against a simulated sink: the kext
-  runs `DpTrain::bringUp` (`src/dptrain.cpp`) there against the real one, at the lane count and rate chosen on the
+  runs `DpTrain::bringUp` (`src/kext/io/dp/dptrain.cpp`) there against the real one, at the lane count and rate chosen on the
   card. The lane count Linux writes to the encoder is part of training.
 - `O`: the DMUB transmitter disable of sleep.
 - `m`: the first `DP_VID_M`, which Linux writes before the hardware measures it: 0x8000 x pixel clock / the link's

@@ -2,22 +2,22 @@
 //  interpose.cpp
 //  AMDRadeonRDNA4
 //
-//  Puts this repository's client engine (src/n48n.cpp) under the real RADV
+//  Puts this repository's client engine (src/kext/compute/n48n.cpp) under the real RADV
 //  driver on a host, with no kext and no card: a library that, inserted into
 //  a Vulkan program, answers the driver's IOKit calls (find the service,
 //  open it, call a method, map a buffer) with the engine over ordinary
 //  memory (hostbackend.hpp). What the driver asks for is then checked by the
 //  same code the kext runs. Nothing executes, so submitting work is refused.
 //
-//  test/n48n-host/run.sh builds it and runs userspace/vulkan/vkprobe.c and userspace/vulkan/n48nprobe.c on it.
+//  test/n48n-host/run.sh builds it and runs test/vulkan/vkprobe.c and test/vulkan/n48nprobe.c on it.
 //
 
 #include <IOKit/IOKitLib.h>
 #include <stdio.h>
 
 #include "hostbackend.hpp"
-#include "../../include/rdna4vulkan.h"
-#include "../../src/gpuvm.hpp"
+#include "../../src/kext/include/rdna4vulkan.h"
+#include "../../src/kext/gpuvm/gpuvm.hpp"
 
 namespace {
 
@@ -87,8 +87,8 @@ uint8_t *pageAt(uint64_t va, uint64_t need) {
 	return static_cast<uint8_t *>(buffer->second) + (physical - buffer->first);
 }
 
-// RDNA4_VULKAN_SEL_COPY_TEST with the kext's checks (src/n48nkext.cpp) and the CPU in place of the GPU's copy
-// engine, so that userspace/vulkan/n48nprobe.c can be run before it is run on the card.
+// RDNA4_VULKAN_SEL_COPY_TEST with the kext's checks (src/kext/compute/n48nkext.cpp) and the CPU in place of the GPU's copy
+// engine, so that test/vulkan/n48nprobe.c can be run before it is run on the card.
 uint32_t copyTest(const uint64_t *in, uint32_t nIn) {
 	if (nIn != 3 || !in[2] || in[2] > RDNA4_VULKAN_COPY_TEST_MAX || ((in[0] | in[1] | in[2]) & 0xfff))
 		return N48N::kBadArgument;

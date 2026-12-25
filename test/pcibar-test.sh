@@ -1,5 +1,5 @@
 #!/bin/sh
-# src/pcibar.hpp on made-up bytes, and on the newest KDK's IOPCIFamily when there is one.
+# src/kext/common/pcibar.hpp on made-up bytes, and on the newest KDK's IOPCIFamily when there is one.
 #   test/pcibar-test.sh <pcibar-test binary>
 set -eu
 T=$1

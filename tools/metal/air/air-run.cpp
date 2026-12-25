@@ -1,6 +1,6 @@
 // air-run: launch ONE compute kernel from a gfx1201 code object on the RX 9070 XT through amdgpu (libdrm_amdgpu, no root) and dump its buffers.
 // A generalisation of tools/linux/linux-replay/replay-compute.cpp (the vadd replay): same compute-ring submission of our own IB, same PM4 builder
-// (userspace/rdna4-run/pm4build.h), same code-object reader (src/codeobj.cpp); the kernel name, grid, work-group size, kernargs and LDS are parameters.
+// (src/kext/gfx/pm4build.h), same code-object reader (src/kext/compute/codeobj.cpp); the kernel name, grid, work-group size, kernargs and LDS are parameters.
 // Used by tools/metal/air/test-kernels.py to run kernels lowered from Apple AIR (docs/m3-air-spike.md). RUNS ON THE USER'S GPU: it refuses to start
 // without REPLAY_COMPUTE_OK=1, which means the reviewer has said go.
 //
@@ -65,7 +65,7 @@ static bool readFile(const char *path, std::vector<uint8_t> &v) {
 	return ok;
 }
 
-// COMPUTE_PGM_RSRC2.LDS_SIZE [23:15]: 1 KiB allocation granule, 512-byte units (src/gfxregs.hpp ldsSizeField; Mesa ac_shader_encode_lds_size, gfx12).
+// COMPUTE_PGM_RSRC2.LDS_SIZE [23:15]: 1 KiB allocation granule, 512-byte units (src/kext/amdgpu/gfxregs.hpp ldsSizeField; Mesa ac_shader_encode_lds_size, gfx12).
 static uint32_t ldsField(uint32_t bytes) { return ((bytes + 1023) / 1024 * 1024 / 512) << 15; }
 static const uint32_t kRsrc2LdsMask = 0x1ffu << 15;
 

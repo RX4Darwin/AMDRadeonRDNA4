@@ -1,5 +1,5 @@
 #!/bin/sh
-# src/machsym.cpp against nm: the newest KDK's kernel and kexts, and this Mac's kernel collections (the layout a running
+# src/kext/common/machsym.cpp against nm: the newest KDK's kernel and kexts, and this Mac's kernel collections (the layout a running
 # kernel has: kexts whose symbols live in the collection's shared __LINKEDIT). Each input that is missing is skipped, said so.
 #   test/machsym-test.sh <machsym-test binary>
 set -u

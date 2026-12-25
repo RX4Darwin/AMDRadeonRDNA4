@@ -1,5 +1,5 @@
-// Host-only test (no GPU) of the ring packets the kernel wraps around a client's gfx IB (W12k, src/runtime.cpp gfxClientEmit):
-//   c++ -std=c++17 -Wall -Wextra -I src test/test-w12k-pm4.cpp src/pm4.cpp -o /tmp/t && /tmp/t
+// Host-only test (no GPU) of the ring packets the kernel wraps around a client's gfx IB (W12k, src/kext/compute/runtime.cpp gfxClientEmit):
+//   c++ -std=c++17 -Wall -Wextra -I src/kext/gfx -I src/kext/amdgpu test/test-w12k-pm4.cpp src/kext/gfx/pm4.cpp -o /tmp/t && /tmp/t
 // Checked against docs/w12k-gfx-submit.md (amdgpu's own wrapping, captured from the card) and what the emulator's W12e accepts
 // (emu/qemu/rdna4.c: INDIRECT_BUFFER refuses VALID/CHAIN/PRE_ENB, takes the VMID from bits 27:24, PRIV from bit 31).
 #include <stdio.h>
