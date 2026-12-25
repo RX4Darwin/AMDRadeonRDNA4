@@ -6808,6 +6808,12 @@ static uint32_t readCopyMargin(void)
                      indices:(RDNA4IndexJob)job privateBytes:(uint32_t)privateBytes;
 - (NSError *)dispatchOnRing:(const rdna4_program_t *)k groups:(const uint32_t[3])groups size:(const uint32_t[3])size args:(const uint8_t *)args length:(uint32_t)argsLength
                      indices:(RDNA4IndexJob)job privateBytes:(uint32_t)privateBytes concurrent:(BOOL)concurrent vramOnly:(BOOL)vramOnly;
+// The same with the kernargs and group counts that countOnCard: had the card make, at `counted` (0: args and groups as given)
+- (NSError *)dispatchOnRing:(const rdna4_program_t *)k groups:(const uint32_t[3])groups size:(const uint32_t[3])size args:(const uint8_t *)args length:(uint32_t)argsLength
+                     indices:(RDNA4IndexJob)job privateBytes:(uint32_t)privateBytes concurrent:(BOOL)concurrent vramOnly:(BOOL)vramOnly counted:(uint64_t)counted;
+// An indirect dispatch's group counts, at `counts` on the card, checked and folded behind what writes them, with the kernargs its grid's size
+// goes into (rdna4_dispatch_counts; `inputs` a CountInputs, `refused` where it says that there were too many). *counted 0: not possible here
+- (NSError *)countOnCard:(uint64_t)counts inputs:(uint64_t)inputs refused:(uint64_t)refused vramOnly:(BOOL)vramOnly counted:(uint64_t *)counted;
 - (NSError *)flushConcurrentCompute;
 - (uint64_t)rereadCopy:(uint32_t)slot bytes:(uint64_t)bytes;   // (work queue) VRAM for runRereading's copy of an input, 0: none to be had
 - (BOOL)indicesOnCpu:(RDNA4MTLComputePipeline *)k job:(const RDNA4IndexJob &)j;
@@ -8295,6 +8301,7 @@ struct DispatchStep {
 - (void)addStagedVramCopy:(RDNA4Copy)copy;
 - (void)recordStagedVramError:(NSError *)error;
 - (void)lacksAddress:(id<MTLBuffer>)buffer;   // (encoding) one bound that the kext refused to map: the command buffer fails
+- (uint64_t)refusedCounts;   // (encoding) where the card says that an indirect dispatch has too many threadgroups: the command buffer fails
 - (NSError *)flushStagedVramCopies:(RDNA4MTLDevice *)device;
 @property (readonly) NSUInteger steps;   // (encoding) how many are recorded
 - (void)waitForDrawsAt:(NSUInteger)step;   // (encoding) a wait for the draws before it (waitForDraws) recorded ahead of `step`
@@ -8332,6 +8339,11 @@ static NSError *readIndirect(RDNA4MTLDevice *device, id<MTLBuffer> b, NSUInteger
 	}
 	return nil;
 }
+
+// What rdna4_dispatch_counts (kernels.metal) is given of an indirect dispatch, and what it makes: the kernargs with the grid's size in them,
+// the group counts behind them.
+struct CountInputs { uint32_t size[3], gridWord; uint8_t args[384]; };
+struct CountedDispatch { uint8_t args[384]; uint32_t groups[4]; };
 
 // An indirect dispatch's group counts (MTLDispatchThreadgroupsIndirectArguments), read when it runs, once what the card was given before it
 // (what wrote them) has run; its grid in the kernargs, at gridAt, made from them. *none: a count of 0, nothing to run.
@@ -9316,6 +9328,23 @@ static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pi
 					job.threads = threads, job.inRoom = _bound[0] ? room(0) : 0, job.outRoom = room(1);
 				}
 			}
+			// While the card may still write an indirect dispatch's counts, it reads them itself (countOnCard:), as an indirect draw's.
+			// RDNA4_CARDARGS=0: the CPU waits and reads.
+			static const BOOL cardArgs = !getenv("RDNA4_CARDARGS") || atoi(getenv("RDNA4_CARDARGS"));
+			uint64_t countInputs = 0, refused = 0;
+			const uint64_t countsAt = indirect ? indirect.gpuAddress + indirectOffset : 0;
+			const BOOL countsVram = indirect && isVramBuf(indirect);
+			if (cardArgs && indirect && indirect.gpuAddress && indirectOffset % 4 == 0 && indirectOffset <= indirect.length &&
+			    indirect.length - indirectOffset >= 12 && MAX((uint64_t)step->argsLength, ringProg.kernargBytes) <= sizeof(CountInputs::args)) {
+				CountInputs in = { { step->size[0], step->size[1], step->size[2] }, gridAt / 4, {} };
+				memcpy(in.args, step->args, step->argsLength);
+				__unsafe_unretained id<MTLBuffer> staged = nil;
+				NSUInteger at = 0;
+				refused = [_commandBuffer refusedCounts];
+				[_commandBuffer stage:&in length:sizeof in into:&staged offset:&at];
+				[_commandBuffer hold:staged];
+				countInputs = staged && refused ? staged.gpuAddress + at : 0;
+			}
 			[_commandBuffer recordDraw:^NSError * {
 				const uint64_t t0 = nowUs();
 				const RDNA4IndexJob &job = step->job;
@@ -9325,7 +9354,11 @@ static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pi
 					return nil;
 				}
 				BOOL none = NO;
-				if (NSError *why = indirect ? indirectGroups(device, indirect, indirectOffset, step.get(), gridAt, &none) : nil)
+				uint64_t counted = 0;
+				if (countInputs && [device indexMemoryBusy:countsAt bytes:12])
+					if (NSError *why = [device countOnCard:countsAt inputs:countInputs refused:refused vramOnly:countsVram counted:&counted])
+						return why;
+				if (NSError *why = indirect && !counted ? indirectGroups(device, indirect, indirectOffset, step.get(), gridAt, &none) : nil)
 					return why;
 				if (none)
 					return nil;
@@ -9338,7 +9371,7 @@ static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pi
 				prog.ldsBytes += step->dynamicLdsBytes;
 				const rdna4_program_t *program = &prog;
 				NSError *why = runRereading(device, pipeline, cb, *step, NO, ^{
-					return [device dispatchOnRing:program groups:step->groups size:step->size args:step->args length:step->argsLength indices:job privateBytes:privBytes concurrent:concurrent && !step->alone vramOnly:vramOnly];
+					return [device dispatchOnRing:program groups:step->groups size:step->size args:step->args length:step->argsLength indices:job privateBytes:privBytes concurrent:concurrent && !step->alone vramOnly:vramOnly counted:counted];
 				});
 				if (!why)
 					why = [device learnIndices:pipeline job:job];
@@ -12713,6 +12746,8 @@ static void letGoLater(NSMutableArray<RDNA4Op> *__strong &ops)
 	std::vector<std::pair<id<MTLCounterSampleBuffer>, NSUInteger>> _endSamples;   // the open encoder's, for its end
 	std::vector<RDNA4Copy> _stagedVramCopies;
 	NSError *_stagedVramError;
+	const volatile uint32_t *_refusedCounts;   // (refusedCounts) in a staged chunk: the counts, 1
+	uint64_t _refusedCountsAt;
 	struct Replayed { RDNA4MTLIndirectCommandBuffer *commands; NSRange range; uint64_t edits; };
 	std::vector<Replayed> _replayed;   // (replays:range:)
 	NSError *_runningError;            // (running:) the first
@@ -12814,6 +12849,27 @@ static void letGoLater(NSMutableArray<RDNA4Op> *__strong &ops)
 {
 	if ([(id)buffer isKindOfClass:[RDNA4MTLBuffer class]])
 		[self recordStagedVramError:rdna4Error([NSString stringWithFormat:@"a buffer of %lu bytes bound without a GPU address", (unsigned long)buffer.length], kIOReturnNoMemory)];
+}
+- (uint64_t)refusedCounts
+{
+	if (!_refusedCounts) {
+		const uint32_t none[4] = {};
+		__unsafe_unretained id<MTLBuffer> staged = nil;
+		NSUInteger at = 0;
+		[self stage:none length:sizeof none into:&staged offset:&at];
+		if (!staged)
+			return 0;
+		[self hold:staged];
+		_refusedCounts = (const uint32_t *)((const uint8_t *)cpuOf(staged) + at);
+		_refusedCountsAt = staged.gpuAddress + at;
+	}
+	return _refusedCountsAt;
+}
+// (its work done, before letGo)
+- (NSError *)refusal
+{
+	const volatile uint32_t *const r = _refusedCounts;
+	return r && r[3] ? rdna4Error([NSString stringWithFormat:@"an indirect dispatch of %u x %u x %u threadgroups: too many, left out", r[0], r[1], r[2]], 0) : nil;
 }
 - (NSError *)flushStagedVramCopies:(RDNA4MTLDevice *)device
 {
@@ -13604,7 +13660,7 @@ static int64_t earlyBacklog(void)
 		static const BOOL drawablesOverlap = !getenv("RDNA4_DRAWABLEOVERLAP") || atoi(getenv("RDNA4_DRAWABLEOVERLAP"));
 		const BOOL canOverlap = !shadowsDrawn && (drawablesOverlap || !self->_drawables.count) && !heldBack && !unheldSurface && !gClPrograms.load();
 		void (^finish)(NSError *) = ^(NSError *drained) {
-			self->_error = why ?: drained;
+			self->_error = why ?: drained ?: [self refusal];
 			for (RDNA4MTLTexture *t in shadowsDrawn ? self->_drawnShadows.allObjects : @[])   // the draws done: their pixels into the surfaces
 				[t writeBack];
 			for (NSArray *done in shadowsDrawn ? @[] : onCard)
@@ -14144,6 +14200,7 @@ static_assert(0x400 + RDNA4_MTLC_TABLE_LAYER + 4 <= kMiscUsedTo && 0x800 + RDNA4
 // waitUntilScheduled, and the apps that ask it about their surfaces at each swap behind that: Mixxx drew 41 frames a second, not 60,
 // 2026-11-29.)
 enum { kSlots = 512, kBatchSlots = 128 };
+enum { kCountedStep = 512, kCountedBytes = 1 << 18 };   // (countOnCard:: 512 of them, each done before the next one is made)
 enum { kArgsStep = 256, kArgsBytes = 1 << 20 };   // (whole L2 lines of 128 bytes: a line read by one dispatch holds nothing of the next one's)
 
 // A fence keeps no state (VectorKit makes one: Maps, 2026-11-20). The steps of every command buffer go to the card in the order of the
@@ -15485,6 +15542,8 @@ RDNA4_ANSWER_MISSING
 	uint32_t _clRunDispatches;   // the open compute run's dispatches so far
 	rdna4_buffer_t _clArgs;              // (VRAM) a ring of chained dispatches' kernargs, kArgsStep apart, written by the CP; made by the first
 	uint32_t _clArgsAt;
+	rdna4_buffer_t _counted;             // (VRAM) a ring of CountedDispatch, kCountedStep apart, written by a kernel; made by the first
+	uint32_t _countedAt;
 	uint32_t _clFlushSlot, _clFlushTail; // where the page ends in a chained dispatch's CS_PARTIAL_FLUSH, for the next one to take back
 	uint32_t _clPackOff;                 // next 64-byte-aligned kernarg offset in _batchFirst + _batchCount - 1 when _clComputeRun
 	uint64_t _clProgGpu;                 // last compute state in the current packed run
@@ -15509,7 +15568,7 @@ RDNA4_ANSWER_MISSING
 	uint64_t _slotVerts[kSlots]; // (RDNA4_DRAWTIME) its draw's vertices times instances
 	uint64_t _drawTimePrev;      // the GPU timestamp of the last timed draw seen ended
 	BOOL _drawTimeGap;           // a dispatch or barrier slot since it
-	rdna4_program_t _resolve[2], _mip[2], _mipPlanes, _copyPlane, _copyImage, _copyRows, _fill;
+	rdna4_program_t _resolve[2], _mip[2], _mipPlanes, _copyPlane, _copyImage, _copyRows, _fill, _dispatchCounts;
 	rdna4_buffer_t _gfxScratch;     // the draws' scratch ring (gfxScratch), made at the first draw whose shaders use scratch
 	rdna4_buffer_t _csScratch;      // the compute ring dispatches' scratch ring
 	RDNA4MTLBuffer *_rereadCopies[4];   // rereadCopy:
@@ -15639,6 +15698,8 @@ static void abortStack(int sig)
 		rdna4_free(&_gpu, &_gfxScratch);
 	if (_csScratch.handle)
 		rdna4_free(&_gpu, &_csScratch);
+	if (_counted.handle)
+		rdna4_free(&_gpu, &_counted);
 	for (rdna4_buffer_t &slab : _codeSlabs)
 		rdna4_free(&_gpu, &slab);
 	slabForget(&_gpu);
@@ -16666,15 +16727,61 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 	return [self dispatchOnRing:k groups:groups size:size args:args length:argsLength indices:job privateBytes:privateBytes concurrent:NO vramOnly:NO];
 }
 
-- (NSError *)dispatchOnRing:(const rdna4_program_t *)k groups:(const uint32_t[3])requested size:(const uint32_t[3])size args:(const uint8_t *)args length:(uint32_t)argsLength
+// The kernel's kernargs are in the card's memory once it ran, read by the shader through the L2 as they were written; the counts the CP reads
+// past it: dispatchOnRing: writes the L2 back before the DISPATCH_INDIRECT. Both dispatches go behind all before them, a concurrent encoder's too.
+- (NSError *)countOnCard:(uint64_t)counts inputs:(uint64_t)inputs refused:(uint64_t)refused vramOnly:(BOOL)vramOnly counted:(uint64_t *)counted
+{
+	static_assert(sizeof(CountedDispatch) <= kCountedStep, "a counted dispatch in its place");
+	*counted = 0;
+	const BOOL loaded = _dispatchCounts.handle != 0;
+	const rdna4_program_t *k = [self planeProgram:&_dispatchCounts named:"rdna4_dispatch_counts"];
+	if (!k || (k->rsrc2 & 1) || ![self canDispatchOnRing:k] || (!_counted.handle && rdna4_alloc(&_gpu, kCountedBytes, &_counted)))
+		return nil;
+	if (!loaded)   // its code just written past the L2
+		[self invalidateComputeL2];
+	const uint64_t to = _counted.gpu + _countedAt;
+	_countedAt = (_countedAt + kCountedStep) % kCountedBytes;
+	const uint32_t one[3] = { 1, 1, 1 }, size[3] = { 32, 1, 1 };
+	const struct { uint64_t buffers[4]; uint32_t dims[6]; uint64_t textures; } args = { { counts, inputs, to, refused }, { 32, 1, 1, 32, 1, 1 }, 0 };
+	NSError *why = [self dispatchOnRing:k groups:one size:size args:(const uint8_t *)&args length:sizeof args indices:RDNA4IndexJob {} privateBytes:0
+	                         concurrent:NO vramOnly:vramOnly && loaded];
+	if (!why)
+		*counted = to;
+	return why;
+}
+
+- (NSError *)dispatchOnRing:(const rdna4_program_t *)k groups:(const uint32_t[3])groups size:(const uint32_t[3])size args:(const uint8_t *)args length:(uint32_t)argsLength
                      indices:(RDNA4IndexJob)job privateBytes:(uint32_t)privateBytes concurrent:(BOOL)concurrent vramOnly:(BOOL)vramOnly
+{
+	return [self dispatchOnRing:k groups:groups size:size args:args length:argsLength indices:job privateBytes:privateBytes concurrent:concurrent
+	                   vramOnly:vramOnly counted:0];
+}
+
+// The packets that start a compute dispatch, returns their dwords (kDispatchDwords at most). `counts`: the card reads the groups there, as RADV has
+// it do (radv_emit_dispatch_packets): PFP_SYNC_ME (the counts' reader behind the barrier before), SET_BASE 1 where they are,
+// DISPATCH_INDIRECT {offset, initiator}, the last two SHADER_TYPE compute.
+enum { kDispatchDwords = 9 };
+static uint32_t putDispatch(uint32_t *ib, const uint32_t groups[3], uint64_t counts, uint32_t initiator)
+{
+	if (!counts) {
+		const uint32_t direct[5] = { 0xc0031502u, groups[0], groups[1], groups[2], initiator };   // DISPATCH_DIRECT, SHADER_TYPE compute
+		memcpy(ib, direct, sizeof direct);
+		return 5;
+	}
+	const uint32_t indirect[kDispatchDwords] = { 0xc0004200u, 0, 0xc0021102u, 1, (uint32_t)counts, (uint32_t)(counts >> 32), 0xc0011602u, 0, initiator };
+	memcpy(ib, indirect, sizeof indirect);
+	return kDispatchDwords;
+}
+
+- (NSError *)dispatchOnRing:(const rdna4_program_t *)k groups:(const uint32_t[3])requested size:(const uint32_t[3])size args:(const uint8_t *)args length:(uint32_t)argsLength
+                     indices:(RDNA4IndexJob)job privateBytes:(uint32_t)privateBytes concurrent:(BOOL)concurrent vramOnly:(BOOL)vramOnly counted:(uint64_t)counted
 {
 	uint32_t groups[3] = { requested[0], requested[1], requested[2] };
 	if (!foldGroups(groups))
 		return rdna4Error([NSString stringWithFormat:@"a dispatch of %u x %u x %u threadgroups: too many to fold into X", requested[0], requested[1], requested[2]], 0);
 	_batchPreambleSet = NO; _batchPrimResetDirty = NO;
 	const uint64_t kernargBytes = MAX((uint64_t)argsLength, k->kernargBytes);
-	if (kernargBytes > kMiscBytes - 0x100)
+	if (kernargBytes > (counted ? sizeof(CountedDispatch::args) : kMiscBytes - 0x100))
 		return rdna4Error([NSString stringWithFormat:@"a dispatch's %llu bytes of kernargs", kernargBytes], 0);
 	uint64_t scratchVa = 0;
 	uint32_t tmpring = 0;
@@ -16686,6 +16793,8 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 	const uint32_t lds = ((uint32_t)k->ldsBytes + 1023) / 1024 * 1024 / 512;   // ldsSizeField: 1 KiB granules in 512-byte units
 	const uint32_t rsrc2 = ((uint32_t)k->rsrc2 & ~(0x1ffu << 15)) | lds << 15;
 	const uint64_t alignedKa = (kernargBytes + 63ull) & ~63ull;
+	const uint64_t counts = counted ? counted + offsetof(CountedDispatch, groups) : 0;
+	const uint32_t countsWb = counted ? 1u << 15 : 0;   // ACQUIRE_MEM's GL2_WB: the CP reads the counts past the L2
 	static const char *const chainEnv = getenv("RDNA4_CL_CHAIN");
 	const BOOL clChainOn = !chainEnv || atoi(chainEnv) != 0;
 	const BOOL inClCandidate = !job.outBytes && !_overlapRun && (gClPrograms.load() || !isWindowServer()) && clChainOn;
@@ -16698,13 +16807,15 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 		// the wait and the dispatch. Read from the Mac's memory, they cost each dispatch's first wave a trip over PCIe.
 		const BOOL waits = !_clConcurrentOpen && _clFlushSlot == tailSlot && _clFlushTail == _batchTail;
 		static const BOOL argsOnCard = rdna4EnvOn("RDNA4_ARGSONCARD");
-		const BOOL onCard = argsOnCard && waits && kernargBytes <= kArgsStep && (_clArgs.handle || !rdna4_alloc(&_gpu, kArgsBytes, &_clArgs));
+		const BOOL onCard = !counted && argsOnCard && waits && kernargBytes <= kArgsStep && (_clArgs.handle || !rdna4_alloc(&_gpu, kArgsBytes, &_clArgs));
 		// The CP writes past the L2, which may hold what was at the address before: invalidated each time the ring starts again
 		const BOOL again = onCard && _clArgsAt == 0;
 		uint64_t kernargGpu = 0;
 		if (onCard) {
 			kernargGpu = _clArgs.gpu + _clArgsAt;
 			_clArgsAt = (_clArgsAt + kArgsStep) % kArgsBytes;
+		} else if (counted) {
+			kernargGpu = counted;
 		} else {
 			uint8_t *kernarg = _miscCpu + (uint64_t)tailSlot * kMiscBytes + _clPackOff;
 			if (_clPackOff + kernargBytes > kMiscTables)
@@ -16743,7 +16854,7 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 			}
 			// Inside a run that already invalidated, the shader caches GLK/GLV/GL1 only: a compute dispatch writes no graphics metadata,
 			// and GLI_INV drops L0 (the instruction cache of the kernels still being dispatched). A program change adds GLI_INV.
-			const uint32_t gcr = needL2Inv ? 0x0000c3b1u : (sameProg ? 0x00000380u : 0x00000381u);
+			const uint32_t gcr = needL2Inv ? 0x0000c3b1u : (sameProg ? 0x00000380u : 0x00000381u) | countsWb;
 			const uint32_t acquire[8] = { 0xc0065800u, 0, 0xffffffffu, 0x00ffffffu, 0, 0, 0x0000000au, gcr };
 			memcpy(ib + n, acquire, sizeof acquire), n += 8;
 			if (gcr == 0x0000c3b1u) {
@@ -16781,9 +16892,7 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 			ib[n++] = Pm4::header(Pm4::OpEventWrite, 0), ib[n++] = 7u | 4u << 8;   // CS_PARTIAL_FLUSH
 			barrier();
 		}
-		ib[n++] = 0xc0031502u;   // DISPATCH_DIRECT, SHADER_TYPE compute
-		ib[n++] = groups[0], ib[n++] = groups[1], ib[n++] = groups[2];
-		ib[n++] = 1u | 1u << 2 | (k->properties & 1u << 10 ? 1u << 15 : 0u);   // COMPUTE_SHADER_EN, FORCE_START_AT_000, CS_W32_EN
+		n += putDispatch(ib + n, groups, counts, 1u | 1u << 2 | (k->properties & 1u << 10 ? 1u << 15 : 0u));   // COMPUTE_SHADER_EN, FORCE_START_AT_000, CS_W32_EN
 		if (concurrent) {
 			_clConcurrentOpen = YES;
 		} else {
@@ -16817,7 +16926,7 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 		_levelsReady[slot] = false;
 	memset(kernarg, 0, kernargBytes);
 	memcpy(kernarg, args, argsLength);
-	const uint64_t kernargGpu = _misc.gpu + (uint64_t)slot * kMiscBytes + 0x100;
+	const uint64_t kernargGpu = counted ?: _misc.gpu + (uint64_t)slot * kMiscBytes + 0x100;
 	// Apple's GL renderer's fixIndexBuffer, inside a run of draws: while its memory is none that the run's draws and jobs have used, the draws
 	// before it go on, and the draw after it needs it finished, nothing more (CS_PARTIAL_FLUSH). The run's first draw invalidated the caches.
 	// GL reuses these outputs and counts on Metal's hazard tracking: about 3 % of the jobs write the indices of one of the 4 draws before them,
@@ -16836,7 +16945,7 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 	const BOOL needL2Inv = inClChain ? ((!clCont && !(keepComputeL2On() && _l2CleanForCompute.load(std::memory_order_acquire))) || (!vramOnly && !_clRunInvalidatedL2)) : YES;
 	if (inRun)
 		_runRange[_runRanges][0] = job.out, _runRange[_runRanges][1] = job.out + job.outBytes, _runRanges++;
-	uint32_t ib[96 + 8 + 6], n = 0;
+	uint32_t ib[96 + 8 + 6 + kDispatchDwords - 5], n = 0;
 	if (_clConcurrentOpen && (!clCont || !concurrent || needL2Inv)) {
 		ib[n++] = Pm4::header(Pm4::OpEventWrite, 0);
 		ib[n++] = 7u | 4u << 8;
@@ -16846,7 +16955,7 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 		n += [self idleBarrier:ib + n];
 	uint32_t emittedGcr = 0;
 	if (!inRun && (!(clCont && concurrent && _clConcurrentOpen) || needL2Inv)) {
-		const uint32_t gcr = (inClChain && !needL2Inv) ? 0x00000381u : 0x0000c3b1u;
+		const uint32_t gcr = (inClChain && !needL2Inv) ? 0x00000381u | countsWb : 0x0000c3b1u;
 		emittedGcr = gcr;
 		const uint32_t acquire[8] = { 0xc0065800u, 0, 0xffffffffu, 0x00ffffffu, 0, 0, 0x0000000au, gcr };
 		memcpy(ib + n, acquire, sizeof acquire), n += 8;
@@ -16880,9 +16989,7 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 	sh(0x207, { size[0], size[1], size[2] });                                                         // COMPUTE_NUM_THREAD_X, Y, Z
 	if ((k->rsrc2 >> 1) & 0x1f)
 		sh(0x240, { (uint32_t)kernargGpu, (uint32_t)(kernargGpu >> 32) });                           // COMPUTE_USER_DATA_0, 1
-	ib[n++] = 0xc0031502u;   // DISPATCH_DIRECT, SHADER_TYPE compute
-	ib[n++] = groups[0], ib[n++] = groups[1], ib[n++] = groups[2];
-	ib[n++] = 1u | 1u << 2 | (k->properties & 1u << 10 ? 1u << 15 : 0u);   // COMPUTE_SHADER_EN, FORCE_START_AT_000, CS_W32_EN
+	n += putDispatch(ib + n, groups, counts, 1u | 1u << 2 | (k->properties & 1u << 10 ? 1u << 15 : 0u));   // COMPUTE_SHADER_EN, FORCE_START_AT_000, CS_W32_EN
 	// The kernel done before the barrier: RELEASE_MEM implies only the vertex and pixel stages idle (Mesa's ac_barrier.c).
 	if (inClChain && concurrent) {
 		_clConcurrentOpen = YES;
