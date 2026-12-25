@@ -6811,6 +6811,7 @@ static uint32_t readCopyMargin(void)
 - (BOOL)indicesOnCpu:(RDNA4MTLComputePipeline *)k job:(const RDNA4IndexJob &)j;
 - (BOOL)indexMemoryBusy:(uint64_t)at bytes:(uint64_t)bytes;   // (work queue) work given to the card and not done may write it, or reads indices there
 - (NSError *)learnIndices:(RDNA4MTLComputePipeline *)k job:(const RDNA4IndexJob &)j;
+- (NSError *)waitForWrites;                      // (work queue) the next draw waits for the draws whose shaders wrote memory, if any still may
 @end
 @interface RDNA4MTLDevice (Counters)
 - (NSError *)clockInto:(uint64_t)at barrier:(BOOL)barrier;   // (work queue) the card's clock, 8 bytes, to `at`
@@ -9800,6 +9801,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	NSUInteger _layeredLevel[8], _layerCount;
 	NSUInteger _layerBase[8];   // the attachment's slice: layer l of the pass is its slice _layerBase + l
 	DrawStep *_lastStep;   // its last recorded draw (for DrawStep::next only)
+	BOOL _pastBarrier;     // a draw recorded since the pass began or its last memory barrier (it waited for shaders' writes: waitForWrites)
 	BOOL _late;            // the copy that replays a shader's commands (executeLate:)
 	RDNA4MTLRenderPipeline *_pipeline;
 	RDNA4MeshStages *_mesh;   // its mesh and object stages (RDNA4Mesh.hpp), nil until something is bound to them or drawn
@@ -10276,10 +10278,10 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 }
 - (void)setDepthStoreAction:(MTLStoreAction)action { _depthStore = action; }   // (its resolve only: depth is kept on the card either way)
 - (void)setStencilStoreAction:(MTLStoreAction)action { _stencilStore = action; }
-- (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before { }   // draws in order
+- (void)memoryBarrierWithScope:(MTLBarrierScope)scope afterStages:(MTLRenderStages)after beforeStages:(MTLRenderStages)before { _pastBarrier = NO; }
 - (void)memoryBarrierWithResources:(const id<MTLResource> __unsafe_unretained[])r count:(NSUInteger)count afterStages:(MTLRenderStages)after
-                      beforeStages:(MTLRenderStages)before { }   // (as above)
-- (void)textureBarrier { }   // (as above)
+                      beforeStages:(MTLRenderStages)before { _pastBarrier = NO; }
+- (void)textureBarrier { _pastBarrier = NO; }
 - (void)pushDebugGroup:(NSString *)name { }
 - (void)popDebugGroup { }
 - (void)insertDebugSignpost:(NSString *)name { }
@@ -10796,8 +10798,15 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 			[shadowed ?: (shadowed = [NSMutableArray array]) addObject:target];
 		NSArray<RDNA4MTLTexture *> *late = [_commandBuffer refreshShadows:shadowed];
 		__unsafe_unretained RDNA4MTLCommandBuffer *cb = _commandBuffer;
+		const BOOL first = !_pastBarrier;
+		_pastBarrier = YES;
 		[_commandBuffer recordDraw:^NSError * {
 			(void)handles;
+			// The pass's first draw, or the first behind a memory barrier: what shaders wrote before it is there for all it reads, its
+			// arguments and indices too. (Between other draws of a pass Metal promises nothing.)
+			if (first)
+				if (NSError *why = [device waitForWrites])
+					return why;
 			const BOOL refreshedShadow = [cb refreshLate:late];
 			// As the PV host: a texture an earlier draw still in flight draws into is read after those draws (a barrier on the card), and the
 			// draw's own target, read as a texture (Core Animation's backdrops), is read from a copy the card makes (the PV host's staged copy);
@@ -15448,6 +15457,7 @@ RDNA4_ANSWER_MISSING
 	BOOL _clRunInvalidatedL2;
 	BOOL _clRunTouchedHost;
 	BOOL _clConcurrentOpen;              // trailing CS_PARTIAL_FLUSH omitted for MTLDispatchTypeConcurrent dispatches
+	BOOL _drawsWrote;                    // a draw since the last idleBarrier had a shader that writes memory
 	BOOL _gpuIdleSynced;                 // YES when all prior work on gfx ring ended with an idleBarrier (no redundant leading idleBarrier needed)
 	std::atomic<bool> _l2CleanForCompute;
 	std::atomic<uint64_t> _l2InvGen;
@@ -16543,6 +16553,7 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 // An idle barrier: the draws before it done, the caches flushed and the L2 written back (gpuBarrier's opening, a ring dispatch's ends).
 - (uint32_t)idleBarrier:(uint32_t *)ib
 {
+	_drawsWrote = NO;
 	const uint64_t word = _idle.gpu;
 	const uint32_t seq = ++_idleSeq ?: ++_idleSeq;
 	const uint32_t flags = Pm4::kReleaseGcrSeq | Pm4::kReleaseGcrGl2Wb | Pm4::kReleaseCachePolicy3 | Pm4::kEventCacheFlushTs | Pm4::kReleaseEventIndex5;
@@ -16959,6 +16970,9 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 
 	return NO;
 }
+
+// A draw's stream waits for the draws before it only as a batch's first, and even then its indices and arguments are fetched ahead of that
+- (NSError *)waitForWrites { return _drawsWrote ? [self gpuBarrier:NULL count:0] : nil; }
 
 // A learned fixIndexBuffer on the CPU, ahead of the slots in its batch: no slot of its own on the ring. The memory must be none that work still in
 // flight reads or writes (GL reuses these outputs, see dispatchOnRing). The batch this job's draw goes in is submitted after this write and
@@ -17683,7 +17697,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	if (d->indexGpu)
 		widenRange(_slotUse[slot][0], d->indexGpu, indexUse);
 	if ((p.vs[7] | p.ps[7]) >> 17 & 1)
-		_slotUse[slot][1][0] = 0, _slotUse[slot][1][1] = UINT64_MAX;   // a shader that writes memory
+		_slotUse[slot][1][0] = 0, _slotUse[slot][1][1] = UINT64_MAX, _drawsWrote = !inlineFinish;   // a shader that writes memory
 	if (overlap && !inlineFinish) {
 		_runRanges = _overlapRun ? _runRanges : 0;
 		if (!_overlapRun) {   // what the run draws into, attachment by attachment: a draw into other memory in one of them ends it
