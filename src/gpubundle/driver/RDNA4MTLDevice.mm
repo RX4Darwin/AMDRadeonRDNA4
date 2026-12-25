@@ -6691,6 +6691,8 @@ typedef struct {
 	uint32_t textureMask[2];            // per stage, bit n: textures[stage][n] holds a T# (the others are not zeroed: DrawStep)
 	uint64_t patches;                   // a drawPatches' block (RDNA4_MTLC_TABLE_PATCHES), 0: vertices as they are
 	uint64_t visibility;                // a counting draw's record (kVisibilityRecord bytes), 0: not counted
+	uint64_t visibilityFor;             // the first record of its mode and offset: the draws one after the other with the same share one
+	uint8_t *visibilityBegun;           // set if the card counts into the draw's own record
 } RDNA4Draw;
 
 // A counting draw's record: each render backend's samples passed before and after it, 8 bytes each, bit 63 set once written
@@ -6841,6 +6843,10 @@ static uint32_t readCopyMargin(void)
 - (NSError *)gpuBarrier:(const RDNA4Copy *)copies count:(uint32_t)count fresh:(BOOL)fresh flushAfter:(BOOL)flushAfter uploads:(BOOL)uploads;
 // A kernel on the gfx ring behind the draws before it, not waited for (GL apps, or RDNA4_RINGDISPATCH=1)
 - (BOOL)canDispatchOnRing:(const rdna4_program_t *)k;
+// (work queue) A pass's counts added up by the card (rdna4_visibility), behind its draws: `sums` VisibleSums at `at`, after them the records'
+// addresses. NO: not possible here
+- (BOOL)sumCounts:(uint64_t)at sums:(uint32_t)sums error:(NSError **)why;
+@property (nonatomic) uint32_t countBackends;   // (work queue) the render backends that write counts, a bit each; 0: not seen yet
 - (BOOL)canDispatchOnRing:(const rdna4_program_t *)k privateBytes:(uint32_t)privateBytes;
 // Rows copied by the bundle's rdna4_copy_plane on the gfx ring (16-byte aligned addresses and pitches); NO when that is not possible
 - (BOOL)copyRowsByKernel:(uint64_t)from pitch:(uint64_t)fromPitch to:(uint64_t)to pitch:(uint64_t)toPitch rowBytes:(uint64_t)rowBytes
@@ -9871,6 +9877,13 @@ struct VisibleDraws {
 	NSUInteger first, runs, offset;
 	bool counting;
 };
+// The records of such a buffer, and behind them a byte for each, set (work queue) once the card counts into it: not for a draw left out,
+// nor for one counted with the draw before
+static NSUInteger recordsIn(id<MTLBuffer> records) { return records.length / (kVisibilityRecord + 1); }
+static uint8_t *recordsBegun(id<MTLBuffer> records) { return (uint8_t *)cpuOf(records) + recordsIn(records) * kVisibilityRecord; }
+// What rdna4_visibility (kernels.metal) is given of a pass: the backends, a sum for each offset, the addresses of the records
+struct VisibleSum { uint64_t to; uint32_t first, runs; };   // runs' bit 31: a boolean
+enum { kVisibleSumsAt = 16 };
 
 // The recorded draws' memory, kept for the next ones, the last freed first: 10,000 draws of 3.6 KB made and freed a command buffer had
 // malloc give the pages back and fault them in again. Draws are recorded on one thread while another gives finished ones back: those go
@@ -10032,6 +10045,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	uint32_t _vertexStrides[kTableBuffers];
 	id<MTLBuffer> _visibility;   // the pass's visibilityResultBuffer
 	MTLVisibilityResultMode _visibleMode;
+	uint64_t _visibleFor;        // RDNA4Draw's visibilityFor, 0: no draw since they were set
 	NSUInteger _visibleOffset, _recordsUsed;
 	id<MTLBuffer> _records;      // the counting draws' records, the last chunk of them
 	std::shared_ptr<std::vector<VisibleDraws>> _counted;   // (executeLate:'s copy of the encoder adds to the same)
@@ -10541,7 +10555,10 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 // The draws after it count their samples into the pass's visibilityResultBuffer at `offset` (countVisible)
 - (void)setVisibilityResultMode:(MTLVisibilityResultMode)mode offset:(NSUInteger)offset
 {
-	_visibleMode = _visibility && offset + 8 <= _visibility.length ? mode : MTLVisibilityResultModeDisabled;
+	mode = _visibility && offset + 8 <= _visibility.length ? mode : MTLVisibilityResultModeDisabled;
+	if (mode != _visibleMode || offset != _visibleOffset)
+		_visibleFor = 0;
+	_visibleMode = mode;
 	_visibleOffset = offset;
 	if (_visibleMode == MTLVisibilityResultModeDisabled)
 		return;
@@ -10554,10 +10571,10 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 - (uint64_t)visibilityRecords:(NSUInteger)n
 {
 	enum { kChunk = 64 * 1024 };
-	const NSUInteger bytes = n * kVisibilityRecord;
+	const NSUInteger bytes = n * (kVisibilityRecord + 1);
 	if (_visibleMode == MTLVisibilityResultModeDisabled)
 		return 0;
-	if (!_records || _recordsUsed + bytes > _records.length) {
+	if (!_records || _recordsUsed + n > recordsIn(_records)) {
 		_records = [self.device newBufferWithLength:MAX(bytes, (NSUInteger)kChunk) options:MTLResourceStorageModeShared];
 		_recordsUsed = 0;
 		if (!cpuOf(_records) || !_records.gpuAddress) {
@@ -10569,48 +10586,115 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 		[_commandBuffer hold:_records];
 	}
 	_counted->push_back({ _records, _recordsUsed, n, _visibleOffset, _visibleMode == MTLVisibilityResultModeCounting });
-	_recordsUsed += bytes;
-	return _records.gpuAddress + _recordsUsed - bytes;
+	_recordsUsed += n;
+	return _records.gpuAddress + (_recordsUsed - n) * kVisibilityRecord;
 }
 
-// The pass's visibility results, once its draws ran: at each offset set, the samples its draws passed (a boolean: 1 if any). ponytail: the
+// The sums on the CPU, the draws done: before the card's backends are known, and where the card cannot (sumCounts:)
+static NSError *countOnCpu(RDNA4MTLDevice *device, id<MTLBuffer> results, const std::vector<VisibleDraws> &counted)
+{
+	const uint64_t written = 1ull << 63, t0 = nowUs();
+	uint32_t backends = device.countBackends;
+	const bool learn = !backends;
+	auto recordsOf = [](const VisibleDraws &v, auto each) {
+		for (NSUInteger r = v.first; r < v.first + v.runs; r++)
+			if (recordsBegun(v.records)[r])
+				each((const volatile uint64_t *)((const uint8_t *)cpuOf(v.records) + r * kVisibilityRecord));
+	};
+	// Which backends the card has is not told: those that write here within 2 ms (a card with some of the 16 switched off waits that long, once)
+	bool any = true;
+	for (const uint32_t all = (1u << kVisibilityBackends) - 1; learn && any && backends != all && nowUs() - t0 < 2000;) {
+		any = false;
+		for (const VisibleDraws &v : counted)
+			recordsOf(v, [&](const volatile uint64_t *at) {
+				any = true;
+				for (uint32_t i = 0; i < kVisibilityBackends; i++)
+					backends |= (at[2 * i + 1] & written ? 1u : 0u) << i;
+			});
+	}
+	device.countBackends = backends;
+	for (size_t i = 0; i < counted.size();) {
+		const NSUInteger offset = counted[i].offset;
+		uint64_t sum = 0;
+		bool counting = false;
+		for (; i < counted.size() && counted[i].offset == offset; i++) {
+			counting = counted[i].counting;
+			recordsOf(counted[i], [&](const volatile uint64_t *at) {
+				for (uint32_t k = 0; k < kVisibilityBackends; k++) {
+					// (the counters can land some microseconds behind the draws' fence: waited for, 2 ms at most)
+					while ((backends >> k & 1) && !(at[2 * k] & at[2 * k + 1] & written) && nowUs() - t0 < 2000) {}
+					const uint64_t start = at[2 * k], end = at[2 * k + 1];
+					sum += start & end & written ? end - start : 0;
+				}
+			});
+		}
+		const uint64_t value = counting ? sum : sum != 0;
+		if ([(id)results isKindOfClass:[RDNA4MTLBuffer class]] && ((RDNA4MTLBuffer *)results).vram) {
+			if (const kern_return_t kr = [(RDNA4MTLBuffer *)results writeVramAt:offset from:&value length:8])
+				return rdna4Error(@"writing a visibility result", kr);
+		} else if (cpuOf(results)) {
+			memcpy((uint8_t *)cpuOf(results) + offset, &value, 8);
+		} else {
+			return rdna4Error(@"a visibility result buffer the CPU does not reach", 0);
+		}
+	}
+	return nil;
+}
+
+// The pass's visibility results, behind its draws: at each offset set, the samples its draws passed (a boolean: 1 if any), added up and
+// written by the card. The CPU did, and waited for the draws: each such pass emptied the ring. RDNA4_CARDCOUNTS=0: it does. ponytail: the
 // encoders of a parallel one that share an offset each write their own sum; MTLVisibilityResultTypeAccumulate starts from 0 too
 - (void)countVisible
 {
 	if (!_counted)
 		return;
-	id<MTLBuffer> results = _visibility;
+	static const BOOL cardCounts = !getenv("RDNA4_CARDCOUNTS") || atoi(getenv("RDNA4_CARDCOUNTS"));
+	__unsafe_unretained RDNA4MTLDevice *device = (RDNA4MTLDevice *)_commandBuffer.device;
+	__unsafe_unretained id<MTLBuffer> results = _visibility;   // (held)
 	const auto counted = std::move(_counted);
 	_records = nil;
+	// (at most so many: in the order they were set, an offset may come back)
+	NSUInteger most = 0, mostRuns = 0;
+	uint64_t to = cardCounts ? results.gpuAddress : 0;
+	for (size_t i = 0; i < counted->size(); i++) {
+		const VisibleDraws &v = (*counted)[i];
+		most += !i || v.offset != (*counted)[i - 1].offset, mostRuns += v.runs;
+		to = (to + v.offset) & 7 ? 0 : to;
+	}
+	__unsafe_unretained id<MTLBuffer> staged = nil;
+	NSUInteger stagedAt = 0;
+	if (to)
+		[_commandBuffer stage:NULL length:kVisibleSumsAt + most * sizeof(VisibleSum) + mostRuns * 8 into:&staged offset:&stagedAt];
+	[_commandBuffer hold:staged];
+	[_commandBuffer uses:results];
 	[_commandBuffer hold:results];
-	[_commandBuffer record:^NSError * {
-		std::map<NSUInteger, std::pair<uint64_t, bool>> sums;   // by offset: the samples, whether they are to be counted
-		for (const VisibleDraws &v : *counted) {
-			auto &sum = sums[v.offset];
-			sum.second = v.counting;
-			const volatile uint64_t *at = (const volatile uint64_t *)((const uint8_t *)cpuOf(v.records) + v.first);
-			for (NSUInteger i = 0; i < v.runs * kVisibilityBackends; i++, at += 2) {
-				const uint64_t start = at[0], written = 1ull << 63;
-				uint64_t end = at[1];
-				// (the counters at the end can land some microseconds behind the draw's fence: waited for, 2 ms at most)
-				for (const uint64_t t0 = nowUs(); (start & written) && !(end & written) && nowUs() - t0 < 2000;)
-					end = at[1];
-				if ((start & end & written) && end >= start)
-					sum.first += end - start;
+	[_commandBuffer mayWrite:results];
+	[_commandBuffer recordDraw:^NSError * {
+		std::stable_sort(counted->begin(), counted->end(), [](const VisibleDraws &a, const VisibleDraws &b) { return a.offset < b.offset; });
+		NSUInteger sums = 0, runs = 0;
+		for (size_t i = 0; i < counted->size(); i++)
+			sums += !i || (*counted)[i].offset != (*counted)[i - 1].offset, runs += (*counted)[i].runs;
+		// (more than were there when the pass was encoded: a shader's commands, executeLate:. The CPU adds those up)
+		uint8_t *const cpu = staged && device.countBackends && runs <= mostRuns ? (uint8_t *)cpuOf(staged) + stagedAt : NULL;
+		if (cpu) {
+			*(uint32_t *)cpu = device.countBackends;
+			VisibleSum *sum = (VisibleSum *)(cpu + kVisibleSumsAt) - 1;
+			uint64_t *const records = (uint64_t *)(sum + 1 + sums);
+			uint32_t n = 0;
+			for (size_t i = 0; i < counted->size(); i++) {
+				const VisibleDraws &v = (*counted)[i];
+				if (!i || v.offset != (*counted)[i - 1].offset)
+					*++sum = { to + v.offset, n, 0 };
+				for (NSUInteger r = v.first; r < v.first + v.runs; r++)
+					if (recordsBegun(v.records)[r])
+						records[n++] = v.records.gpuAddress + r * kVisibilityRecord;
+				sum->runs = (n - sum->first) | (v.counting ? 0 : 1u << 31);
 			}
+			NSError *why = nil;
+			if ([device sumCounts:staged.gpuAddress + stagedAt sums:(uint32_t)sums error:&why])
+				return why;
 		}
-		for (const auto &[offset, sum] : sums) {
-			const uint64_t value = sum.second ? sum.first : sum.first != 0;
-			if ([(id)results isKindOfClass:[RDNA4MTLBuffer class]] && ((RDNA4MTLBuffer *)results).vram) {
-				if (const kern_return_t kr = [(RDNA4MTLBuffer *)results writeVramAt:offset from:&value length:8])
-					return rdna4Error(@"writing a visibility result", kr);
-			} else if (cpuOf(results)) {
-				memcpy((uint8_t *)cpuOf(results) + offset, &value, 8);
-			} else {
-				return rdna4Error(@"a visibility result buffer the CPU does not reach", 0);
-			}
-		}
-		return nil;
+		return [device drainGfx] ?: countOnCpu(device, results, *counted);
 	}];
 }
 - (void)setLineWidth:(float)width {}                    // ponytail: lines are one pixel wide
@@ -11033,6 +11117,10 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 		}
 		d.visibility = [self visibilityRecords:MAX(layers, (NSUInteger)1) * MAX(viewports.size(), (size_t)1)];
 		memcpy(d.covered, d.scissor, sizeof d.covered);
+		if (d.visibility) {
+			d.visibilityFor = _visibleFor = _visibleFor ?: d.visibility;
+			d.visibilityBegun = recordsBegun(_records) + _counted->back().first;
+		}
 		if (!viewports.empty())   // (their union: anywhere)
 			d.covered[0] = d.covered[1] = 0, d.covered[2] = (uint32_t)target.width, d.covered[3] = (uint32_t)target.height;
 		else if (pipeline && !_indexAddress)
@@ -11264,6 +11352,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 				return [of isKindOfClass:[NSArray class]] ? [(RDNA4MTLTexture *)of[0] level:[of[1] unsignedIntegerValue] slice:[of[2] unsignedIntegerValue] + l] : plain;
 			};
 			const uint64_t visibility = dd.visibility;
+			uint8_t *const visibilityBegun = dd.visibilityBegun;
 			const NSUInteger runs = MAX(layers, (NSUInteger)1);
 			for (NSUInteger run = 0; run < runs * MAX(viewports.size(), (size_t)1) && !why; run++) {
 				const NSUInteger l = run % runs, v = run / runs;
@@ -11272,6 +11361,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 					continue;
 				dd.into[0] = (uint32_t)l, dd.into[1] = (uint32_t)v;
 				dd.visibility = visibility ? visibility + run * kVisibilityRecord : 0;
+				dd.visibilityBegun = visibility ? visibilityBegun + run : NULL;
 				dd.layer = layers && picksLayer ? (uint32_t)(l - layerFrom) + 1 : 0;
 				if (dd.depthGpu && l < depthLayers.count)
 					dd.depthGpu = depthLayers[l].depthGpu;
@@ -11318,7 +11408,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 				for (NSUInteger i = 0; i < more.count && !why && !together; i++) {
 					RDNA4Draw again = dd;
 					again.attachment = more[i].unsignedIntValue;
-					again.visibility = 0;   // (the same samples: counted once)
+					again.visibility = again.visibilityFor = 0;   // (the same samples: counted once)
 					if (again.depthGpu && again.depthWrite)
 						again.depthCompare = MTLCompareFunctionEqual, again.depthWrite = 0;
 					again.stencilWriteMask = 0;
@@ -14376,6 +14466,16 @@ static uint32_t *streamReg(uint32_t *ib, uint32_t n, uint32_t opcode, uint32_t r
 	return NULL;
 }
 
+// The occlusion counters written to memory, each render backend's 16 bytes after the one before: EVENT_WRITE PIXEL_PIPE_STAT_DUMP,
+// EVENT_INDEX 1. In the order of the draws, which it does not wait for (RADV's queries begin and end with nothing else).
+enum { kStatDump = 57, kStatDumpDwords = 4 };
+static uint32_t putStatDump(uint32_t *ib, uint64_t to)
+{
+	const uint32_t dump[kStatDumpDwords] = { 0xc0024600u, kStatDump | 1u << 8, (uint32_t)to, (uint32_t)(to >> 32) };
+	memcpy(ib, dump, sizeof dump);
+	return kStatDumpDwords;
+}
+
 // A draw's stream for a run of draws that overlap on the card (draw:pipeline:target:):
 //   mode 2 (behindFirst): skips cache invalidation, occlusion event, PWS wait, ring writes, and end-of-draw CB/GL2 flush.
 //   mode 1 (run first in a batch whose GE rings are already programmed): keeps ACQUIRE_MEM 0xC3B1 (GL2_INV|GL2_WB),
@@ -14393,7 +14493,7 @@ static bool overlapStream(uint32_t *ib, uint32_t n, int mode)
 			acquire[acquires++] = i;
 		else if (opcode == 0x49 && releases < 2)                                             // RELEASE_MEM
 			release[releases++] = i;
-		else if (opcode == 0x46 && !events++)                                                // EVENT_WRITE: the occlusion counters' control
+		else if (opcode == 0x46 && (ib[i + 1] & 0x3f) != kStatDump && !events++)             // EVENT_WRITE: the occlusion counters' control
 			event = i;
 		else if (opcode == 0x79 && (ib[i + 1] == 0x444 || ib[i + 1] == 0x268) && ringWrites < 2)   // the attribute, position and primitive rings
 			rings[ringWrites++] = i;
@@ -15781,6 +15881,10 @@ RDNA4_ANSWER_MISSING
 	uint32_t _contKey[256], _contKeyLen, _contRelease[8];
 	uint64_t _contSeq, _queuedSeq;
 	BOOL _contValid;
+	// The count under way (closeCount): its record, 0 none, and what it is for (RDNA4Draw's visibilityFor)
+	uint64_t _countOpen, _countFor;
+	BOOL _countSet;          // the last draw left DB_COUNT_CONTROL counting
+	rdna4_program_t _sumCounts;
 	// A continued draw writes no fence of its own: only the last draw's is read (drainGfx). Owed by the batch's last slot, a continued draw,
 	// until another slot follows it (written then, behind it) or another continued draw takes it over.
 	BOOL _fenceOwed;
@@ -16466,10 +16570,24 @@ static void padSlot(uint32_t *page, uint32_t n)
 	_gpuIdleSynced = YES;
 }
 
+// The end of the count under way, behind the last draw, in the batch's tail page: that draw's, or a timestamp's, as a copy, a barrier or a
+// dispatch ends the count before it is queued. No count goes over the end of an IB: another process's draws may come between two.
+- (void)closeCount
+{
+	if (!_countOpen)
+		return;
+	uint32_t *const page = (uint32_t *)(_ibCpu + (uint64_t)_tailSlot * RDNA4_TRIRUN_PAGE);
+	_batchTail += putStatDump(page + _batchTail, _countOpen + 8);
+	padSlot(page, _batchTail);
+	_countOpen = 0;
+	_gpuIdleSynced = NO;
+}
+
 - (NSError *)flushBatch
 {
 	if (!_batchCount)
 		return nil;
+	[self closeCount];
 	[self payFence];
 	if (_overlapRun || _clComputeRun)
 		[self endRun];
@@ -16573,6 +16691,7 @@ static void padSlot(uint32_t *page, uint32_t n)
 	// a null IB page, 2026-11-21)
 	if (!self.gfx)
 		return rdna4Error(@"a copy or fill on the card without the device's gfx buffers", 0);
+	[self closeCount];
 	// The large ones by kernels (they do not depend on each other), the rest by the CP's DMA below
 	std::vector<RDNA4Copy> rest;
 	for (uint32_t c = 0; c < count; c++) {
@@ -16777,6 +16896,20 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 	const uint32_t size[3] = { 64, 1, 1 }, groups[3] = { (layout[0] + 63) / 64, layout[1], 1 };
 	const struct { uint64_t buffers[3]; uint32_t dims[6]; uint64_t textures; } args =
 	    { { from, to, layoutGpu }, { 64, 1, 1, layout[0], layout[1], 1 }, 0 };
+	*why = [self dispatchOnRing:k groups:groups size:size args:(const uint8_t *)&args length:sizeof args indices:RDNA4IndexJob {}];
+	return YES;
+}
+
+- (BOOL)sumCounts:(uint64_t)at sums:(uint32_t)sums error:(NSError **)why
+{
+	const rdna4_program_t *k = [self planeProgram:&_sumCounts named:"rdna4_visibility"];
+	if (!k || (k->rsrc2 & 1) || ![self canDispatchOnRing:k])
+		return NO;
+	_clRunInvalidatedL2 = NO;   // the list (and at first the code) written just now, past the L2: invalidated in a compute run too
+	const uint32_t groups[3] = { sums, 1, 1 }, size[3] = { 32, 1, 1 };
+	const uint64_t first = at + kVisibleSumsAt;
+	const struct { uint64_t buffers[3]; uint32_t dims[6]; uint64_t textures; } args =
+	    { { at, first, first + sums * sizeof(VisibleSum) }, { 32, 1, 1, 32 * sums, 1, 1 }, 0 };
 	*why = [self dispatchOnRing:k groups:groups size:size args:(const uint8_t *)&args length:sizeof args indices:RDNA4IndexJob {}];
 	return YES;
 }
@@ -17064,6 +17197,7 @@ static uint32_t putDispatch(uint32_t *ib, const uint32_t groups[3], uint64_t cou
 	static const char *const chainEnv = getenv("RDNA4_CL_CHAIN");
 	const BOOL clChainOn = !chainEnv || atoi(chainEnv) != 0;
 	const BOOL inClCandidate = !job.outBytes && !_overlapRun && (gClPrograms.load() || !isWindowServer()) && clChainOn;
+	[self closeCount];
 	[self payFence];
 	if (inClCandidate && _clComputeRun && _batchCount > 0 && !drawTimeOn() &&
 	    _batchTail + 66 + 4 + kArgsStep / 4 <= RDNA4_TRIRUN_PAGE / 4 && _clPackOff + alignedKa <= kMiscBytes) {
@@ -17570,8 +17704,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	// flush caches and drain behind every draw. Switching target/depth/stencil ends the run with a barrier, as does batch end. RDNA4_OVERLAP=0 or 1 decides.
 	static const char *const overlapEnv = getenv("RDNA4_OVERLAP");
 	// (A shader that writes memory or reads colour attachment 0 via framebuffer fetch is not in a run: draws after it need its output flushed.)
-	// (Nor is a counting draw: overlapStream takes one EVENT_WRITE. ponytail: so each waits for the one before it.)
-	const BOOL overlap = (overlapEnv ? atoi(overlapEnv) == 1 : YES) && !((p.vs[7] | p.ps[7]) >> 17 & 1) && !d->visibility;
+	const BOOL overlap = (overlapEnv ? atoi(overlapEnv) == 1 : YES) && !((p.vs[7] | p.ps[7]) >> 17 & 1);
 	bool moved = t.gpuBase != _runColour[0];
 	for (uint32_t k = 1; k < exports; k++)
 		moved |= other[k] && other[k].gpuBase != _runColour[k];
@@ -17854,6 +17987,10 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 			PUT(0xc0016900u), PUT(0x281), PUT(0x40000000u);
 	}
 	PUT(0xc0016900u), PUT(0x191), PUT(p.sprite ? 0x86bu : 0x869u);   // SPI_INTERP_CONTROL_0
+	// A counting draw: DB_COUNT_CONTROL PERFECT_ZPASS_COUNTS, DISABLE_CONSERVATIVE_ZPASS_COUNTS, ZPASS_ENABLE, SLICE_EVEN_ENABLE and
+	// SLICE_ODD_ENABLE (RADV's radv_emit_occlusion_query_state); the next that does not count: as the stream has it
+	if (d->visibility || _countSet)
+		PUT(0xc0016900u), PUT(0x018), PUT(d->visibility ? 0x11000106u : 4);
 	const uint32_t seqState = m;   // the state above, the dynamic part below (the tables' addresses, the draw)
 	for (unsigned st = 0; st < 2; st++) {
 		const uint64_t table = miscGpu + 0x400 + 0x400 * st;
@@ -17880,16 +18017,14 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		PUT(0xc0016900u), PUT(0x1e0 + k), PUT(control[k]);
 		PUT(0xc0016900u), PUT(0x1d8 + k), PUT(opt[k]);
 	}
-	// A counting draw: DB_COUNT_CONTROL PERFECT_ZPASS_COUNTS, DISABLE_CONSERVATIVE_ZPASS_COUNTS, ZPASS_ENABLE, SLICE_EVEN_ENABLE and
-	// SLICE_ODD_ENABLE (RADV's radv_emit_occlusion_query_state), and the counters before and after it: EVENT_WRITE PIXEL_PIPE_STAT_DUMP,
-	// EVENT_INDEX 1
-	auto dumpSamples = [&](uint64_t to) { PUT(0xc0024600u), PUT(57u | 1u << 8), PUT((uint32_t)to), PUT((uint32_t)(to >> 32)); };
 	if (alphaMask)   // DB_ALPHA_TO_MASK: ALPHA_TO_MASK_ENABLE, the quad's pixels dithered (OFFSET0-3 3, 1, 0, 2, OFFSET_ROUND; RADV's), for this draw alone
 		PUT(0xc0016900u), PUT(0x01f), PUT(1u | 3u << 8 | 1u << 10 | 2u << 14 | 1u << 16);
-	if (d->visibility) {
-		PUT(0xc0016900u), PUT(0x018), PUT(0x11000106u);
-		dumpSamples(d->visibility);
-	}
+	// The counters before the first draw of a count; after its last: closeCount
+	if (_countOpen && _countFor != d->visibilityFor)
+		[self closeCount];
+	const BOOL begins = d->visibility && !_countOpen;
+	if (begins)
+		m += putStatDump(seq + m, d->visibility);
 	if (d->argsGpu) {
 		// As RADV: PFP_SYNC_ME (the arguments' reader behind the barrier that follows what wrote them), SET_BASE 1 the arguments, INDEX_BASE
 		// and INDEX_BUFFER_SIZE, DRAW_(INDEX_)INDIRECT {offset, where the first vertex and the base instance go (USER_DATA_GS_2/3), initiator}
@@ -17907,10 +18042,6 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 			PUT(0xc0042700u), PUT(d->count), PUT((uint32_t)d->indexGpu), PUT((uint32_t)(d->indexGpu >> 32)), PUT(d->count), PUT(0);
 		else
 			PUT(0xc0012d00u), PUT(d->count), PUT(2);
-	}
-	if (d->visibility) {
-		dumpSamples(d->visibility + 8);
-		PUT(0xc0016900u), PUT(0x018), PUT(4);   // DB_COUNT_CONTROL as the stream has it
 	}
 	if (alphaMask)
 		PUT(0xc0016900u), PUT(0x01f), PUT(0);
@@ -18078,8 +18209,9 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	if (highTextures)   // (over the level tables)
 		_levelsReady[slot] = false;
 	// A continued draw's packets put in the batch's tail page, behind the draw before: one stream for a run of them. Each in its own page,
-	// chained, the CP fetched a page from host memory a draw, about 1 us each (2026-12-21). (8 dwords: the fence it may owe; 4: the chain)
-	const BOOL append = cont && _batchTail + total + 8u + 4u <= RDNA4_TRIRUN_PAGE / 4;
+	// chained, the CP fetched a page from host memory a draw, about 1 us each (2026-12-21). (8 dwords: the fence it may owe; the end of
+	// a count; 16: the run's end barrier, or the chain)
+	const BOOL append = cont && _batchTail + total + 8u + kStatDumpDwords + 16u <= RDNA4_TRIRUN_PAGE / 4;
 	if (!append)
 		memcpy(_ibCpu + ibOffset, ib, total * 4);
 	__sync_synchronize();   // in memory before the card reads them
@@ -18107,6 +18239,9 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		_fenceOwed = YES, _fenceOwedSlot = slot;
 	_contValid = cont || contSaved;
 	_contSeq = _queuedSeq;
+	_countSet = d->visibility != 0;
+	if (begins)
+		_countOpen = d->visibility, _countFor = d->visibilityFor, *d->visibilityBegun = 1;
 	if (!overlap || overlapMode == 0)
 		_batchRingsSet = YES;
 	_batchPreambleSet = YES;

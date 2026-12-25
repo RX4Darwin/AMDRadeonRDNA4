@@ -121,6 +121,57 @@ kernel void rdna4_fill(device uint4 *dst [[buffer(0)]], constant uint2 &fill [[b
 		dst[p] = fill.x;
 }
 
+// The samples a render pass counted (countVisible, RDNA4MTLDevice.mm), added up behind its draws: a group a result, a thread every 32nd of
+// its records. A record is each render backend's count before and after some draws, bit 63 set once it is written, which can be a little
+// after the barrier behind them: waited for on the card, as RADV's occlusion query shader does, but only so long (2 ms or so): one that
+// never comes is left out. backends: those the card has.
+struct VisibleSum {
+    device ulong *to;
+    uint first, runs;   // its records; bit 31 of runs: a boolean, 1 if any sample passed
+};
+struct VisibleRecord { device uint4 *at; };
+static bool written(uint4 r) { return ((r.y & r.w) >> 31) != 0; }
+static ulong passed(uint4 r) { return as_type<ulong>(r.zw) - as_type<ulong>(r.xy); }
+
+kernel void rdna4_visibility(constant uint &backends [[buffer(0)]], device const VisibleSum *sums [[buffer(1)]],
+                             device const VisibleRecord *records [[buffer(2)]], uint group [[threadgroup_position_in_grid]],
+                             uint i [[thread_index_in_threadgroup]])
+{
+    threadgroup ulong part[32];
+    const VisibleSum s = sums[group];
+    ulong sum = 0;
+    for (uint r = i; r < (s.runs & 0x7fffffff); r += 32) {
+        device uint4 *const at = records[s.first + r].at;
+        uint4 all[16];
+        for (uint b = 0; b < 16; b++)
+            all[b] = at[b];
+        uint late = 0;
+        for (uint b = 0; b < 16; b++) {
+            sum += select(ulong(0), passed(all[b]), written(all[b]));
+            late |= uint(!written(all[b])) << b;
+        }
+        for (late &= backends; late; late &= late - 1) {
+            device atomic_uint *const word = (device atomic_uint *)(at + ctz(late));   // (past the caches of this shader)
+            uint4 c = 0;
+            bool done = false;
+            for (uint tries = 0; !done && tries < 4096; tries++) {
+                done = written(c);   // (then all of it is read again: its low halves, too, once it was written)
+                for (uint k = 0; k < 4; k++)
+                    c[k] = atomic_load_explicit(word + k, memory_order_relaxed);
+            }
+            if (done)
+                sum += passed(c);
+        }
+    }
+    part[i] = sum;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (i != 0)
+        return;
+    for (uint k = 1; k < 32; k++)
+        sum += part[k];
+    *s.to = s.runs >> 31 ? ulong(sum != 0) : sum;
+}
+
 kernel void rdna4_copy_plane(device const uint4 *src [[buffer(0)]], device uint4 *dst [[buffer(1)]],
                              constant uint *layout [[buffer(2)]], uint2 p [[thread_position_in_grid]])
 {
