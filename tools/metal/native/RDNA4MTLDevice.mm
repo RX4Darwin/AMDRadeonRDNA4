@@ -16823,7 +16823,8 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		if (d->stencilGpu)   // DB_STENCIL_REF, DB_STENCIL_OPVAL (1: the increments' step), DB_STENCIL_READ_MASK, DB_STENCIL_WRITE_MASK
 			PUT(0xc0046900u), PUT(0x022), PUT(d->stencilRef), PUT(0x101), PUT(d->stencilReadMask), PUT(d->stencilWriteMask);
 	}
-	if (d->depthGpu) {   // the viewport's depth range: z = znear + ndc z (Metal's 0..1) * (zfar - znear), kept between the two
+	{   // the viewport's depth range: z = znear + ndc z (Metal's 0..1) * (zfar - znear), kept between the two. Without a depth texture too: a
+		// fragment function reads it as [[position]].z, and the stream's own scale is OpenGL's, 0.75 for 0.5
 		// OpenGL's ndc z is -1..1 (DX_CLIP_SPACE_DEF off). Its renderer hands over the middle of its depth range as znear and the far end as
 		// zfar, so scale and offset are Metal's, and the depths kept start as far before the middle as zfar is past it. Clipped as Metal's,
 		// everything in the near half was gone (Minecraft 26.3 showed sky and no terrain, 2026-12-04)
