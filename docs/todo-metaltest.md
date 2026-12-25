@@ -19,7 +19,7 @@ First boot Tahoe with the default kext (`make`, no PVGPU) and without the `rdna4
 card is seen (`ioreg -l | grep -i '"device-id"'` shows `<50 75 00 00>`). On the author's rebuilt rig, also note the ESP's UUID
 (`diskutil info /Volumes/EFI`) and the host name: the new board changes them.
 
-## 1. Build (a Mac with Xcode; `make metal-helper` builds LLVM the first time, about 40 minutes)
+## 1. Build (a Mac with Xcode, or its Command Line Tools alone; `make metal-helper` builds LLVM the first time, about 40 minutes)
 
 ```bash
 make PVGPU=1

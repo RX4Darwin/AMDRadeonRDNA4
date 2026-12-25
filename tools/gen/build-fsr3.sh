@@ -9,6 +9,9 @@
 # settings ask for; the rest as AMD's defaults for this case: motion vectors at input resolution and without jitter, the reference
 # Lanczos, 32-bit maths (FFX_HALF 0), no sharpening (accumulate writes the output).
 # Needs glslangValidator and spirv-cross (Homebrew: glslang, spirv-cross).
+# Without Xcode's metal, METALC names tools/metal/metalc.m's program (build.sh): it takes one source, so the passes go into one file, each in
+# a namespace of its own (their types share names) under its plain name (host_name), without the function constant they would all declare (its
+# one use is replaced below).
 set -eu
 cd "$(dirname "$0")/../.."
 out=$1
@@ -18,6 +21,9 @@ gpu=$sdk/include/FidelityFX/gpu
 b=Build/fsr3
 [ -f "$src/ffx_fsr3upscaler_accumulate_pass.glsl" ] || { echo "build-fsr3.sh: $src missing (git submodule update --init lib/FidelityFX-SDK)" >&2; exit 1; }
 mkdir -p "$b"
+metalc=${METALC:-}
+one=$b/fsr3_all.metal
+printf '#include <metal_stdlib>\n#include <simd/simd.h>\n#include <metal_atomic>\n' > "$one"
 passes="prepare_inputs luma_pyramid shading_change_pyramid shading_change prepare_reactivity luma_instability accumulate"
 airs=""
 for h in 0 1; do
@@ -36,11 +42,24 @@ for h in 0 1; do
 			# SPIRV-Cross emulates 2D texture atomics with a buffer of rows aligned to this (a function constant by default, which
 			# the translator cannot take): the scaler makes those textures from buffers with 256-byte rows, our device's alignment
 			sed -i '' 's/^constant uint spvLinearTextureAlignment = .*/constant uint spvLinearTextureAlignment = 256;/' "$b/$n.metal"
+			if [ -n "$metalc" ]; then
+				{
+					echo "namespace ns_$n {"
+					sed -e '/^#include /d' -e '/^constant uint spvLinearTextureAlignmentOverride /d' -e "s/^kernel void $n(/[[host_name(\"$n\")]] &/" "$b/$n.metal"
+					echo "}"
+				} >> "$one"
+				continue
+			fi
 			xcrun -sdk macosx metal -c -target air64-apple-macos13 -w "$b/$n.metal" -o "$b/$n.air"
 			airs="$airs $b/$n.air"
 		done
 	done
 done
+if [ -n "$metalc" ]; then
+	sed '/^#include /d' src/gpubundle/metal/fsr3.metal >> "$one"
+	"$metalc" "$one" "$out" 3.0
+	exit
+fi
 xcrun -sdk macosx metal -c -target air64-apple-macos13 src/gpubundle/metal/fsr3.metal -o "$b/fsr3_clear.air"
 # shellcheck disable=SC2086
 xcrun -sdk macosx metallib $airs "$b/fsr3_clear.air" -o "$out"
