@@ -13550,6 +13550,7 @@ static void letGoLater(NSMutableArray<RDNA4Op> *__strong &ops)
 	_Atomic MTLCommandBufferStatus _status;
 	uint64_t _createdUs, _committedUs;   // (the stats)
 	uint64_t _startedUs, _doneUs;        // when the work queue began and finished it: GPUStartTime / GPUEndTime
+	uint64_t _schedulingUs, _scheduledUs;   // when its turn came (the events it waits for given) and when it was scheduled: kernelStart/EndTime
 	NSError *_error;
 	std::vector<volatile uint64_t *> _samples;   // the timestamps its steps take, in sample buffers those keep
 	std::vector<std::pair<id<MTLCounterSampleBuffer>, NSUInteger>> _endSamples;   // the open encoder's, for its end
@@ -14205,8 +14206,9 @@ static int64_t earlyBacklog(void)
 // (CACurrentMediaTime's clock, as Metal's. ponytail: the work queue's run, so building the packets counts too: an upper bound of the GPU's)
 - (CFTimeInterval)GPUStartTime { return _startedUs / 1e6; }
 - (CFTimeInterval)GPUEndTime { return _doneUs / 1e6; }
-- (CFTimeInterval)kernelStartTime { return 0; }
-- (CFTimeInterval)kernelEndTime { return 0; }
+// (the CPU's part, scheduling it: here the card starts on the first draws meanwhile, so it ends after GPUStartTime)
+- (CFTimeInterval)kernelStartTime { return _schedulingUs / 1e6; }
+- (CFTimeInterval)kernelEndTime { return _scheduledUs / 1e6; }
 
 - (id<MTLComputeCommandEncoder>)computeCommandEncoder
 {
@@ -14436,6 +14438,7 @@ static int64_t earlyBacklog(void)
 			RLOG(@"RDNA4MTL timeline: cb %u submitted at +%.2f ms", cbNumber, (nowUs() - started) / 1e3);
 		void (^scheduledNow)(void) = ^{
 			surfacesWritten(self->_writtenSurfaces);
+			self->_scheduledUs = nowUs();
 			self->_status = MTLCommandBufferStatusScheduled;
 			if (--gUnscheduled <= 0) {
 				std::lock_guard<std::mutex> hold(gScheduledLock);
@@ -14580,6 +14583,7 @@ static int64_t earlyBacklog(void)
 		dispatch_sync(_queue.gate, ^{
 			for (NSArray *w in waits)
 				eventWait(w[0], [w[1] unsignedLongLongValue]);
+			self->_schedulingUs = nowUs();
 			dispatch_sync(device.work, run);
 		});
 
@@ -14589,6 +14593,7 @@ static int64_t earlyBacklog(void)
 	dispatch_async(_queue.gate, ^{
 		for (NSArray *w in waits)
 			eventWait(w[0], [w[1] unsignedLongLongValue]);
+		self->_schedulingUs = nowUs();
 		NSUInteger from = 0;
 		for (NSArray *split in self->_splits) {
 			const NSUInteger to = [split[0] unsignedIntegerValue];
@@ -18965,7 +18970,9 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 - (uint64_t)maxVisibilityQueryOffset { return 262136ull; }
 - (uint64_t)metalAssertionsEnabled { return 0ull; }
 - (uint64_t)minConstantBufferAlignmentBytes { return 256ull; }
-- (MTLReadWriteTextureTier)readWriteTextureSupport { return MTLReadWriteTextureTier1; }
+// (a typed image load reads every format of the tier)
+- (MTLReadWriteTextureTier)readWriteTextureSupport { return MTLReadWriteTextureTier2; }
+- (BOOL)deviceSupportsFeatureSet:(NSUInteger)set { return set == 10002; }   // macOS_ReadWriteTextureTier2; the others go by the families
 - (uint64_t)sharedMemorySize { return 5726625792ull; }
 - (uint64_t)singleFPConfig { return 0ull; }
 - (uint64_t)supportPriorityBand { return 0ull; }
@@ -19699,9 +19706,11 @@ struct HeapChunk { rdna4_buffer_t buf; void *cpu; uint64_t base; bool vram = fal
 	return [_device newBufferWithLength:length options:options];
 }
 
+// (nil where the heap has no room for it, or is a placement heap, which wants an offset; a buffer gets memory of its own then)
 - (id<MTLAccelerationStructure>)newAccelerationStructureWithSize:(NSUInteger)size
 {
-	return [[RDNA4MTLAccelerationStructure alloc] initWithDevice:_device memory:(RDNA4MTLBuffer *)[self newBufferWithLength:MAX(size, (NSUInteger)kRtHeader) options:self.resourceOptions]];
+	RDNA4MTLBuffer *memory = _whole ? nil : (RDNA4MTLBuffer *)[self newBufferWithLength:MAX(size, (NSUInteger)kRtHeader) options:self.resourceOptions];
+	return memory.heap || !self.givesPieces ? [[RDNA4MTLAccelerationStructure alloc] initWithDevice:_device memory:memory] : nil;
 }
 - (id<MTLAccelerationStructure>)newAccelerationStructureWithSize:(NSUInteger)size offset:(NSUInteger)offset
 {
