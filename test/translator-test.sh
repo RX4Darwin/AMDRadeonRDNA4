@@ -88,6 +88,27 @@ done:
 LL
 check halving refused "calls itself"
 
+# a call of itself that a constant integer ends: 5 * 4 * 3 * 2 * x
+kernel factorial 3<<'LL'
+define internal float @g(i32 %n, float %x) {
+  %end = icmp sle i32 %n, 1
+  br i1 %end, label %done, label %more
+more:
+  %m = add i32 %n, -1
+  %r = call float @g(i32 %m, float %x)
+  %k = sitofp i32 %n to float
+  %p = fmul float %r, %k
+  ret float %p
+done:
+  ret float %x
+}
+define internal float @f(float %x) {
+  %y = call float @g(i32 5, float %x)
+  ret float %y
+}
+LL
+check factorial ok
+
 # an operation the backend cannot make: it ends the process
 kernel backend 3<<'LL'
 declare ptr @llvm.stacksave.p0()

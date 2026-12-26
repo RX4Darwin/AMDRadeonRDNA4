@@ -3599,6 +3599,12 @@ static std::string endSelfCalls(Function *root) {
 		removeUnreachableBlocks(*copy);
 		if (any_of(instructions(*copy), [&](Instruction &i) { return isa<CallInst>(i) && cast<CallInst>(i).getCalledFunction() == f; })) {
 			copy->eraseFromParent();
+			// (called with a constant integer, f(5): the inliner folds its way to the end, or stops at its limit)
+			if (any_of(f->users(), [&](User *u) {
+				    auto *from = dyn_cast<CallInst>(u);
+				    return from && from->getFunction() != f && any_of(from->args(), [](const Use &a) { return isa<ConstantInt>(a); });
+			    }))
+				continue;
 			return f->getName().str() + " calls itself, which is not supported yet";
 		}
 		c->setCalledFunction(copy);
