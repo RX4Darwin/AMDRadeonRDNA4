@@ -95,6 +95,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **`[[primitive_id]]` and `[[barycentric_coord]]` in fragment functions.** A pipeline whose fragment function read its primitive's id or
   its barycentric coordinates was not made. In a tessellated draw the id is the patch's, as on Apple's GPUs.
   `test/primitive-id-probe.m`: 26 cases, the same on an M5.
+- **More of what fragment functions take and give**: a stencil reference (`[[stencil]]`), `interpolant<T, P>`, the lane's index and its
+  quad's, and `simd_is_helper_thread`. Pipelines with one of them were not made. `test/fragment-io-probe.m`: 18 cases, the same on an M5.
+- **Quad functions in fragment functions** (`quad_sum`, `quad_shuffle`, ...) count the quad's helper lanes too, as on Apple's GPUs.
+- **A shader that calls something the translator has no code for is refused.** One got through as a jump to address 0 and hung the graphics
+  ring.
 - **Vertex amplification**: one draw for up to eight views, ordinary and mesh draws, each view with a viewport and a layer of its own. The
   driver said it had none, ignored what an app asked for anyway and refused such mesh pipelines. A fragment function may read its layer and
   viewport too; its pipeline drew nothing before. The vertex work is done once a view. `test/amplification-probe.m`: 0 wrong, 52 of

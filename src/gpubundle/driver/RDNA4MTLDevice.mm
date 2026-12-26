@@ -6632,6 +6632,7 @@ enum { kViews = 8 };   // the most views a draw is amplified to, as an M5
 @property (readonly, direct) BOOL keepsPixels;           // the fragment code never discards a pixel nor writes memory (the same record)
 @property (readonly, direct) BOOL perSample;             // the fragment code runs once for each sample ([[sample_id]], values at the sample; its record)
 @property (readonly, direct) BOOL masksSamples;          // it exports [[sample_mask]] (its record)
+@property (readonly, direct) BOOL givesStencil;          // it exports [[stencil]] (likewise)
 @property (readonly, direct) const patches::Kind *tessellation;   // of a post-tessellation vertex function's patches (corners 0: it has an ordinary one)
 @property (readonly, direct) uint32_t halfExports;      // bit n: the code's colour export n is four halves, not floats (pvdraw.hpp colourExport)
 @property (readonly, direct) BOOL alphaToCoverage;      // alphaToCoverageEnabled (one sample: RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE)
@@ -7601,7 +7602,7 @@ static BOOL readsPrimitiveId(NSData *blob)
 	MTLPixelFormat _formats[8];
 	uint32_t _textures[2], _posm[2];   // _posm: 0 or 1 + the attribute, the buffer
 	uint32_t _scratchBytes;
-	BOOL _rasterOrdered, _wave64, _keepsPixels, _perSample, _masksSamples;
+	BOOL _rasterOrdered, _wave64, _keepsPixels, _perSample, _masksSamples, _givesStencil;
 	patches::Kind _tessellation;
 	uint32_t _waitAt;                  // the dword of the fragment code that is its s_wait_event
 	NSString *_arguments[2];           // (argumentsOf:)
@@ -7855,7 +7856,7 @@ static BOOL integerFormat(MTLPixelFormat f)
 			next += 2;
 		}
 		if (k && next && (const uint8_t *)(next + 2) <= end && next[0] == kPsfl) {
-			_wave64 = next[1] & 1, _keepsPixels = next[1] >> 1 & 1, _perSample = next[1] >> 2 & 1, _masksSamples = next[1] >> 3 & 1;
+			_wave64 = next[1] & 1, _keepsPixels = next[1] >> 1 & 1, _perSample = next[1] >> 2 & 1, _masksSamples = next[1] >> 3 & 1, _givesStencil = next[1] >> 4 & 1;
 			next += 2;
 		}
 		if (k && next && (const uint8_t *)(next + 2) <= end && next[0] == kRogs)
@@ -7953,6 +7954,7 @@ static BOOL integerFormat(MTLPixelFormat f)
 - (BOOL)keepsPixels { return _keepsPixels; }
 - (BOOL)perSample { return _perSample; }
 - (BOOL)masksSamples { return _masksSamples; }
+- (BOOL)givesStencil { return _givesStencil; }
 - (const patches::Kind *)tessellation { return &_tessellation; }
 - (const uint32_t *)vs { return _words[0]; }
 - (const uint32_t *)ps { return _words[1]; }
@@ -17719,10 +17721,11 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		{ 0x69, 0x195, noColour && exports == 1 ? emptyFormat : dualSource ? 0x99u : exportFormat },
 		{ 0x69, 0x1d5, downconvert }, { 0x69, 0x1d6, epsilon },          // SX_PS_DOWNCONVERT, SX_BLEND_OPT_EPSILON
 		{ 0x69, 0x215, emptyFormat ? 0u : exports > 1 ? 0xffffffffu >> (32 - 4 * exports) : dualSource ? 0xffu : 0xfu },   // CB_SHADER_MASK: the exports' channels
-		// DB_SHADER_CONTROL; with the shader's depth Z_EXPORT_ENABLE and LATE_Z (Z_ORDER 0), with its sample mask MASK_EXPORT_ENABLE;
-		// SPI_SHADER_Z_FORMAT 32_ABGR for them (the depth, the mask and the alpha for alpha to coverage: MRTZ's x, z, w), else ZERO
-		{ 0x69, 0x1b, (depthOut ? (dbShader & ~0x30u) | 1u : dbShader) | (p.masksSamples ? 1u << 8 : 0) },
-		{ 0x69, 0x194, depthOut || p.masksSamples ? 9u : 0u },
+		// DB_SHADER_CONTROL; with the shader's depth Z_EXPORT_ENABLE and LATE_Z (Z_ORDER 0), its stencil likewise (STENCIL_TEST_VAL_EXPORT_ENABLE),
+		// with its sample mask MASK_EXPORT_ENABLE;
+		// SPI_SHADER_Z_FORMAT 32_ABGR for them (the depth, the stencil, the mask and the alpha for alpha to coverage: MRTZ's x, y, z, w), else ZERO
+		{ 0x69, 0x1b, (depthOut || p.givesStencil ? (dbShader & ~0x30u) | depthOut | p.givesStencil << 1 : dbShader) | (p.masksSamples ? 1u << 8 : 0) },
+		{ 0x69, 0x194, depthOut || p.givesStencil || p.masksSamples ? 9u : 0u },
 		{ 0x69, 0x31b, logSamples }, { 0x69, 0x31f, 0x01000000u | (logSamples || t.tiled ? 3u << 15 : 0u) }, { 0x69, 0x2f8, logSamples | logSamples << 20 | (perSample ? logSamples << 30 : 0) },
 		{ 0x69, 0x292, 0x22u | (logSamples ? 1u : 0u) }, { 0x69, 0x1e, 0x00110000u | logSamples << 8 | logSamples << 12 },
 		{ 0x69, 0x2fc, sampleAt.centroid }, { 0x69, 0x2fd, sampleAt.centroid }, { 0x69, 0x2fe, sampleAt.locs[0] },
@@ -18384,6 +18387,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 - (BOOL)supportsPlacementHeaps { return NO; }
 - (BOOL)supportsPrimitiveRestartOverride { return NO; }
 - (BOOL)supportsShaderBarycentricCoordinates { return YES; }
+- (BOOL)supportsPullModelInterpolation { return YES; }
 - (BOOL)areBarycentricCoordsSupported { return YES; }
 - (BOOL)supportsProgrammableBlending { return NO; }
 - (BOOL)supportsRayTracingTraversalMetrics { return NO; }

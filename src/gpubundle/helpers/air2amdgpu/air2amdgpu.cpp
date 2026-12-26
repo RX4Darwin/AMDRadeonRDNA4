@@ -2517,6 +2517,8 @@ static std::string legalize(Function &k) {
 					std::swap(v, to);
 				b.CreateAlignedStore(v, to, Align(v->getType()->getPrimitiveSizeInBits() / 8), true)->setAtomic(AtomicOrdering::SequentiallyConsistent, SyncScope::System);
 			}
+		} else if (name == "simd_is_helper_thread") {
+			r = b.CreateNot(b.CreateIntrinsic(b.getInt1Ty(), Intrinsic::amdgcn_live_mask, {}));
 		} else if (name == "discard_fragment") {   // fragment only: the lane is demoted, its export and writes are dropped
 			b.CreateIntrinsic(Intrinsic::amdgcn_wqm_demote, {}, {b.getFalse()});
 		} else if (name == "get_read_sampler") {
@@ -2531,6 +2533,18 @@ static std::string legalize(Function &k) {
 			r = simdOp(b, op, c);
 			if (!r)
 				return f->getName().str() + " is not supported yet";
+			if (c->getFunction()->getCallingConv() == CallingConv::AMDGPU_PS && op.starts_with("quad_") && c->getType()->getScalarSizeInBits() <= 32) {   // over the quad's helper lanes too, as Apple's GPUs: in whole-quad mode
+				auto *vt = dyn_cast<FixedVectorType>(r->getType());
+				Value *whole = vt ? PoisonValue::get(vt) : nullptr;
+				for (unsigned k = 0; k < (vt ? vt->getNumElements() : 1); k++) {
+					Value *e = vt ? b.CreateExtractElement(r, k) : r;
+					Type *t = e->getType(), *bits = b.getIntNTy(t->getPrimitiveSizeInBits());
+					e = b.CreateIntrinsic(Intrinsic::amdgcn_wqm, {b.getInt32Ty()}, {b.CreateZExt(b.CreateBitCast(e, bits), b.getInt32Ty())});
+					e = b.CreateBitCast(b.CreateTrunc(e, bits), t);
+					whole = vt ? b.CreateInsertElement(whole, e, k) : e;
+				}
+				r = whole;
+			}
 		} else if (op == "is_uniform" && onlyAssumed(c)) {
 			// a promise to the compiler that a value is the same across the SIMD group (MPS's AMD convolution kernels): dropped, as
 			// assume(true). Any other use of the answer is still refused below.
@@ -3431,6 +3445,8 @@ static bool waveOf32(const Function &k) {
 	                                     "llvm.amdgcn.readfirstlane", "llvm.amdgcn.readlane", "llvm.amdgcn.update.dpp",
 	                                     "llvm.amdgcn.mov.dpp", "llvm.amdgcn.ds.bpermute", "llvm.amdgcn.ds.swizzle",
 	                                     "llvm.amdgcn.wqm", "llvm.amdgcn.quad", "llvm.amdgcn.s.wait.event"};
+	if (k.hasFnAttribute("rdna4-waves-of-32"))
+		return true;
 	const SyncScope::ID wavefront = k.getContext().getOrInsertSyncScopeID("wavefront");
 	for (const Instruction &i : instructions(k)) {
 		if (auto *f = dyn_cast<FenceInst>(&i); f && f->getSyncScopeID() == wavefront)
@@ -3858,6 +3874,12 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 	remaindersOf16(*entry);
 	if (!errors->first.empty())
 		return "LLVM cannot compile it: " + errors->first;
+	// A call of something that has no code: built, it would jump to address 0 and hang the ring.
+	for (Function &f : m)
+		for (Instruction &i : instructions(f))
+			if (auto *c = dyn_cast<CallBase>(&i))
+				if (auto *callee = dyn_cast<Function>(c->getCalledOperand()->stripPointerCasts()); callee && callee->isDeclaration() && !callee->isIntrinsic())
+					return callee->getName().str() + " is not supported yet";
 	if (getenv("RDNA4_AIR2AMDGPU_IR"))   // the module as it goes to the code generator (llc takes it)
 		entry->getParent()->print(errs(), nullptr);
 
@@ -4058,6 +4080,70 @@ static uint64_t shaderScratch(ArrayRef<char> object) {
 // and the name of a mesh function's own among the values between the stages.
 static const char kPrimitiveId[] = ":primitive-id";
 
+// An interpolant<T, P> argument, a pointer in AIR, as kPulledWords floats by value: the four parameters as they come from the hardware, i and j
+// at the centre and at the centroid, and at the centre i / w, j / w and 1 / w, which are linear over the screen: a place's from the centre's and
+// their derivatives, as Mesa's interpolateAtOffset. The function is made anew with such arguments and its calls on them computed from those.
+static const unsigned kPulledWords = 11;
+static std::string lowerInterpolants(Module &m, Function *&air, ArrayRef<unsigned> pulled) {
+	if (pulled.empty())
+		return "";
+	Type *words = ArrayType::get(Type::getFloatTy(m.getContext()), kPulledWords);
+	SmallVector<Type *, 8> types;
+	for (Argument &a : air->args())
+		types.push_back(is_contained(pulled, a.getArgNo()) ? words : a.getType());
+	Function *made = Function::Create(FunctionType::get(air->getReturnType(), types, false), air->getLinkage(), "", &m);
+	made->takeName(air);
+	made->splice(made->begin(), air);
+	for (Argument &a : air->args())
+		if (!is_contained(pulled, a.getArgNo()))
+			a.replaceAllUsesWith(made->getArg(a.getArgNo()));
+	for (unsigned k : pulled)
+		for (User *u : make_early_inc_range(air->getArg(k)->users())) {
+			auto *c = dyn_cast<CallInst>(u);
+			const StringRef name = c && c->getCalledFunction() ? c->getCalledFunction()->getName() : "";
+			auto *vt = c ? dyn_cast<FixedVectorType>(c->getType()) : nullptr;
+			Type *f32 = Type::getFloatTy(m.getContext()), *e = c ? c->getType()->getScalarType() : nullptr;
+			if (!name.starts_with("air.interpolate_") || (e != f32 && !e->isHalfTy()) || (vt && vt->getNumElements() > 4))
+				return "an interpolant used other than by its interpolate_at functions, or not of floats or halves, is not supported yet";
+			const StringRef where = name.drop_front(strlen("air.interpolate_"));
+			IRBuilder<> b(c);
+			auto word = [&](unsigned at) { return b.CreateExtractValue(made->getArg(k), at); };
+			Value *i, *j;
+			if (where.starts_with("center") || where.starts_with("centroid")) {
+				const unsigned at = where.starts_with("center") ? 4 : 6;
+				i = word(at), j = word(at + 1);
+			} else if (where.starts_with("offset") || where.starts_with("sample")) {   // from the pixel's corner
+				Type *v2 = FixedVectorType::get(f32, 2), *i32 = b.getInt32Ty();
+				Value *to = c->getArgOperand(1), *at[3];
+				if (where.starts_with("sample"))
+					to = b.CreateCall(m.getOrInsertFunction("air.get_sample_position.v2f32", FunctionType::get(v2, {i32, i32}, false)),
+					                  {b.CreateZExtOrTrunc(to, i32), b.getInt32(0)});
+				to = b.CreateFSub(b.CreateFPCast(to, v2), ConstantFP::get(v2, 0.5));
+				for (unsigned n = 0; n < 3; n++) {
+					Value *here = at[n] = word(8 + n);
+					for (unsigned axis = 0; axis < 2; axis++) {
+						FunctionCallee slope = m.getOrInsertFunction(axis ? "air.dfdy.f32" : "air.dfdx.f32", FunctionType::get(f32, {f32}, false));
+						at[n] = b.CreateFAdd(at[n], b.CreateFMul(b.CreateCall(slope, {here}), b.CreateExtractElement(to, axis)));
+					}
+				}
+				i = b.CreateFDiv(at[0], at[2]), j = b.CreateFDiv(at[1], at[2]);
+			} else {
+				return name.str() + " is not supported yet";
+			}
+			Value *r = PoisonValue::get(c->getType());
+			for (unsigned n = 0; n < (vt ? vt->getNumElements() : 1); n++) {
+				Value *p = word(n);
+				Value *x = b.CreateIntrinsic(Intrinsic::amdgcn_interp_inreg_p2, {}, {p, j, b.CreateIntrinsic(Intrinsic::amdgcn_interp_inreg_p10, {}, {p, i, p})});
+				x = b.CreateFPCast(b.CreateIntrinsic(Intrinsic::amdgcn_wqm, {f32}, {x}), e);
+				r = vt ? b.CreateInsertElement(r, x, n) : x;
+			}
+			c->replaceAllUsesWith(r);
+			c->eraseFromParent();
+		}
+	air = made;
+	return "";
+}
+
 // A vertex or fragment function as a gfx12 shader with the hardware ABI of the kext's hand-written triangle shaders, for the host's draws
 // (src/kext/pvgpu/pvgpu.cpp), as an RGFX blob: {char[4] "RGFX", u32 stage (1 vertex, 2 fragment), u32 code bytes, u32 SPI_SHADER_PGM_RSRC1, u32 RSRC2,
 // u32 SPI_PS_INPUT_ENA, u32 SPI_PS_INPUT_ADDR, u32 attributes (bits 0-15 the values between the stages; bit 16 its textures' levels read
@@ -4104,7 +4190,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	// 400 + n input n
 	std::map<unsigned, int> from;
 	// A value between the stages (index: its argument or member); sprite: the point's coordinate, which the hardware makes (no name)
-	struct Var { unsigned index; uint32_t hash; bool flat; unsigned bary; bool sprite = false, primitive = false; };
+	struct Var { unsigned index; uint32_t hash; bool flat; unsigned bary; bool sprite = false, primitive = false, pulled = false; };
 	std::vector<Var> vars;
 	uint32_t written = 0;   // bit n: buffer n is device memory the shader may write (the host maps it for writing)
 	bool writesTexture = false, readsFramebuffer = false;
@@ -4127,6 +4213,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		return h;
 	};
 	int primitiveArgument = -1;   // fragment: its [[primitive_id]]
+	bool waveArgs = false;        // fragment: told its lane or how many there are: kept in waves of 32, as such kernels are
 	for (const MDOperand &op : inputs->operands()) {
 		const auto *a = cast<MDNode>(op);
 		const unsigned index = static_cast<unsigned>(mdInt(a, 0));
@@ -4163,7 +4250,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		else if (!vertex && (kind == "air.fragment_input" || (kind == "air.barycentric_coord" && samples)) && !unused) {
 			// The interpolation: air.flat, or air.center / air.centroid with air.perspective / air.no_perspective; the hardware's
 			// barycentric inputs PERSP_CENTER 4 and LINEAR_CENTER 8, the one before each at the sample, the one after at the centroid (the arguments below).
-			bool flat = false, centroid = false, linear = false, center = false, sample = false;
+			bool flat = false, centroid = false, linear = false, center = false, sample = false, pulled = false;
 			for (unsigned k = kind == "air.fragment_input" ? 3 : 2; k < a->getNumOperands(); k++) {
 				const std::string q = mdString(a, k);
 				flat |= q == "air.flat";
@@ -4171,8 +4258,9 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 				center |= q == "air.center";
 				sample |= q == "air.sample";   // (Cubase's line caps)
 				linear |= q == "air.no_perspective";
+				pulled |= q == "air.interpolation_function" && samples;   // interpolant<T, P>: where, the function's calls say
 			}
-			if (!flat && !center && !centroid && !sample)
+			if (!flat && !center && !centroid && !sample && !pulled)
 				return "fragment input " + std::to_string(index) + ": only center, centroid or flat interpolation so far";
 			from[index] = 400 + static_cast<int>(vars.size());
 			sample &= !flat && samples;
@@ -4180,7 +4268,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			perSample |= sample;
 			const unsigned bary = (linear ? 8u : 4u) - sample + centroid;
 			if (kind == "air.fragment_input")
-				vars.push_back({index, fnv(mdString(a, 2)), flat, bary});
+				vars.push_back({index, fnv(mdString(a, 2)), flat, bary, false, false, pulled});
 			else
 				from[index] = 16 + static_cast<int>(bary);   // [[barycentric_coord]]: 1 - i - j, i, j
 		}
@@ -4258,6 +4346,10 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			from[index] = 12;
 		else if (kind == "air.amplification_count")
 			from[index] = 13;
+		else if (!vertex && (kind == "air.thread_index_in_simdgroup" || kind == "air.thread_index_in_quadgroup" || kind == "air.threads_per_simdgroup")) {
+			from[index] = kind == "air.threads_per_simdgroup" ? 34 : kind == "air.thread_index_in_simdgroup" ? 32 : 33;
+			waveArgs = true;
+		}
 		else if (!vertex && kind == "air.render_target_array_index")
 			from[index] = 14;
 		else if (!vertex && kind == "air.viewport_array_index")
@@ -4273,6 +4365,12 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	}
 	if (from.size() != air->arg_size())
 		return "not every argument of the AIR shader is described";
+	SmallVector<unsigned, 4> pulled;
+	for (const Var &v : vars)
+		if (v.pulled)
+			pulled.push_back(v.index);
+	if (const std::string why = lowerInterpolants(m, air, pulled); !why.empty())
+		return why;
 	// A vertex function may also write through a pointer in an argument buffer (MoltenVK's descriptor sets), which no argument tells
 	bool writesThroughPointer = false;
 	for (BasicBlock &bb : *air)
@@ -4316,6 +4414,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	int clipMember = -1;   // the vertex output that is [[clip_distance]] (their number in header bits 20-23): exported after the point size
 	unsigned clipDistances = 0;
 	int depthMember = -1;   // the struct member that is the fragment's depth
+	int stencilMember = -1;   // and that is its stencil reference
 	for (unsigned k = 0; k < outputs->getNumOperands(); k++) {
 		const auto *o = cast<MDNode>(outputs->getOperand(k));
 		const std::string kind = mdString(o, 0);
@@ -4358,6 +4457,9 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			// [[depth(any)]] (vkQuake's gl_FragDepth through MoltenVK): exported to MRTZ before the colour, header bit 19 (the host sets
 			// SPI_SHADER_Z_FORMAT 32_R and DB_SHADER_CONTROL's Z_EXPORT_ENABLE, late Z)
 			depthMember = static_cast<int>(k);
+			continue;
+		} else if (!vertex && kind == "air.stencil" && samples) {   // exported to MRTZ's second channel (record "PSFL", bit 4)
+			stencilMember = static_cast<int>(k);
 			continue;
 		} else if (!(!vertex && kind == "air.render_target")) {
 			return std::string(vertex ? "vertex" : "fragment") + " output " + kind + " is not supported yet";
@@ -4485,6 +4587,8 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		return "more than 16 values between the stages (so far)";
 	// A value's type: up to four floats, halves or integers of up to 32 bits (bool included); integers only flat.
 	for (const Var &v : vars) {
+		if (v.pulled)
+			continue;
 		Type *t = vertex ? cast<StructType>(air->getReturnType())->getElementType(v.index) : air->getArg(v.index)->getType();
 		auto *vt = dyn_cast<FixedVectorType>(t);
 		Type *e = vt ? vt->getElementType() : t;
@@ -4505,10 +4609,12 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	                                        : SmallVector<Type *, 17>{i32, i32, i32, v2f32, v2f32, v2f32, v3f32, v2f32, v2f32, v2f32, f32, f32, f32, f32, f32, f32, i32, i32};
 	// The arguments by name: vertex s3, s5, s8-s9, s10, s11, v0, v3; fragment s0-s1, s2, POS_X (the barycentrics: Var::bary).
 	const unsigned kInfo = 3, kAttrOffset = 5, kFirstVertex = 10, kBaseInstance = 11, kPrim = 12, kVertexId = 15, kInstanceId = 16, kPrimMask = 2,
-	               kPosX = 11, kFrontFace = 15, kAncillary = 16, kCoverage = 17;
+	               kPull = 6, kPosX = 11, kFrontFace = 15, kAncillary = 16, kCoverage = 17;
 	const unsigned kTable = vertex ? 8 : 0;
 	Function *f = Function::Create(FunctionType::get(Type::getVoidTy(ctx), params, false), GlobalValue::ExternalLinkage, vertex ? "vs" : "ps", &m);
 	f->setCallingConv(vertex ? CallingConv::AMDGPU_GS : CallingConv::AMDGPU_PS);
+	if (waveArgs)
+		f->addFnAttr("rdna4-waves-of-32");
 	for (unsigned k = 0; k < (vertex ? 12u : 3u); k++)
 		f->addParamAttr(k, Attribute::InReg);
 	IRBuilder<> b(BasicBlock::Create(ctx, "entry", f));
@@ -4774,6 +4880,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			               : from[k] == 1 ? b.CreateZExtOrTrunc(instanceId(), air->getArg(k)->getType())
 			               : from[k] == 2 ? b.CreateZExtOrTrunc(f->getArg(kBaseInstance), air->getArg(k)->getType())
 			               : from[k] == 7 ? b.CreateZExtOrTrunc(f->getArg(kFirstVertex), air->getArg(k)->getType())
+			               : from[k] >= 400 && vars[static_cast<unsigned>(from[k] - 400)].pulled ? inValues[static_cast<unsigned>(from[k] - 400)]
 			               : from[k] >= 400 ? fromVec4(inValues[static_cast<unsigned>(from[k] - 400)], air->getArg(k)->getType())
 			               : from[k] == 3 ? fromVec4(fragPosition(), air->getArg(k)->getType())
 			               : from[k] == 4 ? fromVec4(framebuffer(), air->getArg(k)->getType())
@@ -4785,6 +4892,9 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			               : from[k] == 10 ? patchPlace(air->getArg(k)->getType())
 			               : from[k] == 11 ? patchHandle()
 			               : from[k] >= 12 && from[k] <= 15 ? ofView(from[k], air->getArg(k)->getType())
+			               : from[k] == 32 ? b.CreateZExtOrTrunc(b.CreateIntrinsic(Intrinsic::amdgcn_mbcnt_lo, {}, {b.getInt32(-1), b.getInt32(0)}), air->getArg(k)->getType())
+			               : from[k] == 33 ? b.CreateZExtOrTrunc(b.CreateAnd(b.CreateIntrinsic(Intrinsic::amdgcn_mbcnt_lo, {}, {b.getInt32(-1), b.getInt32(0)}), 3), air->getArg(k)->getType())
+			               : from[k] == 34 ? ConstantInt::get(air->getArg(k)->getType(), 32)
 			               : from[k] >= 16 && from[k] < 32 ? barycentrics(static_cast<unsigned>(from[k] - 16), air->getArg(k)->getType())
 			               : from[k] >= 300 ? resource(k, RDNA4_MTLC_TABLE_SAMPLERS + 16 * static_cast<unsigned>(from[k] - 300), 16)
 			               : from[k] >= 200 ? resource(k, RDNA4_MTLC_TEXTURE_AT(static_cast<unsigned>(from[k] - 200)), 32)
@@ -4925,6 +5035,21 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		}
 	} else {
 		for (unsigned n = 0; n < vars.size(); n++) {   // input n's used components: P0 + P10 * i + P20 * j (pscol.s), or P0 if flat
+			if (vars[n].pulled) {   // what its calls need (lowerInterpolants)
+				const bool linear = vars[n].bary == 8;
+				Value *centre = f->getArg(vars[n].bary), *centroid = f->getArg(vars[n].bary + 1), *words[kPulledWords];
+				for (unsigned c = 0; c < 4; c++)
+					words[c] = b.CreateIntrinsic(Intrinsic::amdgcn_lds_param_load, {}, {b.getInt32(c), b.getInt32(n), f->getArg(kPrimMask)});
+				for (unsigned c = 0; c < 2; c++)
+					words[4 + c] = b.CreateExtractElement(centre, c), words[6 + c] = b.CreateExtractElement(centroid, c);
+				for (unsigned c = 0; c < 3; c++)   // i / w, j / w and 1 / w
+					words[8 + c] = !linear ? b.CreateExtractElement(f->getArg(kPull), c) : c < 2 ? words[4 + c] : ConstantFP::get(f32, 1.0);
+				Value *all = PoisonValue::get(ArrayType::get(f32, kPulledWords));
+				for (unsigned c = 0; c < kPulledWords; c++)
+					all = b.CreateInsertValue(all, words[c], c);
+				inValues.push_back(all);
+				continue;
+			}
 			Value *v = PoisonValue::get(v4f32);
 			for (unsigned c = 0; c < components(air->getArg(vars[n].index)->getType()); c++) {
 				Value *p = b.CreateIntrinsic(Intrinsic::amdgcn_lds_param_load, {}, {b.getInt32(c), b.getInt32(n), f->getArg(kPrimMask)});
@@ -4971,18 +5096,19 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			b.CreateIntrinsic(Intrinsic::amdgcn_kill, {}, {b.CreateICmpNE(mask, b.getInt32(0))});
 			mask = nullptr;
 		}
-		// mrtz: the depth in x, the sample mask in z, and where there is a colour its alpha in w, which alpha to coverage takes from there
+		Value *stencil = stencilMember >= 0 ? b.CreateBitCast(b.CreateAnd(b.CreateZExtOrTrunc(b.CreateExtractValue(colour, static_cast<unsigned>(stencilMember)), i32), 255), f32) : nullptr;
+		// mrtz: the depth in x, the stencil in y, the sample mask in z, and where there is a colour its alpha in w, which alpha to coverage takes from there
 		// when there is such an export (gfx11+, RADV's alpha_to_coverage_via_mrtz)
 		auto exportDepth = [&](int depth, Value *alpha, bool done) {
 			Value *undef = PoisonValue::get(f32);
 			b.CreateIntrinsic(Intrinsic::amdgcn_exp, {f32},
-			                  {b.getInt32(8), b.getInt32((depth >= 0 ? 1 : 0) | (mask ? 4 : 0) | (alpha ? 8 : 0)),
-			                   depth >= 0 ? b.CreateExtractValue(colour, static_cast<unsigned>(depth)) : undef, undef, mask ? b.CreateBitCast(mask, f32) : undef,
+			                  {b.getInt32(8), b.getInt32((depth >= 0 ? 1 : 0) | (stencil ? 2 : 0) | (mask ? 4 : 0) | (alpha ? 8 : 0)),
+			                   depth >= 0 ? b.CreateExtractValue(colour, static_cast<unsigned>(depth)) : undef, stencil ? stencil : undef, mask ? b.CreateBitCast(mask, f32) : undef,
 			                   alpha ? alpha : undef, b.getInt1(done), b.getTrue()});
 		};
 		if (noColour) {   // no colour (it writes textures, say): an mrt0 export with no channels ends the shader (gfx11+ has no null
 			Value *undef = PoisonValue::get(f32);   // target; the host sets SPI_SHADER_COL_FORMAT to none), or the depth's mrtz export
-			if (depthMember >= 0 || mask)
+			if (depthMember >= 0 || stencil || mask)
 				exportDepth(depthMember, nullptr, true);
 			else
 				b.CreateIntrinsic(Intrinsic::amdgcn_exp, {f32}, {b.getInt32(0), b.getInt32(0), undef, undef, undef, undef, b.getTrue(), b.getTrue()});
@@ -4990,7 +5116,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			Value *out = colour->getType()->isStructTy() ? toVec4(b.CreateExtractValue(colour, colourMember), static_cast<int>(colourMember)) : toVec4(colour, 0);
 			if (!colour->getType()->isStructTy() || static_cast<unsigned>(depthMember) == colourMember)
 				depthMember = -1;
-			if (depthMember >= 0 || mask)
+			if (depthMember >= 0 || stencil || mask)
 				exportDepth(depthMember, samples ? b.CreateExtractElement(out, 3) : nullptr, false);
 			if (writes) {   // the attachment the host draws into, from the table
 				Value *at = b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(RDNA4_MTLC_TABLE_ATTACHMENT)), PointerType::get(ctx, 4));
@@ -5170,10 +5296,10 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		                          (patch->getNumOperands() > 3 ? static_cast<uint32_t>(mdInt(patch, 3)) << 8 : 0)};
 		out.hsaco.append(reinterpret_cast<const char *>(tess), sizeof(tess));
 	}
-	if (!vertex) {   // bit 0: its code is for waves of 64 pixels; 1: it never discards one, nor writes memory; 2: run for each sample; 3: exports a sample mask
+	if (!vertex) {   // bit 0: its code is for waves of 64 pixels; 1: it never discards one, nor writes memory; 2: run for each sample; 3: exports a sample mask; 4: a stencil
 		const bool keeps = !ordered && !f->hasFnAttribute("rdna4-kills") && !written && !writesTexture && maskMember < 0;
 		const uint32_t psfl[2] = {0x4c465350 /* "PSFL" */,
-		                          (regs[4] & 0x8000u ? 0u : 1u) | (keeps ? 2u : 0u) | (perSample ? 4u : 0u) | (maskMember >= 0 && samples ? 8u : 0u)};
+		                          (regs[4] & 0x8000u ? 0u : 1u) | (keeps ? 2u : 0u) | (perSample ? 4u : 0u) | (maskMember >= 0 && samples ? 8u : 0u) | (stencilMember >= 0 ? 16u : 0u)};
 		out.hsaco.append(reinterpret_cast<const char *>(psfl), sizeof(psfl));
 	}
 	if (ordered) {   // last: where its s_wait_event is, the one dword of that value (a literal like it: refused)
