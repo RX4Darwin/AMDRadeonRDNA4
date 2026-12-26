@@ -6487,6 +6487,8 @@ enum RDNA4IndexKind { kIndexTriSeq = 1, kIndexQuadSeq = 2, kIndexTri16 = 4, kInd
 @property (readonly) uint32_t privateBytes;
 @property uint32_t indexKinds, indexChecks;   // which RDNA4IndexKind its results still match, after how many jobs (learnIndices)
 @property (readonly) uint32_t written;   // bit i: it may write buffer i (all, if the translator did not say)
+@property (readonly) uint32_t textures;   // how many its table holds: 16, or its highest index + 1
+@property (readonly) BOOL textureHandles;   // and it reads their handles (RDNA4_MTLC_KERNEL_TEXTURE_HANDLES)
 @property BOOL supportIndirectCommandBuffers;   // as its descriptor asked (any can be replayed: RDNA4MTLIndirectCommandBuffer)
 - (NSError *)ensureLoaded;
 @end
@@ -6757,6 +6759,16 @@ static std::vector<__unsafe_unretained RDNA4MTLComputePipeline *> &gLoadedComput
 	if (elf.length >= sizeof trailer)
 		memcpy(trailer, (const uint8_t *)elf.bytes + elf.length - sizeof trailer, sizeof trailer);
 	_written = trailer[0] == RDNA4_MTLC_WRITTEN ? trailer[1] : ~0u;
+	_textures = 16;
+	for (const NSUInteger words : { 4u, 4u + RDNA4_MTLC_MESH_WORDS }) {   // {RDNA4_MTLC_KERNEL_TEXTURES, how many}, a mesh or object function's before its own words
+		uint32_t note[4] = {};
+		if (elf.length >= 4 * words)
+			memcpy(note, (const uint8_t *)elf.bytes + elf.length - 4 * words, sizeof note);
+		if (note[0] != RDNA4_MTLC_KERNEL_TEXTURES || note[2] != (words == 4 ? RDNA4_MTLC_WRITTEN : RDNA4_MTLC_MESH))
+			continue;
+		_textures = MIN(MAX(note[1] & 0xffff, 16u), RDNA4_MTLC_MAX_TEXTURES), _textureHandles = note[1] >> 31;
+		break;
+	}
 	// the kernel's symbol: its name cut at 63 bytes (air2amdgpu.cpp; RDNA4_MAX_NAME)
 	_elf = elf;
 	_symbol = function.name.length > 63 ? [function.name substringToIndex:63] : function.name;
@@ -6915,7 +6927,7 @@ enum { kViews = 8 };   // the most views a draw is amplified to, as an M5
                                                     // [3-5] colour's source, destination factor, operation, [6-8] alpha's, [9] write mask
 - (MTLPixelFormat)formatOf:(NSUInteger)attachment __attribute__((objc_direct));
 @property (readonly, direct) uint32_t dynamicAttributes;   // by attribute location, not buffer index
-@property (readonly, direct) const uint32_t *attributes;    // the vertex descriptor as the vertex stage's records (RDNA4_MTLC_TABLE_ATTRIBUTES), 16 x 4
+@property (readonly, direct) const uint32_t *attributes;    // the vertex descriptor as the vertex stage's records (RDNA4_MTLC_TABLE_ATTRIBUTES), 31 x 4
 @end
 
 // One draw as recorded: everything the device needs to run it.
@@ -6924,7 +6936,7 @@ enum { kTextures = RDNA4_MTLC_TEXTURES };   // and textures 0-30 as T#s
 enum { kMaxTextures = RDNA4_MTLC_MAX_TEXTURES, kHandleTextures = kMaxTextures - kTextures };   // 31-127 through handles (src/kext/include/rdna4mtlc.h)
 
 typedef struct {
-	uint32_t dynamicAttributes, strides[16];   // resolved at record time, before a later binding can change them
+	uint32_t dynamicAttributes, strides[RDNA4_MTLC_ATTRIBUTES];   // resolved at record time, before a later binding can change them
 	uint64_t table[2][kTableBuffers];   // per stage, its buffers' GPU addresses by index (0: unbound)
 	uint32_t textures[2][kTextures][8], samplers[2][kStageTextures][4];   // per stage, T#s (those of textureMask) and S#s (0: unbound)
 	uint32_t type, start, count, instances, baseInstance;
@@ -7098,7 +7110,7 @@ static uint32_t readCopyMargin(void)
 // HDR (linear, above white) through AMD's reversible tonemap
 - (NSError *)upscale:(RDNA4MTLTexture *)src width:(uint32_t)sw height:(uint32_t)sh into:(RDNA4MTLTexture *)dst hdr:(BOOL)hdr;
 - (uint64_t)spareBuffer;             // what an unbound buffer slot points at: the zeroed spare buffer
-- (uint64_t)defaultComputeTable;     // shared 1 KiB table of unbound spareImage T#s for buffer-only compute kernels
+- (uint64_t)defaultComputeTable;     // shared table of unbound spareImage T#s for buffer-only compute kernels
 // Render pipelines' code, in pieces of shared code slabs (placeCode: the GPU address, 0 when out of memory; releaseCode: the piece back)
 - (uint64_t)placeCode:(const void *)code bytes:(uint32_t)bytes error:(kern_return_t *)error;
 - (void)releaseCode:(uint64_t)gpu bytes:(uint32_t)bytes;
@@ -7873,10 +7885,10 @@ static BOOL readsPrimitiveId(NSData *blob)
 	RDNA4MTLDevice *_device;
 	NSData *_blob[2];
 	const uint32_t *_words[2];   // their bytes (vs, ps): NSData's -bytes retains and autoreleases the data, a draw on two threads
-	uint32_t _cntl[16];
+	uint32_t _cntl[RDNA4_MTLC_VALUES];
 	uint64_t _code;               // in the device's code slabs (placeCode:): VS at +0, PS at +_psAt
 	uint32_t _psAt, _codeBytes;
-	uint32_t _blends[8][10], _attributeRecords[16][4];
+	uint32_t _blends[8][10], _attributeRecords[RDNA4_MTLC_ATTRIBUTES][4];
 	BOOL _broken;   // a shader did not translate: its draws are left out
 	BOOL _rasterizationOff;
 	uint32_t _views;
@@ -8035,7 +8047,7 @@ static BOOL integerFormat(MTLPixelFormat f)
 	// the vertex descriptor as pvdraw.hpp readVertexDescriptor makes it from the PV wire: {offset, stride, buffer | kind << 8 | components << 12
 	// | BGRA << 15 | step function << 16, step rate}; an attribute of a format not handled stays zero (the shader reads (0, 0, 0, 1))
 	MTLVertexDescriptor *vd = desc.vertexDescriptor;
-	for (NSUInteger i = 0; vd && i < 16; i++) {
+	for (NSUInteger i = 0; vd && i < RDNA4_MTLC_ATTRIBUTES; i++) {
 		MTLVertexAttributeDescriptor *at = vd.attributes[i];
 		if (at.format == MTLVertexFormatInvalid)
 			continue;
@@ -8093,12 +8105,12 @@ static BOOL integerFormat(MTLPixelFormat f)
 			_words[k] = (const uint32_t *)_blob[k].bytes;
 			h = _words[k];
 		}
-		if (_blob[k].length < 4 * kHead || h[0] != kRgfxMagic || h[1] != (uint32_t)k + 1 || h[2] > room[k] || (h[7] & 0xffff) > 16 ||
+		if (_blob[k].length < 4 * kHead || h[0] != kRgfxMagic || h[1] != (uint32_t)k + 1 || h[2] > room[k] || (h[7] & 0xffff) > RDNA4_MTLC_VALUES ||
 		    4ull * kHead + h[2] + 8ull * (h[7] & 0xffff) > _blob[k].length)
 			return rdna4Error([NSString stringWithFormat:@"%@: not a %s shader that fits its slot", fn[k].name, k ? "fragment" : "vertex"], 0);
 		// (several attachments: the PV host's choice; bit 17 writes memory, 18 dual source (vertex: picks its layer), 19 depth; the vertex
-		// stage's 20-23: its clip distances, 29: picks its viewport, 30: exports a point's size)
-		if (h[7] & 0x7fff0000u & ~(k ? 0x7fff0000u : 0x60f70000u))
+		// stage's 20-23: its clip distances, 24: reads an attribute past 15, 29: picks its viewport, 30: exports a point's size)
+		if (h[7] & 0x7fff0000u & ~(k ? 0x7fff0000u : 0x61f70000u))
 			return rdna4Error([NSString stringWithFormat:@"%@: attributes 0x%x not supported yet", fn[k].name, h[7]], 0);
 	}
 	const uint32_t *vs = (const uint32_t *)_blob[0].bytes, *ps = (const uint32_t *)_blob[1].bytes;
@@ -8114,7 +8126,7 @@ static BOOL integerFormat(MTLPixelFormat f)
 			_fragmentWrites = rec + 3, next = rec + 3 + kMaxTextures / 32;
 		// then, each when it is there: POSM (a vertex function's), MRTS (a fragment function's), ARGR, SCRT
 		if (next && (const uint8_t *)(next + 3) <= end && next[0] == kPosm) {
-			if (!k && next[1] < 16 && next[2] < kTableBuffers)
+			if (!k && next[1] < RDNA4_MTLC_ATTRIBUTES && next[2] < kTableBuffers)
 				_posm[0] = next[1] + 1, _posm[1] = next[2];
 			next += 3;
 		}
@@ -9307,7 +9319,7 @@ static std::shared_ptr<NSRange> indirectRange(RDNA4MTLCommandBuffer *cb, id<MTLI
 	BOOL _concurrentActive;
 	uint64_t _addresses[kMaxBufferIndex];
 	__unsafe_unretained id<MTLBuffer> _bound[kMaxBufferIndex];   // (these and the textures kept by the command buffer: hold:)
-	__unsafe_unretained id<MTLTexture> _textures[16];
+	__unsafe_unretained id<MTLTexture> _textures[kMaxTextures];
 	id<MTLSamplerState> _samplers[16];
 	NSMutableArray<RDNA4MTLTexture *> *_used;   // textures in argument buffers (useResource:usage:): kept and written back as bound ones
 	uint32_t _groupLengths[16];
@@ -9316,6 +9328,7 @@ static std::shared_ptr<NSRange> indirectRange(RDNA4MTLCommandBuffer *cb, id<MTLI
 	uint64_t _cachedTableAddr;
 	__unsafe_unretained id<MTLBuffer> _cachedTableBuf;
 	uint32_t _cachedStaticLds;
+	uint32_t _cachedTextures;   // what of the textures the table holds (the pipeline's: textures, textureHandles)
 	NSMutableArray<RDNA4MTLTexture *> *_cachedKernelTextures;
 	NSMutableArray<RDNA4MTLTexture *> *_cachedShadowed;
 	__unsafe_unretained id<MTLBuffer> _indirect;   // (record:, while an indirect dispatch is recorded; held) its group counts, at _indirectOffset
@@ -9355,7 +9368,7 @@ static std::shared_ptr<NSRange> indirectRange(RDNA4MTLCommandBuffer *cb, id<MTLI
 
 - (void)setTexture:(id<MTLTexture>)t atIndex:(NSUInteger)i
 {
-	if (i < 16) {
+	if (i < kMaxTextures) {
 		_textures[i] = t;
 		[_commandBuffer hold:t];
 		[_commandBuffer uses:t];
@@ -9689,9 +9702,13 @@ static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pi
 			dynamicLds = off > staticLds ? off - staticLds : 0;
 		}
 		step->dynamicLdsBytes = dynamicLds;
-		if (_tableDirty || (_groupMask && _cachedStaticLds != staticLds)) {
+		const uint32_t textures = pipeline.textures, tableTextures = textures | (pipeline.textureHandles ? 1u << 31 : 0);
+		if (_tableDirty || (_groupMask && _cachedStaticLds != staticLds) || _cachedTextures != tableTextures) {
 			NSMutableArray<RDNA4MTLTexture *> *shadowed = nil, *kernelTextures = nil;
-			uint8_t table[0x400] = {};
+			// textures 16-127 and the handles past the first 0x400 bytes, for a kernel that has them only
+			uint8_t table[RDNA4_MTLC_KERNEL_TABLE_BYTES];
+			const NSUInteger tableBytes = pipeline.textureHandles ? sizeof table : MAX(RDNA4_MTLC_KERNEL_TEXTURE_AT(textures), 0x400u);
+			memset(table, 0, tableBytes);
 			if (_groupMask) {
 				uint32_t off = (staticLds + 15u) & ~15u;
 				for (int i = 0; i < 16; i++) {
@@ -9702,17 +9719,17 @@ static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pi
 				}
 			}
 			BOOL anyTexture = NO;
-			for (int i = 0; i < 16; i++) {
+			for (uint32_t i = 0; i < textures; i++) {
 				// a depth texture as its depth (descriptor:; Quake II's ray-traced effects read the G-buffer's)
 				if ([(id)_textures[i] isKindOfClass:[RDNA4MTLTexture class]] && ((RDNA4MTLTexture *)_textures[i]).sampleable) {
 					RDNA4MTLTexture *t = (RDNA4MTLTexture *)_textures[i];
-					[t descriptor:(uint32_t *)(table + RDNA4_MTLC_TABLE_TEXTURES + 32 * i)];
+					[t descriptor:(uint32_t *)(table + RDNA4_MTLC_KERNEL_TEXTURE_AT(i))];
 					[kernelTextures ?: (kernelTextures = [NSMutableArray array]) addObject:t];
 					if (t.shadowed)
 						[shadowed ?: (shadowed = [NSMutableArray array]) addObject:t];
 					anyTexture = YES;
 				}
-				if ([(id)_samplers[i] isKindOfClass:[RDNA4MTLSamplerState class]]) {
+				if (i < 16 && [(id)_samplers[i] isKindOfClass:[RDNA4MTLSamplerState class]]) {
 					memcpy(table + RDNA4_MTLC_TABLE_SAMPLERS + 16 * i, ((RDNA4MTLSamplerState *)_samplers[i]).words, 16);
 					anyTexture = YES;
 				}
@@ -9728,20 +9745,24 @@ static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pi
 			_cachedKernelTextures = kernelTextures;
 			_cachedShadowed = shadowed;
 			_cachedStaticLds = staticLds;
+			_cachedTextures = tableTextures;
 			_cachedTableBuf = nil;
-			if (!anyTexture && !_groupMask) {
+			if (!anyTexture && !_groupMask && textures <= 16) {
 				_cachedTableAddr = [(RDNA4MTLDevice *)self.device defaultComputeTable];
 			} else {
 				uint32_t spareImg[8];
 				[(RDNA4MTLDevice *)self.device spareImage:spareImg];
-				for (int i = 0; i < 16; i++)   // unbound slots: the spare texel (an all-zero T# can stall the texture unit)
+				for (uint32_t i = 0; i < textures; i++)   // unbound slots: the spare texel (an all-zero T# can stall the texture unit)
 					if (![(id)_textures[i] isKindOfClass:[RDNA4MTLTexture class]] || !((RDNA4MTLTexture *)_textures[i]).sampleable)
-						memcpy(table + RDNA4_MTLC_TABLE_TEXTURES + 32 * i, spareImg, 32);
+						memcpy(table + RDNA4_MTLC_KERNEL_TEXTURE_AT(i), spareImg, 32);
 				__unsafe_unretained id<MTLBuffer> t = nil;
 				NSUInteger off = 0;
-				[_commandBuffer stage:table length:sizeof table into:&t offset:&off];
+				[_commandBuffer stage:table length:tableBytes into:&t offset:&off];
 				_cachedTableAddr = t ? t.gpuAddress + off : [(RDNA4MTLDevice *)self.device defaultComputeTable];
 				_cachedTableBuf = t;
+				uint64_t *const handles = t && pipeline.textureHandles ? (uint64_t *)((uint8_t *)cpuOf(t) + off + RDNA4_MTLC_KERNEL_TEXTURE_HANDLES) : nullptr;
+				for (uint32_t i = 0; handles && i < textures; i++)
+					handles[i] = _cachedTableAddr + RDNA4_MTLC_KERNEL_TEXTURE_AT(i);
 				if (t)
 					[_commandBuffer hold:t];
 			}
@@ -11525,9 +11546,9 @@ static NSError *countOnCpu(RDNA4MTLDevice *device, id<MTLBuffer> results, const 
 						[what appendFormat:@"; %s smp %d: %08x %08x %08x %08x", st ? "fs" : "vs", i, w[0], w[1], w[2], w[3]];
 					}
 				}
-			for (int i = 0; i < 16; i++)
+			for (uint32_t i = 0; i < RDNA4_MTLC_ATTRIBUTES; i++)
 				if (pipeline.attributes[4 * i + 2])
-					[what appendFormat:@"; attr %d: %u %u 0x%x %u", i, pipeline.attributes[4 * i], (d.dynamicAttributes & (1u << i)) ? d.strides[i] : pipeline.attributes[4 * i + 1],
+					[what appendFormat:@"; attr %u: %u %u 0x%x %u", i, pipeline.attributes[4 * i], (d.dynamicAttributes & (1u << i)) ? d.strides[i] : pipeline.attributes[4 * i + 1],
 					                   pipeline.attributes[4 * i + 2], pipeline.attributes[4 * i + 3]];
 			RLOG(@"RDNA4MTL trace: %@", what);
 			// RDNA4MTL_DUMP=1 in the process's environment: both stages' RGFX blobs (header, code, value table) in hex, for disassembling
@@ -17446,12 +17467,15 @@ enum : uint64_t { kKernelCopyBytes = 64 << 10 };
 {
 	@synchronized(self) {
 		if (!_defaultComputeTable) {
-			uint8_t table[0x400] = {};
+			uint8_t table[RDNA4_MTLC_KERNEL_TABLE_BYTES] = {};   // (as long as any kernel's: it stands in for one there is no memory for)
 			uint32_t spare[8];
 			[self spareImage:spare];
-			for (int i = 0; i < 16; i++)
-				memcpy(table + RDNA4_MTLC_TABLE_TEXTURES + 32 * i, spare, 32);
+			for (uint32_t i = 0; i < RDNA4_MTLC_MAX_TEXTURES; i++)
+				memcpy(table + RDNA4_MTLC_KERNEL_TEXTURE_AT(i), spare, 32);
 			_defaultComputeTable = [self newBufferWithBytes:table length:sizeof table options:MTLResourceStorageModeShared];
+			uint64_t *const handles = (uint64_t *)((uint8_t *)_defaultComputeTable.contents + RDNA4_MTLC_KERNEL_TEXTURE_HANDLES);
+			for (uint32_t i = 0; _defaultComputeTable && i < RDNA4_MTLC_MAX_TEXTURES; i++)
+				handles[i] = _defaultComputeTable.gpuAddress + RDNA4_MTLC_KERNEL_TEXTURE_AT(i);
 		}
 		return _defaultComputeTable.gpuAddress;
 	}
@@ -18312,11 +18336,15 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 			                            : 0x400 + 0x400 * st + (k < 8 ? 8 * k : RDNA4_MTLC_TABLE_MORE_BUFFERS + 8 * (k - 8));
 			misc[at / 8] = d->table[st][k] ?: _spare.gpu;
 		}
-	auto *vertexRecords = (uint32_t *)((uint8_t *)misc + 0x400 + RDNA4_MTLC_TABLE_ATTRIBUTES);
-	memcpy(vertexRecords, p.attributes, 16 * 16);
+	uint8_t *const vertexTable = (uint8_t *)misc + 0x400;
+	static_assert(0x400 + RDNA4_MTLC_TABLE_ATTRIBUTES_HIGH >= kMiscUsedTo && 0x400 + RDNA4_MTLC_ATTRIBUTE_AT(RDNA4_MTLC_ATTRIBUTES) <= kMiscTables,
+	              "attributes 16-30 between the high buffers and the levels");
+	memcpy(vertexTable + RDNA4_MTLC_TABLE_ATTRIBUTES, p.attributes, 16 * 16);
+	if (vs[7] >> 24 & 1)
+		memcpy(vertexTable + RDNA4_MTLC_TABLE_ATTRIBUTES_HIGH, p.attributes + 4 * 16, 16 * (RDNA4_MTLC_ATTRIBUTES - 16));
 	for (uint32_t bits = d->dynamicAttributes; bits; bits &= bits - 1) {
 		const unsigned a = __builtin_ctz(bits);
-		vertexRecords[4 * a + 1] = d->strides[a];
+		memcpy(vertexTable + RDNA4_MTLC_ATTRIBUTE_AT(a) + 4, &d->strides[a], 4);
 	}
 	((uint32_t *)misc)[(0x800 + RDNA4_MTLC_TABLE_ATTACHMENT) / 4] = d->attachment;
 	((uint32_t *)misc)[(0x800 + RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE) / 4] = (p.alphaToCoverage && !logSamples) | 1u << logSamples << 8;

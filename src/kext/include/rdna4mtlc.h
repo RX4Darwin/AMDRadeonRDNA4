@@ -73,6 +73,14 @@ static inline uint32_t rdna4_mtlc_table_tag(uint32_t tag, const char *name)
 #define RDNA4_MTLC_MAX_TEXTURES 128u
 #define RDNA4_MTLC_TXRD_HANDLES (1u << 31)
 #define RDNA4_MTLC_TABLE_SAMPLERS 576u
+/* A kernel's table (its threadgroup buffers' offsets at +0, textures 0-15 and the samplers as above, 0x400 bytes) goes on for the native device
+ * where the kernel takes a texture past 15: textures 16-127's T#s, then, where an array of them goes past 15, textures 0-127's handles
+ * (the addresses of their T#s), which an array is a pointer into. After such a kernel's code object, before the words below it:
+ * {RDNA4_MTLC_KERNEL_TEXTURES, the textures (its highest index + 1) | bit 31: it reads the handles}. */
+#define RDNA4_MTLC_KERNEL_TEXTURES 0x5845544bu   /* 'KTEX' */
+#define RDNA4_MTLC_KERNEL_TEXTURE_AT(n) ((n) < 16 ? RDNA4_MTLC_TABLE_TEXTURES + 32u * (n) : 0x400u + 32u * ((n) - 16))
+#define RDNA4_MTLC_KERNEL_TEXTURE_HANDLES 0x1200u
+#define RDNA4_MTLC_KERNEL_TABLE_BYTES 0x1600u
 /* The fragment stage's colour attachment 0 as the draw found it, for shaders that read it (Metal's [[color(0)]] input): a T# of the host's
  * staged RGBA8 copy of the target. */
 #define RDNA4_MTLC_TABLE_FRAMEBUFFER 832u
@@ -87,6 +95,11 @@ static inline uint32_t rdna4_mtlc_table_tag(uint32_t tag, const char *name)
  * 0 float, 1 half, 2 unorm8, 3 snorm8, 4 uint8, 5 sint8, 6 unorm16, 7 snorm16, 8 uint16, 9 sint16, 10 int, 11 uint (the host's
  * vertexFormat). Metal keeps offsets and strides multiples of 4. */
 #define RDNA4_MTLC_TABLE_ATTRIBUTES 0x800u
+/* Attributes 16-30, for the native device only: 0xf00 of the state page, past the high buffers (after 0-15 come the fragment stage's words). A
+ * vertex function that reads one has bit 24 of its RGFX header set; without it they are not written. */
+#define RDNA4_MTLC_TABLE_ATTRIBUTES_HIGH (0xf00u - 0x400u)
+#define RDNA4_MTLC_ATTRIBUTES 31u
+#define RDNA4_MTLC_ATTRIBUTE_AT(n) ((n) < 16 ? RDNA4_MTLC_TABLE_ATTRIBUTES + 16u * (n) : RDNA4_MTLC_TABLE_ATTRIBUTES_HIGH + 16u * ((n) - 16))
 /* The fragment stage's u32 colour attachment the draw goes into, for a shader that writes several (its RGFX header's bits 20-27): the value
  * of that attachment is the one exported. */
 #define RDNA4_MTLC_TABLE_ATTACHMENT 0x500u
@@ -162,7 +175,10 @@ enum {
  * RDNA4_MTLC_WAIT_EXPORT_READY in it (the dword its record "ROGS" names) */
 #define RDNA4_MTLC_WAIT_EVENT 0xbf8b0000u
 #define RDNA4_MTLC_WAIT_EXPORT_READY 2u
-#define RDNA4_MTLC_MAX_ATTRIBUTES 16u
+/* The values between the vertex and the fragment stage, each up to four words: what the hardware interpolates (SPI_PS_INPUT_CNTL_0-31) and the
+ * native device takes; the paravirtual host 16. */
+#define RDNA4_MTLC_VALUES 32u
+#define RDNA4_MTLC_MAX_ATTRIBUTES 16u   /* (the paravirtual host's) */
 /* A shader that samples at an explicit LOD (its RGFX header's bit 16): level L (1-7) of texture n's T# at RDNA4_MTLC_LEVEL_FIRST
  * + RDNA4_MTLC_LEVEL_STRIDE (L - 1) past its level 0 T#, in both stages (the host's state page: the vertex stage's table at +0x400, the
  * fragment stage's at +0x800, level L's T#s from +0x1000 + RDNA4_MTLC_LEVEL_STRIDE (L - 1), the vertex stage's then the fragment stage's
