@@ -279,9 +279,10 @@ gadget:
 metal-driver:
 	sh src/gpubundle/build.sh
 
-# One installer for the driver bundle and its daemons (tools/package/package.sh): AMDRadeonRDNA4-<version>.pkg in the product dir. Needs
-# the translator (make metal-helper) and RADV (make mesa) built first; the kext is not in it. GADGET=0 leaves the menu bar app out.
-package: metal-driver $(GADGET_$(GADGET))
+# One installer for the kext, the driver bundle and its daemons (tools/package/package.sh): AMDRadeonRDNA4-<version>.pkg and a .dmg with it
+# in the product dir. Needs AMD's firmware (tools/build/fetch-firmware.sh), the translator (make metal-helper) and RADV (make mesa) first.
+# GADGET=0 leaves the menu bar app out.
+package: kext metal-driver $(GADGET_$(GADGET))
 	sh tools/package/package.sh $(PRODUCT_DIR) $(VERSION) $(GADGET)
 
 # The Metal kernel translator's run-time helper for the rig (M3, docs/m1-stream.md s.5b); builds LLVM for x86_64 the first time.

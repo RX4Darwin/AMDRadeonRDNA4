@@ -1,0 +1,25 @@
+AMDRadeonRDNA4 @VERSION@: macOS driver for AMD Radeon RX 9000 cards
+
+BEFORE YOU INSTALL
+- macOS 26 (Tahoe), started with OpenCore. Lilu 1.7.1 or newer on in Kernel -> Add.
+- In OpenCore's config.plist: csr-active-config 03000000 (or looser), Misc -> Security -> SecureBootModel Disabled.
+- Above 4G Decoding on and CSM off in the BIOS.
+- A copy of your EFI on a USB stick you can start from.
+
+INSTALL
+1. Open AMDRadeonRDNA4-@VERSION@.pkg. It is not signed, so macOS refuses it the first time: go to System Settings > Privacy & Security
+   and click Open Anyway.
+2. The installer finds the EFI partition OpenCore started from, mounts it, and puts the kernel extension and its settings there. It
+   turns off other graphics kexts (WhateverGreen, NootRX) and keeps the old config.plist and kext in rdna4-backups on the partition.
+   If something is missing it says what, and changes nothing.
+3. Restart.
+
+To do the EFI by hand, click Customize and untick Kernel extension; the README says how.
+
+GO BACK, OR REMOVE IT
+In Terminal, back to the config.plist and kext from before the last installation:
+  sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/efi.sh remove
+The whole driver, with the kernel extension turned off on the EFI partition:
+  sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh
+
+README: https://github.com/RX4Darwin/AMDRadeonRDNA4

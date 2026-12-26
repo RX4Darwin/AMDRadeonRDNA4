@@ -164,6 +164,15 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 
 ## نصب
 
+از نسخهٔ 0.6.0 به بعد، نصب‌کننده همهٔ کارها را انجام می‌دهد، از جمله پارتیشن EFI:
+
+1. **Lilu نسخهٔ 1.7.1 یا جدیدتر** را در `Kernel → Add` فعال کنید و `csr-active-config`، `SecureBootModel` و BIOS را مطابق [تنظیمات OpenCore](#تنظیمات-opencore) تنظیم کنید: نصب‌کننده دربارهٔ دو مورد اول هشدار می‌دهد و هیچ‌کدام را تغییر نمی‌دهد. یک نسخهٔ سالم و امتحان‌شده از EFI خود را روی یک حافظهٔ USB نگه دارید.
+2. فایل `AMDRadeonRDNA4-<version>.dmg` و سپس بستهٔ درون آن را باز کنید. بسته امضا نشده است، بنابراین macOS بار اول آن را رد می‌کند: به **System Settings → Privacy & Security** بروید و روی **Open Anyway** کلیک کنید. یا در Terminal: `sudo installer -pkg AMDRadeonRDNA4-<version>.pkg -target /`.
+3. نصب‌کننده پارتیشن EFI را که OpenCore از آن بوت شده پیدا و متصل (mount) می‌کند، kext را در آن کپی می‌کند، آن را بعد از Lilu به `config.plist` می‌افزاید، kextهای گرافیکی دیگر را خاموش می‌کند و `boot-args`، `NVRAM → Delete` و `ResizeAppleGpuBars` را تنظیم می‌کند. `config.plist` و kext قبلی در `EFI/rdna4-backups` می‌مانند. اگر نتواند این کار را با اطمینان انجام دهد (نبود Lilu، وجود vault، یا OpenCore روی دو پارتیشن)، دلیل را می‌گوید و چیزی را تغییر نمی‌دهد.
+4. سیستم را راه‌اندازی مجدد کنید.
+
+### به‌صورت دستی
+
 1. از **Lilu نسخهٔ 1.7.1 یا جدیدتر** استفاده کنید.
 2. فایل `AMDRadeonRDNA4.kext` را (از یک نسخهٔ منتشرشده یا از `Build/AMDRadeonRDNA4-<version>-RELEASE/`) در `EFI/OC/Kexts/` کپی کنید و یک مدخل `Kernel → Add` **بعد از Lilu** اضافه کنید:
 
@@ -183,13 +192,7 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
    - **کاهش محدودیت AMFI** تا امضاهای ad hoc پذیرفته شوند، با یکی از این دو:
      - افزودن `amfi_get_out_of_my_way=0x1` به `boot-args` ‏(ساده‌ترین راه، و آنچه سیستم اصلی آزمایش استفاده می‌کند)، یا
      - افزودن [`AMFIPass.kext`](https://github.com/dortania/OpenCore-Legacy-Patcher/blob/main/payloads/Kexts/Acidanthera/AMFIPass-v1.4.1-RELEASE.zip) در `Kernel → Add` بعد از Lilu — این کار library validation در AMFI را برای بقیهٔ سیستم روشن نگه می‌دارد. در macOS جدیدتر از آنچه بیلد این kext می‌شناسد (Tahoe با v1.4.1 به این نیاز دارد)، `-amfipassbeta` را به `boot-args` اضافه کنید.
-6. درایور فضای کاربر (Metal، OpenGL، Vulkan) را از `AMDRadeonRDNA4-<version>.pkg` متعلق به **همان نسخهٔ منتشرشدهٔ** kext نصب کنید و سپس سیستم را راه‌اندازی مجدد کنید:
-
-   ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
-   ```
-
-   یا روی آن دوبار کلیک کنید؛ بسته امضا نشده است، بنابراین بار اول Finder آن را رد می‌کند: روی آن Control-کلیک کنید و **Open** را انتخاب کنید. آنچه نصب می‌کند: [درایور Metal، OpenGL و Vulkan](#درایور-metal-opengl-و-vulkan).
+6. درایور فضای کاربر (Metal، OpenGL، Vulkan) را از `AMDRadeonRDNA4-<version>.pkg` متعلق به **همان نسخهٔ منتشرشدهٔ** kext نصب کنید، در حالی که تیک **Kernel extension** در بخش **Customize** برداشته شده است، و سپس سیستم را راه‌اندازی مجدد کنید. آنچه نصب می‌کند: [درایور Metal، OpenGL و Vulkan](#درایور-metal-opengl-و-vulkan).
 
 هنگام آزمایش، یک نسخهٔ سالم و امتحان‌شده از EFI خود را روی یک حافظهٔ USB نگه دارید. `rdna4-off=1` این افزونه را خاموش می‌کند و `-liluoff` همهٔ افزونه‌های Lilu را؛ در این صورت macOS فریم‌بافر معمول خود را اجرا می‌کند.
 
@@ -210,22 +213,22 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 | USB | یک نقشهٔ پورت (در Tahoe، USBToolBox نسخهٔ 1.2.0 یا جدیدتر) | بدون آن ممکن است صفحه‌کلید و ماوس اصلاً کار نکنند |
 | خواب سیستم | اگر USB دستگاه را بیدار نمی‌کند: USBWakeFixup و یک `SSDT-USBW` برای GPE برد شما | بعضی بردها USB را از طریق GPE‌ای بیدار می‌کنند که هیچ چیز آن را در اختیار نمی‌گیرد (GPE 8 در سیستم اصلی آزمایش) |
 
-اسکریپت `tools/package/efi.sh` ‏(که در `Contents/Resources` باندل درایور هم هست) بخش‌های kext، آرگومان‌های بوت، `NVRAM → Delete` و `ResizeAppleGpuBars` این جدول را روی یک EFI متصل‌شده (mount) اعمال می‌کند و یک پشتیبان نگه می‌دارد. وضعیت SIP و Secure Boot را بدون تغییر دادنشان گزارش می‌کند. این اسکریپت با پیکربندی‌های نمونه آزمایش شده و هنوز روی یک EFI واقعی آزمایش نشده است، پس نسخهٔ USB خود را نگه دارید. ابتدا آن را با `--dry-run` امتحان کنید:
+اسکریپت `tools/package/efi.sh` ‏(که در `Contents/Resources` باندل درایور هم هست) همان چیزی است که نصب‌کننده اجرا می‌کند. پارتیشن EFI را که OpenCore از آن بوت شده پیدا و متصل (mount) می‌کند، بخش‌های kext، آرگومان‌های بوت، `NVRAM → Delete` و `ResizeAppleGpuBars` این جدول را روی آن اعمال می‌کند و یک پشتیبان نگه می‌دارد؛ `--efi /Volumes/EFI` به‌جای آن یک EFI متصل‌شده را مشخص می‌کند. وضعیت SIP و Secure Boot را بدون تغییر دادنشان گزارش می‌کند. با این حال نسخهٔ USB خود را نگه دارید و ابتدا آن را با `--dry-run` امتحان کنید:
 
 ```bash
-sh tools/package/efi.sh install --efi /Volumes/EFI --kext AMDRadeonRDNA4.kext --dry-run
+sudo sh tools/package/efi.sh install --kext AMDRadeonRDNA4.kext --dry-run
 ```
 
 بررسی یک پیکربندی بدون تغییر دادن آن:
 
 ```bash
-sh tools/package/efi.sh check --efi /Volumes/EFI
+sudo sh tools/package/efi.sh check
 ```
 
 بازگشت به `config.plist` و kext پیش از آخرین نصب:
 
 ```bash
-sh tools/package/efi.sh remove --efi /Volumes/EFI
+sudo sh tools/package/efi.sh remove
 ```
 
 ### به‌روزرسانی از 0.3.3
@@ -245,11 +248,12 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 
 | انتخاب | چه چیزی |
 |--------|------|
+| Kernel extension ‏(خود kext) | kext و تنظیماتش روی پارتیشن EFI؛ برای انجام دستی کار EFI تیک آن را بردارید |
 | درایور Metal ‏(الزامی) | باندل درایور که در پایین آمده؛ LaunchDaemonهای `org.rdna4.air2amdgpu` ‏(مترجم شیدر برای WindowServer، لاگ در `/var/log/rdna4-air2amdgpu.log`) و `org.rdna4.iop` ‏(CoreDisplay را برای هر بوت تنظیم می‌کند، لاگ در `/var/log/rdna4-iop.log`)؛ `/usr/local/bin/rdna4-run` |
 | لاگ‌های بوت | یک LaunchDaemon به نام `org.rdna4.logd`: لاگ هستهٔ هر بوت در `/var/log/rdna4` |
 | Vulkan (RADV) | مانیفست RADV در `/usr/local/share/vulkan/icd.d`، جایی که loader Vulkan گروه Khronos جست‌وجو می‌کند |
 
-این بسته جایگزین چیزهایی است که اسکریپت‌های جداگانهٔ هر جزء در 0.3 نصب می‌کردند. برای حذف آن: `sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh` ‏(kext روی EFI باقی می‌ماند).
+این بسته جایگزین چیزهایی است که اسکریپت‌های جداگانهٔ هر جزء در 0.3 نصب می‌کردند. برای حذف آن: `sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh` ‏(ابتدا kext را روی EFI خاموش می‌کند).
 
 درایور فضای کاربر یک باندل واحد به نام `AMDRadeonRDNA4MTLDriver.bundle` است که در `/Library/GPUBundles` نصب می‌شود، تنها جایی که Metal درایور شخص ثالث را از آن بارگذاری می‌کند:
 
@@ -377,7 +381,7 @@ make PVGPU=1                    # the Metal path: the driver's own Metal driver 
 make PVGPU=1 metal-helper       # the shader translator for it
 make mesa && make vkcube        # RADV and Khronos's vkcube
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle: the Metal driver with librdna4, RADV and the helpers
-make package                    # AMDRadeonRDNA4-<version>.pkg: the bundle and its daemons in one installer
+make package                    # AMDRadeonRDNA4-<version>.pkg and .dmg: the kext, the bundle and its daemons in one installer
 make package GADGET=0           # the same without the menu bar app, which needs Xcode
 make CONFIG=DEBUG               # unoptimised, with DEBUG defined
 make test                       # host-side tests: parsers, EDID fixtures, the display engines' plans against Linux's

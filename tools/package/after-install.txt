@@ -1,0 +1,12 @@
+AMDRadeonRDNA4 @VERSION@ is installed. Restart to use it.
+
+If the Mac does not start properly with the driver, add rdna4-off=1 to boot-args in OpenCore's config.plist (or -liluoff, for all
+Lilu plug-ins): macOS then runs without it.
+
+What was done to the EFI partition is in /var/log/rdna4-efi.log. To go back to the config.plist and kext from before this installation:
+
+sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/efi.sh remove
+
+To remove the driver:
+
+sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh

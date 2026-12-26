@@ -164,6 +164,15 @@ macOS の OpenGL 4.1 は Metal 上で動作します（`AppleMetalOpenGLRenderer
 
 ## インストール
 
+0.6.0 以降は、EFI パーティションも含めてすべてインストーラーが行います：
+
+1. `Kernel → Add` で **Lilu 1.7.1 以降**を有効にし、`csr-active-config`、`SecureBootModel`、BIOS を [OpenCore の設定](#opencore-の設定)のとおりに設定します。最初の 2 つについてはインストーラーは警告するだけで変更しません。正常に動作する EFI のコピーを USB メモリに保存しておいてください。
+2. `AMDRadeonRDNA4-<version>.dmg` を開き、その中のパッケージを開きます。署名されていないため、初回は macOS に拒否されます。**システム設定 → プライバシーとセキュリティ**を開き、**このまま開く**をクリックしてください。ターミナルからの場合：`sudo installer -pkg AMDRadeonRDNA4-<version>.pkg -target /`。
+3. インストーラーは OpenCore が起動した EFI パーティションを見つけてマウントし、kext をコピーして `config.plist` の Lilu の後に追加し、ほかのグラフィックス kext を無効にし、`boot-args`、`NVRAM → Delete`、`ResizeAppleGpuBars` を設定します。以前の `config.plist` と kext は `EFI/rdna4-backups` に残ります。安全に行えない場合（Lilu がない、vault がある、OpenCore が 2 つのパーティションにある）は、理由を示して何も変更しません。
+4. 再起動します。
+
+### 手動でのインストール
+
 1. **Lilu 1.7.1 以降**を使用します。
 2. `AMDRadeonRDNA4.kext`（リリース版、または `Build/AMDRadeonRDNA4-<version>-RELEASE/`）を `EFI/OC/Kexts/` にコピーし、**Lilu の後に** `Kernel → Add` エントリーを追加します：
 
@@ -183,13 +192,7 @@ macOS の OpenGL 4.1 は Metal 上で動作します（`AppleMetalOpenGLRenderer
    - アドホック署名が受け入れられるよう **AMFI を緩めます**。次のいずれか：
      - `boot-args` に `amfi_get_out_of_my_way=0x1`（最も簡単で、メインのテスト環境もこれを使用）、または
      - [`AMFIPass.kext`](https://github.com/dortania/OpenCore-Legacy-Patcher/blob/main/payloads/Kexts/Acidanthera/AMFIPass-v1.4.1-RELEASE.zip) を `Kernel → Add` で Lilu の後に追加。こちらはシステムの他の部分では AMFI のライブラリ検証を有効のまま残します。kext のビルドが認識しているより新しい macOS では（Tahoe では v1.4.1 でこれが必要）、`boot-args` に `-amfipassbeta` を追加します。
-6. kext と**同じリリース**の `AMDRadeonRDNA4-<version>.pkg` からユーザー空間ドライバー（Metal、OpenGL、Vulkan）をインストールし、再起動します：
-
-   ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
-   ```
-
-   ダブルクリックでもインストールできます。パッケージは署名されていないため、初回は Finder に拒否されます。Control キーを押しながらクリックして **開く**を選んでください。インストールされる内容は「[Metal、OpenGL、Vulkan](#metalopenglvulkan)」を参照してください。
+6. kext と**同じリリース**の `AMDRadeonRDNA4-<version>.pkg` から、**カスタマイズ**で **Kernel extension** のチェックを外してユーザー空間ドライバー（Metal、OpenGL、Vulkan）をインストールし、再起動します。インストールされる内容は「[Metal、OpenGL、Vulkan](#metalopenglvulkan)」を参照してください。
 
 テスト中は、正常に動作する EFI のコピーを USB メモリに保存しておいてください。`rdna4-off=1` でこのプラグインを、`-liluoff` ですべての Lilu プラグインを無効にでき、その場合 macOS は標準のフレームバッファで動作します。
 
@@ -210,22 +213,22 @@ macOS の OpenGL 4.1 は Metal 上で動作します（`AppleMetalOpenGLRenderer
 | USB | ポートマップ（Tahoe では USBToolBox 1.2.0 以降） | ないとキーボードとマウスがまったく使えないことがある |
 | システムスリープ | USB でマシンが復帰しない場合：USBWakeFixup と、使用中のボードの GPE 用の `SSDT-USBW` | 一部のボードは誰も処理しない GPE 経由で USB を復帰させる（メインのテスト環境では GPE 8） |
 
-`tools/package/efi.sh`（ドライバーバンドルの `Contents/Resources` にも同梱）は、この表のうち kext、boot-args、`NVRAM → Delete`、`ResizeAppleGpuBars` の部分をマウントした EFI に適用し、バックアップを残します。SIP と Secure Boot は変更せずに状態を報告するだけです。サンプルの設定ファイルではテスト済みですが、実際の EFI ではまだ試していないので、USB のコピーは手元に残しておいてください。まずは `--dry-run` で試してください：
+`tools/package/efi.sh`（ドライバーバンドルの `Contents/Resources` にも同梱）は、インストーラーが実行するスクリプトです。OpenCore が起動した EFI パーティションを見つけてマウントし、この表のうち kext、boot-args、`NVRAM → Delete`、`ResizeAppleGpuBars` の部分を適用して、バックアップを残します。`--efi /Volumes/EFI` を付けると、代わりにマウント済みの EFI を指定できます。SIP と Secure Boot は変更せずに状態を報告するだけです。それでも USB のコピーは手元に残し、まずは `--dry-run` で試してください：
 
 ```bash
-sh tools/package/efi.sh install --efi /Volumes/EFI --kext AMDRadeonRDNA4.kext --dry-run
+sudo sh tools/package/efi.sh install --kext AMDRadeonRDNA4.kext --dry-run
 ```
 
 設定を変更せずにチェックする：
 
 ```bash
-sh tools/package/efi.sh check --efi /Volumes/EFI
+sudo sh tools/package/efi.sh check
 ```
 
 前回のインストール前の `config.plist` と kext に戻す：
 
 ```bash
-sh tools/package/efi.sh remove --efi /Volumes/EFI
+sudo sh tools/package/efi.sh remove
 ```
 
 ### 0.3.3 からのアップデート
@@ -245,11 +248,12 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 
 | 項目 | 内容 |
 |--------|------|
+| Kernel extension（kext） | EFI パーティション上の kext とその設定。EFI を手動で行う場合はチェックを外す |
 | Metal ドライバー（必須） | 下記のドライバーバンドル。LaunchDaemon の `org.rdna4.air2amdgpu`（WindowServer 用シェーダートランスレーター、ログは `/var/log/rdna4-air2amdgpu.log`）と `org.rdna4.iop`（起動ごとに CoreDisplay を設定、ログは `/var/log/rdna4-iop.log`）。`/usr/local/bin/rdna4-run` |
 | ブートログ | LaunchDaemon `org.rdna4.logd`：起動ごとのカーネルログを `/var/log/rdna4` に保存 |
 | Vulkan (RADV) | Khronos の Vulkan ローダーが探す `/usr/local/share/vulkan/icd.d` に RADV のマニフェスト |
 
-0.3 のコンポーネント別スクリプトがインストールしたものを置き換えます。削除するには：`sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh`（kext は EFI に残ります）。
+0.3 のコンポーネント別スクリプトがインストールしたものを置き換えます。削除するには：`sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh`（先に EFI 上の kext を無効にします）。
 
 ユーザー空間ドライバーは `AMDRadeonRDNA4MTLDriver.bundle` という 1 つのバンドルで、Metal がサードパーティードライバーを読み込む唯一の場所である `/Library/GPUBundles` にインストールされます：
 
@@ -377,7 +381,7 @@ make PVGPU=1                    # Metal パス：デフォルトはドライバ�
 make PVGPU=1 metal-helper       # そのためのシェーダートランスレーター
 make mesa && make vkcube        # RADV と Khronos の vkcube
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle：librdna4、RADV、ヘルパーを含む Metal ドライバー
-make package                    # AMDRadeonRDNA4-<version>.pkg：バンドルとそのデーモンをまとめたインストーラー
+make package                    # AMDRadeonRDNA4-<version>.pkg と .dmg：kext、バンドル、そのデーモンをまとめたインストーラー
 make package GADGET=0           # 同上、ただし Xcode が必要なメニューバーアプリを除く
 make CONFIG=DEBUG               # 最適化なし、DEBUG を定義
 make test                       # ホスト側テスト：パーサー、EDID フィクスチャ、ディスプレイエンジンの計画を Linux のものと比較

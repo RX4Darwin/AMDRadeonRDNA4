@@ -164,6 +164,15 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 
 ## التثبيت
 
+بدءاً من 0.6.0 يتولى المثبّت كل شيء، بما في ذلك قسم EFI:
+
+1. فعّل **Lilu 1.7.1 أو أحدث** في `Kernel → Add`، واضبط `csr-active-config` و`SecureBootModel` والـBIOS كما في [إعدادات OpenCore](#إعدادات-opencore): يحذّر المثبّت بشأن الأولين ولا يغيّر أياً منهما. احتفظ بنسخة سليمة معروفة من قسم EFI على ذاكرة USB.
+2. افتح `AMDRadeonRDNA4-<version>.dmg` ثم الحزمة التي بداخله. الحزمة غير موقّعة، لذا يرفضها macOS في المرة الأولى: انتقل إلى **إعدادات النظام → الخصوصية والأمن** وانقر على **فتح على أي حال**. أو في الطرفية: `sudo installer -pkg AMDRadeonRDNA4-<version>.pkg -target /`.
+3. يعثر المثبّت على قسم EFI الذي أقلع منه OpenCore ويركّبه، وينسخ الـkext إليه، ويضيفه إلى `config.plist` بعد Lilu، ويعطّل امتدادات الرسوميات الأخرى، ويضبط `boot-args` و`NVRAM → Delete` و`ResizeAppleGpuBars`. ويبقى `config.plist` والـkext القديمان في `EFI/rdna4-backups`. وإذا تعذّر ذلك بأمان (لا يوجد Lilu، أو EFI محمي بـvault، أو OpenCore على قسمين) يذكر السبب ولا يغيّر شيئاً.
+4. أعد التشغيل.
+
+### يدوياً
+
 1. استخدم **Lilu 1.7.1 أو أحدث**.
 2. انسخ `AMDRadeonRDNA4.kext` (من إصدار منشور، أو من `Build/AMDRadeonRDNA4-<version>-RELEASE/`) إلى `EFI/OC/Kexts/` وأضف مدخلاً في `Kernel → Add` **بعد Lilu**:
 
@@ -183,13 +192,7 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
    - **تخفيف AMFI** لقبول التواقيع المخصصة، بأحد الخيارين:
      - إضافة `amfi_get_out_of_my_way=0x1` إلى `boot-args` (الأبسط، وهو ما يستخدمه نظام الاختبار الرئيسي)، أو
      - الامتداد [`AMFIPass.kext`](https://github.com/dortania/OpenCore-Legacy-Patcher/blob/main/payloads/Kexts/Acidanthera/AMFIPass-v1.4.1-RELEASE.zip) في `Kernel → Add` بعد Lilu — يُبقي التحقق من المكتبات (library validation) في AMFI مفعّلاً لبقية النظام. على إصدار macOS أحدث مما يعرفه بناء الـkext (يحتاج Tahoe ذلك مع v1.4.1)، أضف `-amfipassbeta` إلى `boot-args`.
-6. ثبّت برنامج التشغيل في مساحة المستخدم (Metal وOpenGL وVulkan) من `AMDRadeonRDNA4-<version>.pkg` من **الإصدار نفسه** الذي أُخذ منه الـkext، ثم أعد التشغيل:
-
-   ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
-   ```
-
-   أو انقر عليها نقراً مزدوجاً؛ الحزمة غير موقّعة، لذا يرفضها Finder في المرة الأولى: انقر عليها مع الضغط على مفتاح Control واختر **فتح**. ما تثبّته: [دعم Metal وOpenGL وVulkan](#دعم-metal-وopengl-وvulkan).
+6. ثبّت برنامج التشغيل في مساحة المستخدم (Metal وOpenGL وVulkan) من `AMDRadeonRDNA4-<version>.pkg` من **الإصدار نفسه** الذي أُخذ منه الـkext، مع إلغاء تحديد **Kernel extension** في لوحة **تخصيص**، ثم أعد التشغيل. ما تثبّته: [دعم Metal وOpenGL وVulkan](#دعم-metal-وopengl-وvulkan).
 
 احتفظ بنسخة سليمة معروفة من قسم EFI على ذاكرة USB أثناء الاختبار. يعطّل `rdna4-off=1` الإضافة، ويعطّل `-liluoff` كل إضافات Lilu؛ فيعمل macOS حينئذ بمخزن الإطارات (framebuffer) الافتراضي.
 
@@ -210,22 +213,22 @@ Radeon RX 9060 | Radeon RX 9060 XT | Radeon RX 9070 | Radeon RX 9070 XT | Radeon
 | USB | خريطة منافذ (port map) (على Tahoe: USBToolBox 1.2.0 أو أحدث) | بدونها قد لا تعمل لوحة المفاتيح والفأرة إطلاقاً |
 | سكون النظام | إذا لم يوقظ USB الجهاز: USBWakeFixup و`SSDT-USBW` لحدث GPE الخاص بلوحتك الأم | بعض اللوحات توقظ USB عبر GPE لا يستحوذ عليه شيء (GPE 8 على نظام الاختبار الرئيسي) |
 
-يطبّق `tools/package/efi.sh` (الموجود أيضاً في `Contents/Resources` داخل حزمة برنامج التشغيل) أجزاء هذا الجدول الخاصة بالـkext ومعاملات الإقلاع و`NVRAM → Delete` و`ResizeAppleGpuBars` على قسم EFI مركَّب، ويحتفظ بنسخة احتياطية. ويبلّغ عن حالة SIP وSecure Boot دون تغييرهما. اختُبر على ملفات إعداد نموذجية، لا على قسم EFI حقيقي بعد، لذا احتفظ بنسخة USB. جرّبه أولاً مع `--dry-run`:
+`tools/package/efi.sh` (الموجود أيضاً في `Contents/Resources` داخل حزمة برنامج التشغيل) هو ما يشغّله المثبّت. يعثر على قسم EFI الذي أقلع منه OpenCore ويركّبه، ويطبّق عليه أجزاء هذا الجدول الخاصة بالـkext ومعاملات الإقلاع و`NVRAM → Delete` و`ResizeAppleGpuBars`، ويحتفظ بنسخة احتياطية؛ ويحدّد `--efi /Volumes/EFI` قسماً مركَّباً بدلاً من ذلك. ويبلّغ عن حالة SIP وSecure Boot دون تغييرهما. احتفظ بنسخة USB مع ذلك، وجرّبه أولاً مع `--dry-run`:
 
 ```bash
-sh tools/package/efi.sh install --efi /Volumes/EFI --kext AMDRadeonRDNA4.kext --dry-run
+sudo sh tools/package/efi.sh install --kext AMDRadeonRDNA4.kext --dry-run
 ```
 
 افحص ملف إعداد دون تغييره:
 
 ```bash
-sh tools/package/efi.sh check --efi /Volumes/EFI
+sudo sh tools/package/efi.sh check
 ```
 
 ارجع إلى `config.plist` والـkext من قبل آخر تثبيت:
 
 ```bash
-sh tools/package/efi.sh remove --efi /Volumes/EFI
+sudo sh tools/package/efi.sh remove
 ```
 
 ### التحديث من 0.3.3
@@ -245,11 +248,12 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 
 | الخيار | المحتوى |
 |--------|------|
+| الـkext ‏(Kernel extension) | الـkext وإعداداته على قسم EFI؛ ألغِ تحديده لتتولى قسم EFI يدوياً |
 | برنامج تشغيل Metal (مطلوب) | حزمة برنامج التشغيل أدناه؛ وخدمتا LaunchDaemon هما `org.rdna4.air2amdgpu` (مترجم المظللات لـ WindowServer، السجل `/var/log/rdna4-air2amdgpu.log`) و`org.rdna4.iop` (يُعدّ CoreDisplay لكل إقلاع، السجل `/var/log/rdna4-iop.log`)؛ و`/usr/local/bin/rdna4-run` |
 | سجلات الإقلاع | خدمة LaunchDaemon باسم `org.rdna4.logd`: سجل النواة لكل إقلاع في `/var/log/rdna4` |
 | Vulkan (RADV) | ملف تعريف RADV في `/usr/local/share/vulkan/icd.d`، حيث يبحث محمّل Vulkan من Khronos |
 
-وهي تحل محل ما كانت نصوص 0.3 لكل مكوّن تثبّته. لإزالتها: `sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh` (يبقى الـkext على قسم EFI).
+وهي تحل محل ما كانت نصوص 0.3 لكل مكوّن تثبّته. لإزالتها: `sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh` (يعطّل الـkext على قسم EFI أولاً).
 
 برنامج التشغيل في مساحة المستخدم حزمة واحدة، `AMDRadeonRDNA4MTLDriver.bundle`، مثبّتة في `/Library/GPUBundles`، وهو المكان الوحيد الذي يحمّل منه Metal برنامج تشغيل من طرف ثالث:
 
@@ -377,7 +381,7 @@ make PVGPU=1                    # مسار Metal: برنامج تشغيل Metal 
 make PVGPU=1 metal-helper       # مترجم المظللات له
 make mesa && make vkcube        # RADV وvkcube من Khronos
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle: برنامج تشغيل Metal مع librdna4 وRADV والبرامج المساعدة
-make package                    # AMDRadeonRDNA4-<version>.pkg: الحزمة وخدماتها في مثبّت واحد
+make package                    # AMDRadeonRDNA4-<version>.pkg و.dmg: الـkext والحزمة وخدماتها في مثبّت واحد
 make package GADGET=0           # الشيء نفسه دون تطبيق شريط القوائم، الذي يحتاج إلى Xcode
 make CONFIG=DEBUG               # دون تحسين، مع تعريف DEBUG
 make test                       # اختبارات على المضيف: المحللات، وملفات EDID للاختبار، وخطط محركات العرض مقارنة بخطط Linux

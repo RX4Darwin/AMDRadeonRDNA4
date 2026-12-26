@@ -1,25 +1,89 @@
 #!/bin/sh
-# AMDRadeonRDNA4 in an OpenCore EFI, with a way back. It needs a mounted EFI and never mounts one.
+# AMDRadeonRDNA4 in an OpenCore EFI, with a way back. The package's installer runs it (package.sh, component kext).
 #
-#   sh efi.sh check   --efi /Volumes/EFI                what is set and what is wrong; changes nothing
-#   sh efi.sh install --efi /Volumes/EFI --kext AMDRadeonRDNA4.kext [--pkg AMDRadeonRDNA4-x.y.z.pkg] [--dry-run]
-#   sh efi.sh remove  --efi /Volumes/EFI                back to the config.plist and kext from before the last install
+#   sudo sh efi.sh find                                  the partition with the running OpenCore's EFI; changes nothing
+#   sudo sh efi.sh check                                 what is set and what is wrong; changes nothing
+#   sudo sh efi.sh install --kext AMDRadeonRDNA4.kext [--pkg AMDRadeonRDNA4-x.y.z.pkg] [--dry-run]
+#   sudo sh efi.sh remove                                back to the config.plist and kext from before the last install
+#   sudo sh efi.sh off                                   turns the kext's entry off and leaves the rest (uninstall.sh)
+#
+# --efi /Volumes/EFI names a mounted EFI, which needs no root. Without it the EFI is found (find_efi below), mounted if it is not, and
+# unmounted again at the end.
 #
 # install keeps the old config.plist (and kext) in EFI/rdna4-backups/efi-<time>/, adds the kext after Lilu, turns off the kexts
-# that claim the card, removes old rdna4-* and WhateverGreen boot-args (rdna4-trace stays), adds amfi_get_out_of_my_way=0x1 unless
+# that claim the card, removes the boot-args 0.3 needed (README, Updating from 0.3.3), rdna4-off and WhateverGreen's, adds amfi_get_out_of_my_way=0x1 unless
 # AMFIPass is on, lists boot-args under NVRAM -> Delete so that OpenCore applies them, and sets ResizeAppleGpuBars to 10 unless it
 # is 0 to 10, or -1 on macOS 26.5 and 26.6, where the kext lifts the PCI driver's 1 GiB BAR cap (elsewhere macOS gives a larger VRAM BAR
 # no address: Resizable BAR on would leave it without a desktop). SIP is reported, never changed.
-# --pkg needs root. --dry-run prints the result and writes nothing.
+# An install that would change nothing writes nothing, so the backup stays the one from before the driver's last change. --pkg installs
+# the package too, without its own kext component, and needs root. --dry-run prints the result and writes nothing.
 set -eu
 set -f   # (boot-args are split on spaces, never expanded)
 
 GUID=7C436110-AB2A-4BBB-A880-FE41995C9F82
+OPENCORE=4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102   # (OpenCore's own NVRAM variables)
 KEXT_NAME=AMDRadeonRDNA4.kext
 OTHERS="WhateverGreen.kext NootRX.kext RDNA4FB.kext Navi48Bringup.kext"
 
 die() { echo "efi.sh: $*" >&2; exit 1; }
 pb() { /usr/libexec/PlistBuddy -c "$2" "$1" 2> /dev/null; }
+
+OWN= WORK= CHOICES=   # what cleanup undoes: the partition mounted here, the temporary files
+cleanup() {
+	[ -z "$WORK$CHOICES" ] || rm -f "$WORK" "$CHOICES"
+	WORK= CHOICES=
+	[ -n "$OWN" ] || return 0
+	diskutil unmount "$OWN" > /dev/null 2>&1 || diskutil unmount force "$OWN" > /dev/null 2>&1 || echo "efi.sh: $OWN is still mounted at $MNT" >&2
+	rmdir "$MNT" 2> /dev/null || true
+	OWN=
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+
+disk_info() { diskutil info -plist "$1" 2> /dev/null | plutil -extract "$2" raw -o - - 2> /dev/null; }
+# Mounts partition $1 (unless it is mounted; $2: readOnly, to look only) and sets EFI to where it is.
+mount_efi() {
+	EFI=$(disk_info "$1" MountPoint) || EFI=
+	[ -z "$EFI" ] || return 0
+	MNT=$(mktemp -d /tmp/rdna4-efi.XXXXXX)
+	# shellcheck disable=SC2086
+	if diskutil mount ${2:-} -mountPoint "$MNT" "$1" > /dev/null 2>&1; then OWN=$1 EFI=$MNT; return 0; fi
+	rmdir "$MNT"
+	return 1
+}
+# The FAT partitions: an OpenCore EFI is on one, whatever its partition type says (Microsoft Basic Data on some dual-boot disks).
+# RDNA4_EFI_DISKS stands in for the machine's (tests).
+fat_disks() {
+	for d in ${RDNA4_EFI_DISKS-$(diskutil list | awk '$NF ~ /^disk[0-9]+s[0-9]+$/ { print $NF }')}; do
+		[ "$(disk_info "$d" FilesystemType)" != msdos ] || echo "$d"
+	done
+}
+# The partition with the running OpenCore: its boot-path in NVRAM names it ("...HD(1,GPT,<partition's UUID>,...)", there when
+# Misc -> Security -> ExposeSensitiveData has bit 0x1); without that, the only FAT partition with an EFI/OC/config.plist. Two or more
+# of them: refused, since the wrong one would be changed for nothing. RDNA4_EFI_BOOT_PATH stands in for NVRAM's (tests).
+find_efi() {
+	u=$(printf '%s' "${RDNA4_EFI_BOOT_PATH-$(nvram "$OPENCORE:boot-path" 2> /dev/null)}" | sed -n 's/.*GPT,\([0-9A-Fa-f-]\{36\}\).*/\1/p')
+	if [ -n "$u" ] && DISK=$(disk_info "$u" DeviceNode); then DISK=${DISK#/dev/}; return 0; fi
+	DISK= many= unread=
+	for d in $(fat_disks); do
+		if mount_efi "$d" readOnly; then
+			if [ -f "$EFI/EFI/OC/config.plist" ]; then many="$many $d"; fi
+		else
+			unread="$unread $d"
+		fi
+		cleanup
+	done
+	EFI=
+	# shellcheck disable=SC2086
+	set -- $many
+	[ -z "$unread" ] || [ $# -eq 1 ] || die "could not mount$unread to look for OpenCore: run this with sudo"
+	[ $# -ne 0 ] || die "no OpenCore found: no FAT partition here has an EFI/OC/config.plist"
+	[ $# -eq 1 ] || die "OpenCore is on more than one partition ($*) and NVRAM does not say which one booted.
+  Mount the one you start from and name it: --efi /Volumes/EFI. Or set Misc -> Security -> ExposeSensitiveData to 7 in its config.plist,
+  restart, and run this again."
+	DISK=$1
+}
+
 # The running macOS, and whether the kext lifts its PCI driver's 1 GiB BAR cap (src/kext/common/pcibar.cpp finds it in 26.5 and 26.6), so that
 # ResizeAppleGpuBars -1 gives the full VRAM BAR. RDNA4_EFI_MACOS stands in for the running version (tests).
 macos() { echo "${RDNA4_EFI_MACOS:-$(sw_vers -productVersion 2> /dev/null)}"; }
@@ -82,6 +146,9 @@ check_config() {
 		if enabled "$1" "$k"; then bad "$k is enabled and claims the card"; fi
 	done
 
+	if [ -e "$3/../vault.plist" ]; then bad "the EFI is vaulted (EFI/OC/vault.plist): OpenCore will not start from it once a file changed.
+        Install the kext by hand and sign the vault again"; fi
+
 	if in_delete "$1" boot-args; then ok "boot-args is under NVRAM -> Delete: OpenCore applies it"
 	else bad "boot-args is not under NVRAM -> Delete: OpenCore keeps the old value (\"ignored, exists\")"; fi
 
@@ -143,8 +210,9 @@ edit_config() {
 	new= dropped=
 	for a in $old; do
 		case $a in
-		rdna4-trace=*) new="$new $a" ;;
-		rdna4-*|agdpmod=*|shikigva=*|-wegnoegpu) dropped="$dropped $a" ;;
+		rdna4-pvgpu=*|rdna4-pvgpu-*=*|rdna4-pvfast=*|rdna4-pvgl=*|rdna4-compute=*|rdna4-gfx=*|rdna4-vm=*|rdna4-vmshared=*|rdna4-accel=*|\
+		rdna4-nativews=*|rdna4-dmubload=*|rdna4-dcninit=*|rdna4-head2dp=*|rdna4-syssleep=*|rdna4-off=*|\
+		agdpmod=*|shikigva=*|-wegnoegpu) dropped="$dropped $a" ;;
 		*) new="$new $a" ;;
 		esac
 	done
@@ -179,14 +247,19 @@ do_install() {
 		[ -f "$PKG" ] || die "no package at $PKG"
 		[ "$(id -u)" -eq 0 ] || [ "$DRY" = 1 ] || die "--pkg needs root: run with sudo"
 	fi
-	work=$(mktemp "${TMPDIR:-/tmp}/rdna4-config.XXXXXX")
-	trap 'rm -f "$work"' EXIT
+	WORK=$(mktemp "${TMPDIR:-/tmp}/rdna4-config.XXXXXX")
+	work=$WORK
 	cp "$CFG" "$work"
 	echo "Changes:"
 	edit_config "$work"
 	echo "Result:"
 	check_config "$work" "$KEXT" "$KEXTS"
 	[ "$FAILS" -eq 0 ] || die "$FAILS problem(s) above: nothing was written"
+	if cmp -s "$work" "$CFG" && diff -rq "$KEXT" "$KEXTS/$KEXT_NAME" > /dev/null 2>&1; then
+		echo "This kext and its settings are already there: nothing was written."
+		install_pkg
+		return 0
+	fi
 	need_space $(($(kb "$CFG") * 2 + $(kb "$KEXT"))) "the install"   # (config.plist's backup and its new copy, the kext)
 	if [ "$DRY" = 1 ]; then echo "Dry run: nothing was written."; return 0; fi
 
@@ -204,8 +277,20 @@ nothing was changed (config.plist's backup is in $back)"; }
 	cp "$work" "$CFG.new"
 	mv "$CFG.new" "$CFG"
 	echo "${back##*/}" > "$EFI/rdna4-backups/latest"
-	echo "Installed. The way back: sh efi.sh remove --efi $EFI (backup in $back)"
-	if [ -n "$PKG" ]; then installer -pkg "$PKG" -target /; fi
+	echo "Installed. The way back: efi.sh remove (backup in ${back#"$EFI"/} on the EFI)"
+	install_pkg
+}
+
+# The package, without its kext component: the kext is on the EFI that was asked for, which need not be the one that booted
+install_pkg() {
+	[ -n "$PKG" ] && [ "$DRY" = 0 ] || return 0
+	CHOICES=$(mktemp "${TMPDIR:-/tmp}/rdna4-choices.XXXXXX")
+	plutil -create xml1 "$CHOICES"
+	pb "$CHOICES" "Clear array"
+	pb "$CHOICES" "Add :0:choiceIdentifier string kext"
+	pb "$CHOICES" "Add :0:choiceAttribute string selected"
+	pb "$CHOICES" "Add :0:attributeSetting integer 0"
+	installer -pkg "$PKG" -applyChoiceChangesXML "$CHOICES" -target /
 }
 
 do_remove() {
@@ -223,10 +308,24 @@ do_remove() {
 	if [ -e "$back/$KEXT_NAME" ]; then mv "$back/$KEXT_NAME" "$KEXTS/$KEXT_NAME"; fi
 	mv "$CFG.new" "$CFG"
 	mv "$latest" "$latest.used"
-	echo "Back to the config.plist from before the install ($back)."
+	echo "Back to the config.plist from before the install (${back#"$EFI"/} on the EFI)."
 }
 
-[ $# -ge 1 ] || die "usage: efi.sh check|install|remove --efi <mounted EFI> [--kext <kext>] [--pkg <pkg>] [--dry-run]"
+do_off() {
+	if ! enabled "$CFG" "$KEXT_NAME"; then echo "$KEXT_NAME is not on in this config.plist: nothing was written."; return 0; fi
+	need_space $(($(kb "$CFG") * 2)) "this"
+	back=$EFI/rdna4-backups/off-$(date -u +%Y%m%d-%H%M%S)
+	[ ! -e "$back" ] || die "$back already exists"
+	mkdir -p "$back"
+	cp "$CFG" "$back/config.plist"
+	cp "$CFG" "$CFG.new"
+	pb "$CFG.new" "Set :Kernel:Add:$(entry "$CFG" "$KEXT_NAME"):Enabled false" && plutil -lint -s "$CFG.new" > /dev/null || {
+		rm -f "$CFG.new"; die "could not turn $KEXT_NAME off: nothing was changed"; }
+	mv "$CFG.new" "$CFG"
+	echo "$KEXT_NAME is off (config.plist from before: ${back#"$EFI"/} on the EFI)."
+}
+
+[ $# -ge 1 ] || die "usage: efi.sh find|check|install|remove|off [--efi <mounted EFI>] [--kext <kext>] [--pkg <pkg>] [--dry-run]"
 CMD=$1; shift
 EFI= KEXT= PKG= DRY=0
 while [ $# -gt 0 ]; do
@@ -238,7 +337,13 @@ while [ $# -gt 0 ]; do
 	*) die "unknown argument $1" ;;
 	esac
 done
-[ -n "$EFI" ] || die "--efi <mounted EFI> is required"
+case $CMD in find|check|install|remove|off) ;; *) die "unknown command $CMD" ;; esac
+if [ -z "$EFI" ]; then
+	find_efi
+	if [ "$CMD" = find ]; then echo "$DISK"; exit 0; fi
+	mount_efi "$DISK" || die "could not mount the EFI ($DISK): run this with sudo"
+	echo "EFI: $DISK"
+fi
 CFG=$EFI/EFI/OC/config.plist
 KEXTS=$EFI/EFI/OC/Kexts
 [ -f "$CFG" ] || die "no config.plist at $CFG"
@@ -250,5 +355,5 @@ check)
 	;;
 install) do_install ;;
 remove) do_remove ;;
-*) die "unknown command $CMD" ;;
+off) do_off ;;
 esac

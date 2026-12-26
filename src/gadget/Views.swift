@@ -124,7 +124,7 @@ struct GadgetView: View {
         .confirmationDialog("Remove AMDRadeonRDNA4?", isPresented: $confirmUninstall) {
             Button("Remove and keep the EFI backup", role: .destructive) { model.uninstall() }
         } message: {
-            Text("The Metal driver, its helpers and the kext are removed, and config.plist goes back to what it was before the last install. The displays run without acceleration after the restart.")
+            Text("The Metal driver and its helpers are removed, and the kext is turned off in the EFI's config.plist. The displays run without acceleration after the restart.")
         }
     }
 

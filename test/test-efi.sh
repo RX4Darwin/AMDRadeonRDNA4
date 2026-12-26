@@ -3,7 +3,8 @@
 set -eu
 EFISH=$(cd "$(dirname "$0")/.." && pwd)/tools/package/efi.sh
 T=$(mktemp -d "${TMPDIR:-/tmp}/rdna4-efi-test.XXXXXX")
-trap 'rm -rf "$T"' EXIT
+DISKS=
+trap 'for d in $DISKS; do hdiutil detach -force -quiet "/dev/${d%s*}"; done; rm -rf "$T"' EXIT
 GUID=7C436110-AB2A-4BBB-A880-FE41995C9F82
 PB=/usr/libexec/PlistBuddy
 n=0
@@ -24,7 +25,7 @@ make_efi() {   # dir
 	mkdir -p "$1/EFI/OC/Kexts"
 	c=$1/EFI/OC/config.plist
 	"$PB" -c "Add :Kernel:Add array" -c "Add :NVRAM:Add:$GUID dict" -c "Add :NVRAM:Delete:$GUID array" \
-	      -c "Add :NVRAM:Add:$GUID:boot-args string -v keepsyms=1 rdna4-compute=3 rdna4-trace=1 agdpmod=pikera" \
+	      -c "Add :NVRAM:Add:$GUID:boot-args string -v keepsyms=1 rdna4-compute=3 rdna4-trace=1 rdna4-hdcp=1 agdpmod=pikera" \
 	      -c "Add :NVRAM:Delete:$GUID: string csr-active-config" -c "Add :Misc:Security:SecureBootModel string Disabled" "$c" > /dev/null
 	plutil -insert "NVRAM.Add.$GUID.csr-active-config" -data AwAAAA== "$c"   # (PlistBuddy would store the text itself)
 	add_kext "$c" Lilu.kext true
@@ -60,7 +61,7 @@ sh "$EFISH" install --efi "$E" --kext "$T/new/AMDRadeonRDNA4.kext" > /dev/null
 [ "$(index "$C" AMDRadeonRDNA4.kext)" = 1 ] || fail "the kext is not right after Lilu"; pass
 [ "$(get "$C" "Kernel:Add:1:ExecutablePath")" = Contents/MacOS/AMDRadeonRDNA4 ] || fail "the entry's executable path"; pass
 [ "$(get "$C" "Kernel:Add:$(index "$C" WhateverGreen.kext):Enabled")" = false ] || fail "WhateverGreen is still on"; pass
-[ "$(get "$C" "NVRAM:Add:$GUID:boot-args")" = "-v keepsyms=1 rdna4-trace=1 amfi_get_out_of_my_way=0x1" ] || fail "boot-args: $(get "$C" "NVRAM:Add:$GUID:boot-args")"; pass
+[ "$(get "$C" "NVRAM:Add:$GUID:boot-args")" = "-v keepsyms=1 rdna4-trace=1 rdna4-hdcp=1 amfi_get_out_of_my_way=0x1" ] || fail "boot-args: $(get "$C" "NVRAM:Add:$GUID:boot-args")"; pass
 get "$C" "NVRAM:Delete:$GUID" | grep -q boot-args || fail "boot-args is not under NVRAM Delete"; pass
 [ "$(plutil -extract "NVRAM.Add.$GUID.csr-active-config" raw -o - "$C")" = "AwAAAA==" ] || fail "csr-active-config changed"; pass
 [ "$(get "$C" "Booter:Quirks:ResizeAppleGpuBars")" = 10 ] || fail "ResizeAppleGpuBars not set to 10"; pass
@@ -136,5 +137,79 @@ for r in 15.0:8:8 15.0:-1:10 26.6.2:-1:-1 26.6.2:13:10; do
 	RDNA4_EFI_MACOS=$v sh "$EFISH" install --efi "$E8" --kext "$T/new/AMDRadeonRDNA4.kext" > /dev/null
 	[ "$(get "$C8" "Booter:Quirks:ResizeAppleGpuBars")" = "${r#*:}" ] || fail "ResizeAppleGpuBars ${r%%:*} on macOS $v became $(get "$C8" "Booter:Quirks:ResizeAppleGpuBars")"; pass
 done
+
+# Installed again as it is: nothing written, so the way back stays the one from before the driver
+E9=$T/efi9; C9=$E9/EFI/OC/config.plist
+make_efi "$E9"
+cp "$C9" "$T/original9.plist"
+sh "$EFISH" install --efi "$E9" --kext "$T/new/AMDRadeonRDNA4.kext" > /dev/null
+sleep 1
+sh "$EFISH" install --efi "$E9" --kext "$T/new/AMDRadeonRDNA4.kext" | grep -q "already there" || fail "the same install was done twice"; pass
+sh "$EFISH" remove --efi "$E9" > /dev/null
+cmp -s "$C9" "$T/original9.plist" || fail "a repeated install lost the way back"; pass
+
+# A vaulted EFI is refused
+E10=$T/efi10
+make_efi "$E10"
+echo x > "$E10/EFI/OC/vault.plist"
+if sh "$EFISH" install --efi "$E10" --kext "$T/new/AMDRadeonRDNA4.kext" > /dev/null 2>&1; then fail "installed on a vaulted EFI"; fi
+[ ! -e "$E10/rdna4-backups" ] || fail "a vaulted EFI got written to"; pass
+
+# Finding the EFI, on real FAT partitions (disk images): by OpenCore's boot-path, else the only one with an OpenCore; two are refused.
+# Nothing stays mounted.
+image() {   # name; sets DEV
+	hdiutil create -quiet -size 24m -fs MS-DOS -volname "$1" -layout GPTSPUD "$T/$1.dmg"
+	DEV=$(hdiutil attach -nomount "$T/$1.dmg" | awk '/Microsoft Basic Data/ { sub("/dev/", "", $1); print $1 }')
+	[ -n "$DEV" ] || fail "no test disk"
+	DISKS="$DISKS $DEV"
+}
+fill() { mkdir -p "$T/m"; diskutil mount -mountPoint "$T/m" "$1" > /dev/null; make_efi "$T/m"; diskutil unmount "$1" > /dev/null; }   # an OpenCore on it
+unmounted() { for d in $DISKS; do [ -z "$(diskutil info -plist "$d" | plutil -extract MountPoint raw -o - -)" ] || fail "$d is still mounted"; done; }
+image ONE; one=$DEV
+image TWO; two=$DEV
+export RDNA4_EFI_DISKS="$one $two" RDNA4_EFI_BOOT_PATH=
+if sh "$EFISH" find > /dev/null 2>&1; then fail "found an OpenCore where there is none"; fi; pass
+fill "$two"
+[ "$(sh "$EFISH" find)" = "$two" ] || fail "the only OpenCore was not found"; pass
+fill "$one"
+if sh "$EFISH" install --kext "$T/new/AMDRadeonRDNA4.kext" > /dev/null 2> "$T/err"; then fail "one of two OpenCores was picked"; fi
+grep -q "more than one" "$T/err" || fail "two OpenCores: $(cat "$T/err")"; pass
+u=$(diskutil info -plist "$one" | plutil -extract DiskUUID raw -o - -)
+export RDNA4_EFI_BOOT_PATH="PciRoot(0x0)/Pci(0x2,0x1)/NVMe(0x1,06-D8)/HD(1,GPT,$u,0x28,0x64000)/EFI\\OC\\OpenCore.efi%00"
+[ "$(sh "$EFISH" find)" = "$one" ] || fail "boot-path's partition was not taken"; pass
+sh "$EFISH" install --kext "$T/new/AMDRadeonRDNA4.kext" > /dev/null || fail "the install on a found EFI"
+unmounted; pass
+sh "$EFISH" check > /dev/null || fail "the found EFI's config does not check"; pass
+sh "$EFISH" remove > /dev/null || fail "remove on a found EFI"
+if sh "$EFISH" check > /dev/null; then fail "remove left the kext on"; fi
+unmounted; pass
+
+# off: the entry off, everything else as it was; again: nothing to do
+sh "$EFISH" install --kext "$T/new/AMDRadeonRDNA4.kext" > /dev/null
+sh "$EFISH" off > /dev/null || fail "off"
+sh "$EFISH" off | grep -q "nothing was written" || fail "off twice"
+diskutil mount readOnly -mountPoint "$T/m" "$one" > /dev/null
+c=$T/m/EFI/OC/config.plist
+[ "$(get "$c" "Kernel:Add:1:BundlePath"):$(get "$c" "Kernel:Add:1:Enabled")" = AMDRadeonRDNA4.kext:false ] || fail "off left the kext on"
+[ "$(get "$c" "Kernel:Add:0:Enabled")" = true ] || fail "off turned Lilu off"
+diskutil unmount "$one" > /dev/null
+unmounted; pass
+
+# The package's preinstall and postinstall, as package.sh puts them together: the first writes nothing, the second installs; on an EFI that
+# cannot take the kext the first one fails
+P=$T/scripts
+mkdir "$P"
+cp "$(dirname "$EFISH")/kext-scripts.sh" "$P/preinstall"
+cp "$(dirname "$EFISH")/kext-scripts.sh" "$P/postinstall"
+cp "$EFISH" "$P/"
+cp -R "$T/newer/AMDRadeonRDNA4.kext" "$P/"
+export COMMAND_LINE_INSTALL=1 RDNA4_EFI_LOG="$T/log"
+sh "$P/preinstall" > /dev/null || fail "the package's preinstall"
+if sh "$EFISH" check > /dev/null; then fail "the preinstall wrote something"; fi; pass
+sh "$P/postinstall" > /dev/null || fail "the package's postinstall"
+sh "$EFISH" check > /dev/null || fail "the package did not install the kext"
+grep -q "Installed" "$T/log" || fail "no log"; pass
+if RDNA4_EFI_BOOT_PATH= sh "$P/preinstall" > /dev/null; then fail "the preinstall passed with two OpenCores"; fi
+unmounted; pass
 
 echo "all $n EFI script tests passed"

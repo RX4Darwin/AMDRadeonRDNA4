@@ -342,6 +342,14 @@ otherwise). The newest version is on top. How versions and branches work is in `
   everything is. Nothing in the code changed: every object of the kext is the same as before the move but for version strings, and so are
   the bundle's programs but for their build time. Branches from before it: git follows the renames in a rebase or a merge; a new file of the
   kext goes into its directory and into `src/kext/kext.mk`.
+- **The installer does the EFI partition too, and comes on a disk image.** `AMDRadeonRDNA4-<version>.dmg` holds the package; it finds the
+  EFI partition OpenCore started from (the one its NVRAM variable names, else the only one with an OpenCore `config.plist`), mounts it,
+  puts the kext there after Lilu with its settings, and keeps the old `config.plist` and kext. It checks first, and where it cannot do
+  that safely (no Lilu, a vault, OpenCore on two partitions, a full EFI) it says why and changes nothing. **Kernel extension** can be
+  unticked under Customize. `efi.sh` finds the partition by itself now, has `find` and `off`, and removes only the boot-args 0.3
+  needed; `uninstall.sh` turns the kext off; RDNA4Gadget's updates and removal use the same scripts. `test/test-efi.sh` runs it on FAT disk
+  images. On the test system the check ran on the real EFI and the installation on a copy of it; Apple's Installer has not run the whole
+  package there yet.
 
 ## 0.5.11 (2026-12-24)
 
