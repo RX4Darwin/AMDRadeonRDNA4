@@ -114,6 +114,9 @@ otherwise). The newest version is on top. How versions and branches work is in `
   user ID. Structures take vertices in half, normalized and two-part formats, transforms and indirect instance descriptors, can be copied and
   compacted, and live on heaps. No motion or curves yet. `test/ray-query-probe.mm` compares 4096 rays a case
   with every primitive tested on the CPU: 0 of 229 cases wrong on an RX 9070 XT.
+  Rays with NaN, infinity, no direction or no length meet nothing, a ray does not meet a triangle at its very start or end, and very small
+  triangles are met, all as on Apple's GPUs (`test/ray-edges-probe.m`, 0 of 92 cases wrong). A query stepped before its first `reset` hung
+  the compute queue, and a compacted structure had no room for a refit.
 - **Intersection function tables, and function pointers in draws.** A ray's hits on boxes and on triangles that are not opaque are up to the
   functions a table has for them, with payloads, buffers and visible function tables of their own; from kernels, vertex and fragment
   functions, and with the tables in argument buffers. Visible function tables work in vertex and fragment functions too. The driver now says

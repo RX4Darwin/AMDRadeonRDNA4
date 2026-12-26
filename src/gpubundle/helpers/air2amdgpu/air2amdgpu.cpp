@@ -1691,7 +1691,9 @@ static Value *rayQueryCall(IRBuilder<> &b, CallInst *c, StringRef name) {
 	PointerType *priv = PointerType::get(ctx, 5);
 	if (function == "allocate") {
 		IRBuilder<> entry(&*c->getFunction()->getEntryBlock().begin());
-		return entry.CreateAddrSpaceCast(entry.CreateAlloca(ArrayType::get(i32, sizeof(RtQuery) / 4), 5), c->getType());
+		Value *made = entry.CreateAlloca(ArrayType::get(i32, sizeof(RtQuery) / 4), 5);
+		b.CreateStore(b.getInt32(1), b.CreateConstInBoundsGEP1_32(i32, made, offsetof(RtQuery, done) / 4));   // (next before a reset: none)
+		return entry.CreateAddrSpaceCast(made, c->getType());
 	}
 	if (!c->arg_size() || !c->getArgOperand(0)->getType()->isPointerTy())
 		return nullptr;

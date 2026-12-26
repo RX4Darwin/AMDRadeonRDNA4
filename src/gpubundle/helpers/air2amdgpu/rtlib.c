@@ -40,6 +40,15 @@ INLINE float greater(float a, float b) { return __builtin_fmaxf(a, b); }
 
 typedef struct { float ox, oy, oz, dx, dy, dz; } Ray;
 
+INLINE int finite(float f) { return (word(f) & 0x7fffffff) < 0x7f800000; }
+
+// Whether the ray can meet anything, as Apple's GPUs have it: all of it finite but for its end, with a direction and a length
+INLINE int isRay(Ray r, float tmin, float tmax)
+{
+	return finite(r.ox) && finite(r.oy) && finite(r.oz) && finite(r.dx) && finite(r.dy) && finite(r.dz) && (r.dx != 0 || r.dy != 0 || r.dz != 0) &&
+	       tmin >= 0 && tmin < tmax;
+}
+
 // Whether the ray meets the box within [tmin, tmax]. A division by 0 gives infinities, which the comparisons take as they should.
 INLINE int meets(Ray r, float ix, float iy, float iz, float4 lo, float4 hi, float tmin, float tmax)
 {
@@ -53,7 +62,8 @@ INLINE int meets(Ray r, float ix, float iy, float iz, float4 lo, float4 hi, floa
 
 typedef struct { float d, u, v, det; } Tri;
 
-// The ray's distance to a triangle and its barycentrics there (Moller-Trumbore with the edges ready); det 0: not met within [tmin, tmax].
+// The ray's distance to a triangle and its barycentrics there (Moller-Trumbore with the edges ready); det 0: not met between tmin and tmax
+// (at either of them is not between: a ray from a triangle does not meet it).
 INLINE Tri triangle(Ray r, float4 a0, float4 a1, float4 a2, float tmin, float tmax)
 {
 	const Tri none = { 0, 0, 0, 0 };
@@ -61,19 +71,19 @@ INLINE Tri triangle(Ray r, float4 a0, float4 a1, float4 a2, float tmin, float tm
 	const float e2x = a1.z, e2y = a1.w, e2z = a2.x;
 	const float px = r.dy * e2z - r.dz * e2y, py = r.dz * e2x - r.dx * e2z, pz = r.dx * e2y - r.dy * e2x;
 	const float det = e1x * px + e1y * py + e1z * pz;
-	if (det > -1e-12f && det < 1e-12f)
+	if (det == 0)   // (nearly 0, a small triangle or a short direction: what is not a number below is not a hit)
 		return none;
 	const float inv = 1.0f / det;
 	const float sx = r.ox - a0.x, sy = r.oy - a0.y, sz = r.oz - a0.z;
 	const float u = (sx * px + sy * py + sz * pz) * inv;
-	if (u < 0 || u > 1)
+	if (!(u >= 0 && u <= 1))
 		return none;
 	const float qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x;
 	const float v = (r.dx * qx + r.dy * qy + r.dz * qz) * inv;
-	if (v < 0 || u + v > 1)
+	if (!(v >= 0 && u + v <= 1))
 		return none;
 	const float d = (e2x * qx + e2y * qy + e2z * qz) * inv;
-	if (d < tmin || d > tmax)
+	if (!(d > tmin && d < tmax))
 		return none;
 	return (Tri) { d, u, v, det };
 }
@@ -166,6 +176,8 @@ INLINE unsigned long recordOf(guint *rec) { return ((unsigned long)rec[13] << 32
 float16 rdna4_rt_intersect(float ox, float oy, float oz, float dx, float dy, float dz, float tmin, float tmax, guint *as, unsigned how, unsigned mask)
 {
 	const Ray ray = { ox, oy, oz, dx, dy, dz };
+	if (!isRay(ray, tmin, tmax))
+		return (float16) { 0 };
 	how = (how & ~(3u << kRtForcedShift)) | 1u << kRtForcedShift;
 	if (!as || as[0] != 0x32534152u)   // 'RAS2'
 		return primitive(ray, tmin, tmax, as, how, 0);
@@ -207,7 +219,7 @@ void rdna4_rq_reset(Query *q, float ox, float oy, float oz, float dx, float dy, 
 	q->as = (unsigned long)as;
 	q->blas = 0;
 	q->next = q->options = q->node = q->at = q->end = 0;
-	q->done = 0;
+	q->done = !isRay((Ray) { ox, oy, oz, dx, dy, dz }, tmin, tmax);
 }
 
 // The next instance's structure to walk, the ray in its space (a primitive structure asked directly is the only one); 0: none left
