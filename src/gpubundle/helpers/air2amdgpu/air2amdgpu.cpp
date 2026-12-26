@@ -23,6 +23,7 @@
 // read-modify-writes, textures and samplers (2D: read, write, sample at level 0), and the math and integer functions of legalize() below.
 // Anything else is reported and refused.
 #include "lld/Common/Driver.h"
+#include "llvm/ADT/SetVector.h"
 #include "llvm/Analysis/ConstantFolding.h"
 #include "llvm/Analysis/ScalarEvolution.h"
 #include "llvm/Analysis/ScalarEvolutionExpressions.h"
@@ -35,6 +36,7 @@
 #include "llvm/IR/IRBuilder.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/PatternMatch.h"
+#include "llvm/IR/Dominators.h"
 #include "llvm/IR/ReplaceConstant.h"
 #include "llvm/IR/InstIterator.h"
 #include "llvm/ADT/MapVector.h"
@@ -70,6 +72,7 @@
 #include "llvm/Transforms/Scalar/SROA.h"
 #include "llvm/Transforms/Utils/BasicBlockUtils.h"
 #include "llvm/Transforms/Utils/Cloning.h"
+#include "llvm/Transforms/Utils/Local.h"
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include "gemmlib.h"   // kGemmlib: gemmlib.c, the same way
@@ -3634,6 +3637,172 @@ static bool waveOf32(const Function &k) {
 	return false;
 }
 
+// The compiler does not know how deep a function that calls itself goes, and every call is inlined. PyTorch's bessel_j1(x) does it once:
+// below 0 it is -bessel_j1(-x). The call gets a copy of the function without the branches its argument cannot take: those the comparisons
+// with constants on the way to the call decide, of the argument or of what it is the negative of. A copy that would still call the
+// function: refused, with its name.
+static std::string endSelfCalls(Function *root) {
+	SetVector<Function *> reached;
+	SmallVector<CallInst *, 4> calls;
+	reached.insert(root);
+	for (unsigned n = 0; n < reached.size(); n++)
+		for (Instruction &i : instructions(*reached[n]))
+			if (auto *c = dyn_cast<CallInst>(&i); c && c->getCalledFunction() && !c->getCalledFunction()->isDeclaration()) {
+				reached.insert(c->getCalledFunction());
+				if (c->getCalledFunction() == reached[n])
+					calls.push_back(c);
+			}
+	// The block's end as a branch on a comparison of `v` with a constant (no denormal: a kernel may take those for 0).
+	auto branchOn = [](BasicBlock &bb, const Value *v) -> const FCmpInst * {
+		Value *condition;
+		BasicBlock *yes, *no;
+		if (!match(bb.getTerminator(), m_Br(m_Value(condition), yes, no)) || yes == no)
+			return nullptr;
+		auto *cmp = dyn_cast<FCmpInst>(condition);
+		auto *k = cmp && cmp->getOperand(0) == v ? dyn_cast<ConstantFP>(cmp->getOperand(1)) : nullptr;
+		return k && !k->getValueAPF().isDenormal() ? cmp : nullptr;
+	};
+	auto outcome = [](const FCmpInst *cmp, const APFloat &v) {
+		return FCmpInst::compare(v, cast<ConstantFP>(cmp->getOperand(1))->getValueAPF(), cmp->getPredicate());
+	};
+	for (CallInst *c : calls) {
+		Function *f = c->getFunction();
+		DominatorTree dt(*f);
+		ValueToValueMapTy copies;
+		Function *copy = CloneFunction(f, copies);
+		for (Argument &a : f->args()) {
+			Value *from = c->getArgOperand(a.getArgNo());
+			const bool negative = match(from, m_FNeg(m_Value(from)));
+			if (!a.getType()->isFloatingPointTy())
+				continue;
+			SmallVector<std::pair<const FCmpInst *, bool>, 4> known;   // of `from`, on the way to the call
+			SmallVector<BasicBlock *, 8> open;                         // of the argument
+			// The outcomes change only at the constants: them, their neighbours, the infinities and NaN tried stand for every value.
+			const fltSemantics &type = a.getType()->getFltSemantics();
+			SmallVector<APFloat, 32> tries{APFloat::getInf(type), APFloat::getInf(type, true), APFloat::getNaN(type)};
+			auto tryAround = [&](const FCmpInst *cmp) {
+				APFloat at = cast<ConstantFP>(cmp->getOperand(1))->getValueAPF();
+				for (unsigned sign : {0u, 1u}) {
+					APFloat below = at, above = at;
+					below.next(true), above.next(false);
+					tries.append({at, below, above});
+					at.changeSign();
+				}
+			};
+			for (BasicBlock &bb : *f) {
+				if (const FCmpInst *cmp = branchOn(bb, &a)) {
+					open.push_back(&bb);
+					tryAround(cmp);
+				}
+				if (const FCmpInst *cmp = branchOn(bb, from)) {
+					for (unsigned way : {0u, 1u})
+						if (dt.dominates(BasicBlockEdge(&bb, bb.getTerminator()->getSuccessor(way)), c->getParent()))
+							known.push_back({cmp, !way});
+					tryAround(cmp);
+				}
+			}
+			erase_if(tries, [&](const APFloat &v) {
+				return any_of(known, [&](const auto &k) { return outcome(k.first, v) != k.second || (v.isNaN() && k.first->hasNoNaNs()); });
+			});
+			for (BasicBlock *bb : open) {
+				const FCmpInst *cmp = branchOn(*bb, &a);
+				auto goes = [&](const APFloat &v) { return outcome(cmp, negative ? neg(v) : v); };
+				if (const bool always = all_of(tries, goes); always || none_of(tries, goes)) {
+					auto *in = cast<BasicBlock>(copies[bb]);
+					in->getTerminator()->setOperand(0, ConstantInt::getBool(f->getContext(), always));
+					ConstantFoldTerminator(in);
+				}
+			}
+		}
+		removeUnreachableBlocks(*copy);
+		if (any_of(instructions(*copy), [&](Instruction &i) { return isa<CallInst>(i) && cast<CallInst>(i).getCalledFunction() == f; })) {
+			copy->eraseFromParent();
+			// (called with a constant integer, f(5): the inliner folds its way to the end, or stops at its limit)
+			if (any_of(f->users(), [&](User *u) {
+				    auto *from = dyn_cast<CallInst>(u);
+				    return from && from->getFunction() != f && any_of(from->args(), [](const Use &a) { return isa<ConstantInt>(a); });
+			    }))
+				continue;
+			return f->getName().str() + " calls itself, which is not supported yet";
+		}
+		c->setCalledFunction(copy);
+	}
+	return "";
+}
+
+// A local array that only ever holds constants, all stored before any is read, as a constant table, which a kernel reads from its code
+// object (tablesInMemory). PyTorch's igamma has a float[25][25] of coefficients: Metal's compiler stores its 625 numbers one by one, each
+// lane made them anew in scratch, and every inlined call had an array of its own. Only arrays read at an index known at run time and of
+// more than 32 words, the most a vector of registers holds: smaller ones AMDGPU can keep in registers.
+static void constantArrays(Function &f) {
+	const DataLayout &dl = f.getParent()->getDataLayout();
+	SmallVector<AllocaInst *, 4> arrays;
+	for (Instruction &i : f.getEntryBlock())
+		if (auto *a = dyn_cast<AllocaInst>(&i); a && a->isStaticAlloca() && a->getAllocationSize(dl) && a->getAllocationSize(dl)->getFixedValue() > 128)
+			arrays.push_back(a);
+	if (arrays.empty())
+		return;
+	DominatorTree dt(f);
+	for (AllocaInst *a : arrays) {
+		SmallVector<std::pair<Instruction *, int64_t>, 8> pointers{{a, 0}};   // and their offsets (-1: known at run time)
+		SmallVector<std::pair<StoreInst *, int64_t>, 64> stores;
+		SmallVector<LoadInst *, 8> loads;
+		SmallVector<Instruction *, 4> marks;   // the array's lifetime
+		SmallVector<uint8_t, 0> bytes(a->getAllocationSize(dl)->getFixedValue());
+		bool plain = true, indexed = false;
+		for (unsigned n = 0; n < pointers.size() && plain; n++) {
+			auto [p, offset] = pointers[n];
+			for (User *u : p->users()) {
+				auto *g = dyn_cast<GetElementPtrInst>(u);
+				auto *l = dyn_cast<LoadInst>(u);
+				auto *s = dyn_cast<StoreInst>(u);
+				if (isa<BitCastInst>(u) && u->getType()->isPointerTy()) {   // (to the same type: AIR has them)
+					pointers.push_back({cast<Instruction>(u), offset});
+				} else if (g && g->getType()->isPointerTy()) {
+					APInt by(dl.getIndexTypeSizeInBits(g->getType()), 0);
+					const bool fixed = offset >= 0 && g->accumulateConstantOffset(dl, by) && !by.isNegative();
+					indexed |= !fixed;
+					pointers.push_back({g, fixed ? offset + by.getSExtValue() : -1});
+				} else if (l && l->isSimple()) {
+					loads.push_back(l);
+				} else if (s && s->isSimple() && s->getPointerOperand() == p && offset >= 0 && (stores.empty() || s->getParent() == stores[0].first->getParent()) &&
+				           (isa<ConstantFP>(s->getValueOperand()) || isa<ConstantInt>(s->getValueOperand())) &&
+				           offset + dl.getTypeStoreSize(s->getValueOperand()->getType()).getFixedValue() <= bytes.size()) {
+					stores.push_back({s, offset});
+				} else if (isa<LifetimeIntrinsic>(u)) {
+					marks.push_back(cast<Instruction>(u));
+				} else {
+					plain = false;
+				}
+			}
+		}
+		if (!plain || !indexed || stores.empty())
+			continue;
+		llvm::sort(stores, [](const auto &x, const auto &y) { return x.first->comesBefore(y.first); });
+		if (!all_of(loads, [&](LoadInst *l) { return dt.dominates(stores.back().first, l); }))
+			continue;
+		for (auto [s, offset] : stores) {
+			auto *number = dyn_cast<ConstantFP>(s->getValueOperand());
+			const APInt bits = number ? number->getValueAPF().bitcastToAPInt() : cast<ConstantInt>(s->getValueOperand())->getValue();
+			for (unsigned k = 0; k < dl.getTypeStoreSize(s->getValueOperand()->getType()).getFixedValue(); k++)
+				bytes[offset + k] = static_cast<uint8_t>(bits.lshr(8 * k).zextOrTrunc(8).getZExtValue());
+			s->eraseFromParent();
+		}
+		for (Instruction *i : marks)
+			i->eraseFromParent();
+		Constant *numbers = ConstantDataArray::get(f.getContext(), ArrayRef<uint8_t>(bytes));
+		auto *table = new GlobalVariable(*f.getParent(), numbers->getType(), true, GlobalValue::InternalLinkage, numbers, a->getName() + ".table", nullptr,
+		                                 GlobalValue::NotThreadLocal, 4);
+		table->setAlignment(a->getAlign());
+		for (auto [p, offset] : drop_begin(pointers))
+			p->mutateType(table->getType());
+		a->mutateType(table->getType());
+		a->replaceAllUsesWith(table);
+		a->mutateType(PointerType::get(f.getContext(), dl.getAllocaAddrSpace()));
+		a->eraseFromParent();
+	}
+}
+
 // A fragment shader's writes to device memory made by the pixels it covers only, not by the helper lanes that fill up their quads: LLVM leaves
 // whole-quad mode for texture and buffer-resource writes but not for these (Mesa's nir_lower_helper_writes), so a pixel on an edge shared by
 // two triangles counted twice as soon as the shader used an interpolated value. An atomic gives a helper lane zero. (Not a flat pointer: it is
@@ -3794,6 +3963,12 @@ static std::string compile(Module &m, Function *entry, Function *air, bool pal, 
 				k->replaceAllUsesWith(PoisonValue::get(k->getType()));
 				k->eraseFromParent();
 			}
+	if (std::string why = endSelfCalls(air); !why.empty())
+		return why;
+	if (!pal)
+		for (Function &f : m)
+			if (!f.isDeclaration())
+				constantArrays(f);
 	// Threadgroup variables have no initial value in Metal, but AIR can carry one (vkQuake's SPIRV-Cross light_mask: zeros), which
 	// AMDGPU refuses for LDS: dropped.
 	for (GlobalVariable &g : m.globals())
