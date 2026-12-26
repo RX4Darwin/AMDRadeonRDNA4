@@ -375,6 +375,43 @@ int main(int argc, char **argv)
 				result([name stringByAppendingString:@", store and compare-exchange"], why ?: compare(out.contents, wide * high * slices, 0));
 			}
 
+		// texture<ulong> over RG32Uint: a write, maximum and minimum of 64 bits, what a read gives beside x
+		for (int n = 0; n < 6; n++) {
+			const Shape *k = n < 5 ? &kShapes[n] : NULL;
+			const char *type = k ? k->type : "texture_buffer";
+			NSString *name = [NSString stringWithFormat:@"%s<ulong>", type];
+			if (!wanted(name))
+				continue;
+			if (@available(macOS 14.0, *)) {
+				const MTLTextureUsage usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite | MTLTextureUsageShaderAtomic;
+				id<MTLBuffer> out = [dev newBufferWithLength:65536 options:MTLResourceStorageModeShared], texels = [dev newBufferWithLength:4096 options:MTLResourceStorageModePrivate];
+				Shape flat = k ? *k : (Shape) {};
+				flat.levels = false;
+				id<MTLTexture> tex = k ? make(&flat, MTLPixelFormatRG32Uint, usage)
+				                       : [texels newTextureWithDescriptor:[MTLTextureDescriptor textureBufferDescriptorWithPixelFormat:MTLPixelFormatRG32Uint width:16 resourceOptions:MTLResourceStorageModePrivate usage:usage] offset:0 bytesPerRow:128];
+				const int params[4] = {};
+				const int slices = k ? k->slices : 1, high = k && k->dims > 1 ? kSide : 1, wide = high > 1 ? kSide : 16;
+				NSString *p = k ? [NSString stringWithFormat:@"%s%s", k->at, k->layer] : @"p.x";
+				NSString *why = !tex ? @"no texture" : kernel(1, [NSString stringWithFormat:@"kernel void f(%s<ulong, access::read_write> t [[texture(0)]], device float4 *o [[buffer(0)]], uint3 g [[thread_position_in_grid]],"
+				        " uint3 n [[threads_per_grid]]) { uint2 p = g.xy; uint s = g.z, i = 2 * (g.x + n.x * (g.y + n.y * g.z)); ulong v = 0x7000000000000000ul + (ulong(want(p, s, 0).x) << 32) + 0xfffffff0u;"
+				        " t.write(ulong4(v, 9, 8, 7), %@); t.fence(); ulong4 a = t.read(%@); t.atomic_max(%@, ulong4(v + 32)); t.fence(); ulong b = t.read(%@).x; t.atomic_max(%@, ulong4(v));"
+				        " t.atomic_min(%@, ulong4(v + 16)); t.fence(); ulong c = t.read(%@).x; o[i] = float4(all(a == ulong4(v, 0, 0, 1)), b == v + 32, c == v + 16, 0); o[i + 1] = float4(1, 1, 1, 0); }",
+				        type, p, p, p, p, p, p, p], @[ tex ], out, MTLSizeMake(wide, high, slices), params);
+				result(name, why ?: compare(out.contents, wide * high * slices, 0));
+			}
+		}
+
+		// a texture buffer's width, one row of the card's and more
+		for (int n = 0; n < 2; n++) {
+			const int width = n ? 24000 : 1000, params[4] = {};
+			id<MTLBuffer> texels = [dev newBufferWithLength:width * 16 options:MTLResourceStorageModePrivate], out = [dev newBufferWithLength:64 options:MTLResourceStorageModeShared];
+			id<MTLTexture> tex = [texels newTextureWithDescriptor:[MTLTextureDescriptor textureBufferDescriptorWithPixelFormat:MTLPixelFormatR32Uint width:width resourceOptions:MTLResourceStorageModePrivate
+			                                                                                                      usage:MTLTextureUsageShaderRead] offset:0 bytesPerRow:width * 4];
+			NSString *why = !tex ? @"no texture" : kernel(1, @"kernel void f(texture_buffer<T> t [[texture(0)]], device float4 *o [[buffer(0)]]) { o[0] = float4(t.get_width(), 0, 0, 0); }", @[ tex ], out, MTLSizeMake(1, 1, 1), params);
+			((float *)out.contents)[4] = width;
+			result([NSString stringWithFormat:@"texture_buffer get_width, %d", width], why ?: compare(out.contents, 1, 0));
+		}
+
 		// a texture over a buffer, written
 		for (int t = 0; t < 3; t++) {
 			NSString *name = [NSString stringWithFormat:@"texture_buffer<%@> write", typeName(t)];

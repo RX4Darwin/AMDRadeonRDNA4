@@ -1106,6 +1106,7 @@ static bool imageCall(IRBuilder<> &b, CallInst *c, StringRef name, bool quads, f
 	std::string shape = s.take_until([](char ch) { return ch == '.'; }).str();   // "2d_array_grad"
 	const StringRef texel = s.drop_front(shape.size());                          // ".u.v4i32"
 	const bool isSigned = texel.contains(".s."), isFloat = !isSigned && !texel.contains(".u.");
+	const bool wide = texel.contains(".v4i64");   // texture<ulong> over RG32Uint: one value of 64 bits, its low half in red
 	auto strip = [&](StringRef end) {
 		if (!StringRef(shape).ends_with(end))
 			return false;
@@ -1116,7 +1117,7 @@ static bool imageCall(IRBuilder<> &b, CallInst *c, StringRef name, bool quads, f
 	const bool cube = shape == "cube", buffer = shape == "buffer_1d";
 	const unsigned dims = buffer || shape == "1d" ? 1 : shape == "2d" || cube ? 2 : shape == "3d" ? 3 : 0;   // of a texel's place in a slice
 	const bool sampled = what == Sample || what == Gather || what == Lod;
-	if (!dims || (sampled && (ms || buffer)) || (what == Gather && dims != 2))
+	if (!dims || (sampled && (ms || buffer || wide)) || (what == Gather && dims != 2))
 		return false;
 
 	unsigned at = 1;
@@ -1196,6 +1197,17 @@ static bool imageCall(IRBuilder<> &b, CallInst *c, StringRef name, bool quads, f
 			r = b.CreateICmpEQ(old, want);
 			return true;
 		}
+		if (what == Atomic && wide && (atomic == "min" || atomic == "max")) {
+			Value *value = take(isVector(4, false));
+			const Intrinsic::ID id = Intrinsic::lookupIntrinsicID("llvm.amdgcn.image.atomic.u" + atomic.str() + "." + dim);
+			if (!value || !id)
+				return false;
+			args = {b.CreateExtractElement(value, uint64_t(0))};
+			args.append(coords);
+			args.append({t, rounding, rounding});
+			b.CreateIntrinsic(b.getInt64Ty(), id, args);
+			return true;
+		}
 		if (what == Atomic) {
 			const std::string op = atomic == "exchange" ? "swap" : atomic == "load" ? "" : StringSwitch<StringRef>(atomic)
 			    .Case("fetch_add", "add").Case("fetch_sub", "sub").Case("fetch_and", "and").Case("fetch_or", "or").Case("fetch_xor", "xor")
@@ -1230,6 +1242,8 @@ static bool imageCall(IRBuilder<> &b, CallInst *c, StringRef name, bool quads, f
 			if (!(value = take([](Type *t) { return isa<FixedVectorType>(t) && cast<FixedVectorType>(t)->getNumElements() == 4; })))
 				return false;
 			// (an integer texel as the bits of a float4: the intrinsic takes float data only)
+			if (wide)
+				value = b.CreateShuffleVector(b.CreateBitCast(value, FixedVectorType::get(it, 8)), ArrayRef<int>{0, 1, 2, 3});
 			value = isFloat ? b.CreateFPCast(value, v4f) : b.CreateBitCast(b.CreateIntCast(value, v4i, isSigned), v4f);
 			args.push_back(value);
 		}
@@ -1345,6 +1359,11 @@ static bool imageCall(IRBuilder<> &b, CallInst *c, StringRef name, bool quads, f
 			return true;
 	}
 	Type *want = c->getType()->isStructTy() ? cast<StructType>(c->getType())->getElementType(0) : c->getType();
+	if (wide) {
+		Value *x = b.CreateExtractElement(b.CreateBitCast(r, FixedVectorType::get(b.getInt64Ty(), 2)), uint64_t(0));
+		r = wrapTexel(b.CreateInsertElement(ConstantVector::get({b.getInt64(0), b.getInt64(0), b.getInt64(0), b.getInt64(1)}), x, uint64_t(0)));
+		return true;
+	}
 	r = wrapTexel(want->isIntOrIntVectorTy() ? b.CreateIntCast(b.CreateBitCast(r, v4i), want, isSigned) : b.CreateFPCast(r, want));
 	return true;
 }
@@ -1950,7 +1969,10 @@ static std::string legalize(Function &k) {
 			return (minLod->getType()->isFloatTy() && c->getArgOperand(n - 3)->getType()->isFloatTy() && !match(minLod, m_AnyZeroFP())) ||
 			       (offset && (!isa<Constant>(offset) || (tex.contains("_array.") && !match(offset, m_Zero()))));
 		};
-		if (refused() && image()) {
+		const bool wide = tex.contains("texture_") && tex.contains(".v4i64");   // (the cases below would lose the upper halves)
+		if ((wide || refused()) && image()) {
+		} else if (wide) {
+			return f->getName().str() + " is not supported yet";
 		} else if (tex.starts_with("sample_texture_2d.v4f") || tex.starts_with("sample_texture_3d.v4f") || tex.starts_with("read_texture_2d.v4f") || readInt) {
 			// sample (texture, sampler, float2 coord, i1, int2 offset, i1 level, float bias or LOD, float min LOD, i32) / read (texture,
 			// sampler, uint2, int2, lod, i32), or without the sampler and the offset (texture, uint2, lod, i32: WindowServer's). A sample's
@@ -2495,7 +2517,7 @@ static std::string legalize(Function &k) {
 			if (tex.starts_with("gather_texture_2d_array.v4f16"))
 				texel = b.CreateFPTrunc(texel, FixedVectorType::get(b.getHalfTy(), 4));
 			r = wrapTexel(texel);   // {texel, i8 0}
-		} else if (name == "fence_texture_2d") {   // the thread's texture writes seen by its reads after: their memory, in order
+		} else if (name.starts_with("fence_texture_")) {   // the thread's texture writes seen by its reads after: their memory, in order
 			b.CreateFence(AtomicOrdering::AcquireRelease, ctx.getOrInsertSyncScopeID("agent"));
 		} else if (name.starts_with("get_sample_position.")) {   // the pass's, as the rasteriser has them (RDNA4_MTLC_TABLE_SAMPLE_POSITIONS)
 			Value *all = k.getCallingConv() == CallingConv::AMDGPU_PS ? fragmentWord(RDNA4_MTLC_TABLE_SAMPLE_POSITIONS, b.getInt64Ty()) : b.getInt64(0);
@@ -2703,7 +2725,7 @@ static std::string legalize(Function &k) {
 			Value *mask = b.CreateSelect(b.CreateICmpEQ(bits, zero), zero, b.CreateShl(ones, off));
 			r = b.CreateOr(b.CreateAnd(base, b.CreateNot(mask)), b.CreateAnd(b.CreateShl(ins, off), mask));
 		} else if (name == "get_depth_texture_3d" || ((name.starts_with("get_width_") || name.starts_with("get_height_")) &&
-		           (name.contains("texture_1d") || name.contains("texture_2d") || name.contains("depth_2d") || name.contains("texture_cube") || name.contains("depth_cube") || name.contains("texture_3d")))) {
+		           (name.contains("texture_1d") || name.contains("texture_buffer_1d") || name.contains("texture_2d") || name.contains("depth_2d") || name.contains("texture_cube") || name.contains("depth_cube") || name.contains("texture_3d")))) {
 			// (texture, lod), a depth or cube texture's too (the same fields): from the T# the host wrote (src/kext/pvgpu/pvgpu.cpp): width - 1 in word1 [31:30]
 			// and word2 [13:0] << 2, height - 1 in word2 [27:14]; then >> lod, at least 1.
 			Value *t = descriptor(c->getArgOperand(0), 8), *size;
@@ -2713,6 +2735,10 @@ static std::string legalize(Function &k) {
 				Value *w1 = b.CreateExtractElement(t, 1), *w2 = b.CreateExtractElement(t, 2);
 				size = name.starts_with("get_width") ? b.CreateOr(b.CreateLShr(w1, 30), b.CreateShl(b.CreateAnd(w2, 0x3fff), 2))
 				                                     : b.CreateAnd(b.CreateLShr(w2, 14), 0x3fff);
+			}
+			if (name == "get_width_texture_buffer_1d") {   // word 7, not the hardware's, has the width of one in rows of 16384 texels (RDNA4MTLDevice.mm)
+				Value *all = b.CreateExtractElement(t, 7);
+				size = b.CreateSelect(b.CreateICmpNE(all, b.getInt32(0)), b.CreateSub(all, b.getInt32(1)), size);
 			}
 			// a multisampled texture's (get_width_texture_2d_ms) has no LOD: level 0
 			Value *lod = c->arg_size() > 1 ? c->getArgOperand(1) : b.getInt32(0);

@@ -3634,6 +3634,7 @@ static void bumpPlanarSurfaceSeed(IOSurfaceRef surface)
 	}
 	if (_height == 1 && _width > 16384) {   // a texture buffer's wide row (initWithBuffer:): rows of 16384 texels
 		linearImage(t, self.gpuBase, _fm->gfx, viewSel(_fm->sel, _swizzle), 16384, (uint32_t)((_width + 16383) / 16384), 16384);
+		t[7] = (uint32_t)_width;   // for get_width(): the hardware does not read this word
 		return;
 	}
 	if (_nativeMipChain && _levels > 1 && self.textureType == MTLTextureType2D) {

@@ -100,6 +100,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Kernel functions that were refused**: atomic store and compare-exchange on textures of every kind, `quad_shuffle_and_fill_up` and
   `_down`, `simd_active_threads_mask`, `quad_active_threads_mask`, and the arguments `dispatch_simdgroups_per_threadgroup` and
   `dispatch_quadgroups_per_threadgroup`.
+- **`texture<ulong>`**: reads and writes gave the lower 32 bits only; now all 64, with `atomic_min` and `atomic_max`, which were refused.
+  `fence()` of every texture (2D ones had it) and `get_width()` of a texture buffer, also past 16384 texels.
 - **Quad functions in fragment functions** (`quad_sum`, `quad_shuffle`, ...) count the quad's helper lanes too, as on Apple's GPUs.
 - **A shader that calls something the translator has no code for is refused.** One got through as a jump to address 0 and hung the graphics
   ring.
