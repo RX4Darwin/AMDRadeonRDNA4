@@ -78,6 +78,17 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **3D textures with mip levels** (#155, by @shaderforge), planes of a 3D texture as render targets, and BC textures viewed as RG32Uint or
   RGBA16Uint, a texel a block.
 - **Occlusion queries count** (#156, by @shaderforge): visibility results are the samples the draws passed. They always said "visible" before.
+- **Occlusion queries without the CPU** (#176, by @shaderforge): the card adds up a pass's visibility results itself, and counting draws overlap
+  like others. RX 9070 XT, 200 small counted draws: 895 to 345 us a command buffer. `RDNA4_CARDCOUNTS=0`: the CPU, as before.
+  `test/visibility-sum-probe.m`: 0 of 33 cases wrong.
+- **Higher shader limits** (#177, by @shaderforge): 31 vertex attributes (16 before), 32 values between the stages (16) and 128 textures in a kernel
+  (16). `test/stage-limits-probe.m`: 0 of 51 cases wrong, 45 before.
+- **Multisampled 2D arrays** (#178, by @shaderforge), colour, depth and stencil, with layered passes that resolve every layer. Multisampled textures
+  take less memory, and a view of a narrow one-byte multisampled texture is drawn at the right pitch. `test/msaa-array-probe.m`: 0 of 659
+  cases wrong, 516 before.
+- **Kernels with a function that calls itself once more, and with tables of constants inside a function** (#179, by @shaderforge): PyTorch's
+  `bessel_j1` and `bessel_y1` were refused, and such tables filled every thread's scratch memory. `test/slow-inline-probe.m`: 0 of 30
+  cases wrong, 7 before.
 - **Raster order groups** (#157, by @shaderforge) for buffers and textures: overlapping fragments take turns. Writes to memory by a fragment
   shader are no longer made twice along the edge between two triangles.
 - **Depth and stencil textures are copied, with every level and slice** (#159, by @shaderforge), between textures and to and from buffers;
