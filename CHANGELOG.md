@@ -109,6 +109,18 @@ otherwise). The newest version is on top. How versions and branches work is in `
   driver said it had none, ignored what an app asked for anyway and refused such mesh pipelines. A fragment function may read its layer and
   viewport too; its pipeline drew nothing before. The vertex work is done once a view. `test/amplification-probe.m`: 0 wrong, 52 of
   149 before.
+- **Ray tracing beyond the nearest triangle.** `intersection_query` works, with every question it answers, and so do bounding boxes,
+  primitive data, and the settings that were ignored without a word: cull modes, winding, opacity, geometry kinds, an instance's options and
+  user ID. Structures take vertices in half, normalized and two-part formats, transforms and indirect instance descriptors, can be copied and
+  compacted, and live on heaps. No motion or curves yet. `test/ray-query-probe.mm` compares 4096 rays a case
+  with every primitive tested on the CPU: 0 of 229 cases wrong on an RX 9070 XT.
+- **Intersection function tables, and function pointers in draws.** A ray's hits on boxes and on triangles that are not opaque are up to the
+  functions a table has for them, with payloads, buffers and visible function tables of their own; from kernels, vertex and fragment
+  functions, and with the tables in argument buffers. Visible function tables work in vertex and fragment functions too. The driver now says
+  that draws can trace rays and call through pointers, and no longer throws when asked about placement sparse textures.
+  `test/intersection-function-probe.mm`: 0 of 49 cases wrong on an RX 9070 XT.
+- **The depth bounds test** (`setDepthTestMinBound:maxBound:`), with and without a depth test beside it: `test/depth-bounds-probe.m`, 0 of 84
+  cases wrong on an RX 9070 XT. A render pipeline takes binary functions later (`newRenderPipelineStateWithAdditionalBinaryFunctions:`).
 - **GPU timestamps** (#160, by @shaderforge): counter sample buffers with the timestamp set, and `sampleTimestamps:gpuTimestamp:`.
 - **`all` and `any` of three-part vectors in kernels** (#158, by @shaderforge); a kernel with one was refused.
 - **Draws read what the shaders of earlier draws wrote** (#167, by @shaderforge). A buffer written by a fragment function and read by a draw
@@ -117,8 +129,7 @@ otherwise). The newest version is on top. How versions and branches work is in `
   without attachments. A vertex function that takes a writable buffer but only reads it no longer costs its draws their overlap: 2000 of
   them on an RX 9070 XT take 1.5 ms instead of 6.5.
 - **Fences and parallel render encoders** (#165, by @shaderforge). A pass that waits for a fence waits for all work before it.
-- **Function pointers in compute kernels** (#163, by @shaderforge): visible function tables and function handles. Not in render functions, not
-  in argument buffers, and no intersection function tables.
+- **Function pointers in compute kernels** (#163, by @shaderforge): visible function tables and function handles.
 - **Programmable sample positions** (#168, by @shaderforge), for 2, 4 and 8 samples, on the card's 1/16 pixel grid. In passes without
   attachments too.
 - **Automatic heaps hold their textures** (#173, by @shaderforge), so memory made aliasable is used again. They had memory of their own.

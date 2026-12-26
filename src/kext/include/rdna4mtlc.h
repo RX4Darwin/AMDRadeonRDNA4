@@ -47,6 +47,12 @@ static inline uint32_t rdna4_mtlc_table_tag(uint32_t tag, const char *name)
 	return tag;
 }
 
+/* An intersection function table's: the same first word, then the addresses of its buffers 0-30 (visible function tables among them), then
+ * from RDNA4_MTLC_ITABLE_FUNCTIONS on the numbers of its functions. Where there is none every triangle is hit and no box, as on Apple's GPUs,
+ * which is also what Metal's own function for opaque triangles does. */
+#define RDNA4_MTLC_ITABLE_BUFFERS 31u
+#define RDNA4_MTLC_ITABLE_FUNCTIONS (8u + 8u * RDNA4_MTLC_ITABLE_BUFFERS)
+
 /* A vertex or fragment shader's table (the host fills it; the shader finds its address in two user SGPRs): the buffers' 64-bit addresses at
  * +0 (indices 0-7), texture n's T# (8 dwords) at RDNA4_MTLC_TABLE_TEXTURES + 32 n, sampler n's S# (4 dwords) at RDNA4_MTLC_TABLE_SAMPLERS
  * + 16 n (n 0-15). */

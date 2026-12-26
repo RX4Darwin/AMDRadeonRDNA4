@@ -195,7 +195,7 @@ built one in place. What ships it is `tools/package/`.
 | `vcn/av1/`, `vcn/avc/`, `vcn/hevc/`, `vcn/vp9/`, `vcn/jpeg/` | Each codec's parser and decoder. HEVC has no parser: AppleGVA hands it parsed. |
 | `vcn/videotoolbox/` | The VideoToolbox plug-in: decoders, and the AV1 encoder. |
 | `vulkan/` | RADV, Mesa's Vulkan driver, on macOS: the patches, `build-mesa.sh` (`make mesa`), `radv-app.sh`, and `moltenvk/` for the paravirtual mode ([its README](../src/gpubundle/vulkan/README.md)). |
-| `helpers/air2amdgpu/` | The shader translator: Apple's AIR to gfx1201 with LLVM (`air2amdgpu.cpp`), mesh and object functions (`mesh.hpp`), ray queries (`rtlib.c`, its bitcode in `rtlib.h`), a patch to LLVM; `build.sh helper` (`make metal-helper`). |
+| `helpers/air2amdgpu/` | The shader translator: Apple's AIR to gfx1201 with LLVM (`air2amdgpu.cpp`), mesh and object functions (`mesh.hpp`), ray tracing (`rtlib.c`, its bitcode in `rtlib.h`, what a query keeps in `rtquery.h`), a patch to LLVM; `build.sh helper` (`make metal-helper`). |
 | `helpers/rdna4-run/` | `rdna4-run`: `info`, `selftest`, `bench`, `show`, `anim`, `load` and the test triangles, over `librdna4`. |
 | `helpers/rdna4-logd/` | A daemon that follows the kext's log into `/var/log/rdna4`. |
 | `helpers/rdna4-iop/` | Sets CoreDisplay's presentation path up at each boot. |

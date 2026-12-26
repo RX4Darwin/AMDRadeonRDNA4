@@ -179,9 +179,18 @@ hit compared with the CPU's nearest triangle (distance, barycentrics, primitive 
 **Gate 5 PASSED on the rig, 2026-11-19, first run**: `rays PASS: 0 of 1024 rays wrong, 556 hit (CPU); structure 215 nodes, 300
 triangles, 33648 bytes; commit 0.3 ms`.
 
-Not yet: instances (instance acceleration structures), bounding-box geometry and intersection functions, masks and cull modes,
-refit and compaction, ray queries in vertex and fragment functions, RDNA4's hardware BVH instructions (`image_bvh*_intersect_ray`,
-which want the hardware's node format), building on the GPU.
+Since then: instances, fragment functions, and on 2026-12-26 `intersection_query`, boxes, primitive data, masks, options, cull and
+opacity modes, copies and compaction (`rtquery.h` has what a query keeps; `test/ray-query-probe.mm` checks each against the CPU). What
+Metal leaves open, as an M5 has it: without a function table an intersector takes every triangle as opaque, whatever its geometry or
+`force_opacity` say, and passes boxes over; an instance's counterclockwise option does not turn a counterclockwise ray back.
+
+Intersection function tables, also 2026-12-26: an intersection that has a table becomes a query's loop in the translator
+(`lowerIntersectionTables`), with a switch over the pipeline's linked functions, all of them inlined, so there are no calls on the card. A
+table is memory: `src/kext/include/rdna4mtlc.h` has its layout. Where it has no function a triangle is hit and a box is not, as on an M5.
+A mesh pipeline's object and mesh functions take only private linked functions (`test/intersection-function-probe.mm`).
+
+Not yet: motion, curves, refits that keep the tree (one is a build afresh), RDNA4's hardware BVH instructions
+(`image_bvh*_intersect_ray`, which want the hardware's node format), building on the GPU.
 
 ## Gate 6: apps, not only root
 
