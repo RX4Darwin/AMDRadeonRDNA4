@@ -20,7 +20,7 @@ make -s userspace
 dir=$(make -s product-dir)
 version=$(sed -n 's/^VERSION *= *//p' Makefile)
 name=AMDRadeonRDNA4MTLDriver
-inc='-Isrc/kext/include -Isrc/kext/gfx -Isrc/kext/pvgpu -Isrc/kext/shaders -Isrc/gpubundle/include -Isrc/gpubundle/driver -Isrc/gpubundle/vcn -Isrc/gpubundle/vcn/av1 -Isrc/gpubundle/vcn/avc -Isrc/gpubundle/vcn/jpeg -Isrc/gpubundle/vcn/vp9'
+inc='-Isrc/kext/include -Isrc/kext/gfx -Isrc/kext/pvgpu -Isrc/kext/shaders -Isrc/gpubundle/include -Isrc/gpubundle/driver -Isrc/gpubundle/helpers/air2amdgpu -Isrc/gpubundle/vcn -Isrc/gpubundle/vcn/av1 -Isrc/gpubundle/vcn/avc -Isrc/gpubundle/vcn/jpeg -Isrc/gpubundle/vcn/vp9'
 installed=/Library/GPUBundles/$name.bundle
 out=$dir/$name.bundle
 c=$out/Contents

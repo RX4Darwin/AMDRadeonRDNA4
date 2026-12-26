@@ -109,6 +109,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
   driver said it had none, ignored what an app asked for anyway and refused such mesh pipelines. A fragment function may read its layer and
   viewport too; its pipeline drew nothing before. The vertex work is done once a view. `test/amplification-probe.m`: 0 wrong, 52 of
   149 before.
+- **Ray tracing beyond the nearest triangle.** `intersection_query` works, with every question it answers, and so do bounding boxes,
+  primitive data, and the settings that were ignored without a word: cull modes, winding, opacity, geometry kinds, an instance's options and
+  user ID. Structures take vertices in half, normalized and two-part formats, transforms and indirect instance descriptors, can be copied and
+  compacted, and live on heaps. No intersection function tables, motion or curves yet. `test/ray-query-probe.mm` compares 4096 rays a case
+  with every primitive tested on the CPU: 0 of 229 cases wrong on an RX 9070 XT.
 - **GPU timestamps** (#160, by @shaderforge): counter sample buffers with the timestamp set, and `sampleTimestamps:gpuTimestamp:`.
 - **`all` and `any` of three-part vectors in kernels** (#158, by @shaderforge); a kernel with one was refused.
 - **Draws read what the shaders of earlier draws wrote** (#167, by @shaderforge). A buffer written by a fragment function and read by a draw
