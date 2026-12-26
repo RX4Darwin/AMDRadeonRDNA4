@@ -127,6 +127,10 @@ enum {
 	RDNA4_MTLC_ICB_PIPELINE = 10, /* 64-bit: its gpuResourceID */
 	RDNA4_MTLC_ICB_GRID = 12,     /* 3: threadgroups or threads */
 	RDNA4_MTLC_ICB_GROUP = 15,    /* 3: threads a threadgroup */
+	/* patches: their control points in TYPE, their count and first in COUNT and START, the control points' indices in INDICES, and */
+	RDNA4_MTLC_ICB_PATCHES_AT = 12, /* 64-bit: the address of the patch indices, 0 none */
+	RDNA4_MTLC_ICB_FACTORS = 14,  /* 64-bit: the tessellation factors' */
+	RDNA4_MTLC_ICB_FACTOR_STRIDE = 16, RDNA4_MTLC_ICB_FACTOR_SCALE = 17, /* bytes an instance; a float */
 	RDNA4_MTLC_ICB_OWN = 18,      /* bit n: the state at RDNA4_MTLC_ICB_CULL + n is the command's own */
 	RDNA4_MTLC_ICB_DEPTH_STATE = 20, /* 64-bit: its gpuResourceID, 0 the encoder's */
 	RDNA4_MTLC_ICB_CULL = 22,
@@ -140,7 +144,8 @@ enum {
 	RDNA4_MTLC_ICB_STRIDES = 156, /* 31: the vertex buffers', ~0 the pipeline's */
 	RDNA4_MTLC_ICB_MEMORY = 187,  /* 16: threadgroup memory lengths */
 	RDNA4_MTLC_ICB_DRAW = 1, RDNA4_MTLC_ICB_DRAW_INDEXED, RDNA4_MTLC_ICB_GROUPS, RDNA4_MTLC_ICB_THREADS,
-	RDNA4_MTLC_ICB_REFUSED        /* patches or a mesh stage */
+	RDNA4_MTLC_ICB_PATCHES,
+	RDNA4_MTLC_ICB_REFUSED        /* a mesh stage */
 };
 /* A literal in a fragment shader's code for the host to patch: with bit n set, colour export n goes out as four halves (FP16_ABGR); as it
  * is, every one as four floats (32_ABGR) */

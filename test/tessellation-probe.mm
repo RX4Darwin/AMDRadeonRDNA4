@@ -1,8 +1,8 @@
 // tessellation-probe: drawPatches and its variants. Every vertex the post-tessellation function makes (patch, instance, place in the patch,
 // control points and per-patch data) against what Microsoft's reference tessellator (lib/Mesa/src/gallium/auxiliary/tessellator) says of the
 // factors, and the triangles by the pixels: each of a patch's covered once. Quads and triangles, the four partitionings, patch and control
-// point index buffers, factors per patch and instance, scaled and capped, indirect draws, culled patches, winding. Exit 1 when a case is
-// wrong; -v prints every case; a name prints only cases that contain it.
+// point index buffers, factors per patch and instance, scaled and capped, indirect draws, culled patches, winding; each also from an indirect
+// command buffer that the CPU encoded, that the CPU encoded for shaders to see, and that a shader encoded. Exit 1 when a case is wrong; -v prints every case; a name prints only cases that contain it.
 //
 //   clang++ -std=c++17 -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -Ilib/Mesa/src -Ilib/Mesa/include -Ilib/Mesa/src/gallium/auxiliary \
 //     -framework Metal -framework Foundation test/tessellation-probe.mm lib/Mesa/src/gallium/auxiliary/tessellator/tessellator.cpp -o tessellation-probe
@@ -16,7 +16,18 @@
 #include "tessellator/tessellator.hpp"
 
 enum { Cell = 64, Columns = 8, Rows = 4, Most = 200000 };
-static NSString *const kSource = @"#include <metal_stdlib>\nusing namespace metal;\n"
+static NSString *const kSource = @"#include <metal_stdlib>\n#include <metal_command_buffer>\nusing namespace metal;\n"
+"struct Cmds { command_buffer cb [[id(0)]]; };\n"
+"struct Enc { render_pipeline_state p; device float *values; device uint *n; device char *recs; device uint *patches; device char *ids; device char *factors;\n"
+"  uint points, start, count, instances, base, stride, index; float scale; };\n"
+"kernel void encode(constant Cmds &a [[buffer(0)]], constant Enc &e [[buffer(1)]], uint i [[thread_position_in_grid]]) {\n"
+"  render_command c(a.cb, i); c.set_render_pipeline_state(e.p);\n"
+"  for (uint k = 0; k < 3; k++) c.set_vertex_buffer(e.values + k, 1 + k);\n"
+"  c.set_vertex_buffer(e.n, 10); c.set_vertex_buffer(e.recs, 11);\n"
+"  const device MTLQuadTessellationFactorsHalf *f = (const device MTLQuadTessellationFactorsHalf *)e.factors;\n"
+"  if (e.index == 2) c.draw_indexed_patches(e.points, e.start, e.count, e.patches, (const device ushort *)e.ids, e.instances, e.base, f, e.stride, e.scale);\n"
+"  else if (e.index) c.draw_indexed_patches(e.points, e.start, e.count, e.patches, (const device uint *)e.ids, e.instances, e.base, f, e.stride, e.scale);\n"
+"  else c.draw_patches(e.points, e.start, e.count, e.patches, e.instances, e.base, f, e.stride, e.scale); }\n"
 "struct CP { float p [[attribute(0)]]; };\n"
 "struct In { patch_control_point<CP> cp; float own [[attribute(1)]]; float each [[attribute(2)]]; };\n"
 "struct Rec { uint patch, inst, base; float u, v, w, first, last, own, each; };\n"
@@ -36,6 +47,7 @@ static NSString *const kSource = @"#include <metal_stdlib>\nusing namespace meta
 "fragment float4 one(bool f [[front_facing]]) { return float4(1, f, 0, 0); }\n"
 "kernel void half_(const device float *a [[buffer(0)]], device half *b [[buffer(1)]], uint i [[thread_position_in_grid]]) { b[i] = half(a[i]); }\n";
 
+struct Enc { MTLResourceID p; uint64_t values, n, recs, patches, ids, factors; uint32_t points, start, count, instances, base, stride, index; float scale; };
 struct Rec { uint32_t patch, inst, base; float u, v, w, first, last, own, each; };
 struct Case {
 	const char *name;
@@ -59,7 +71,10 @@ static uint32_t cpOf(uint32_t n) { return (n * 7 + 3) % 97; }      // control po
 static uint32_t dataOf(uint32_t n) { return (n * 5 + 2) % 11; }    // patch indices
 static id<MTLBuffer> shared(const void *p, size_t n) { return [dev newBufferWithBytes:p length:n options:MTLResourceStorageModeShared]; }
 
-static BOOL run(const Case &c)
+enum How { Encoder, Cpu, Late, Shader };   // who encodes the draw: the render encoder, or the CPU or a shader into an indirect command buffer
+static const char *const kHow[] = { "", " (commands)", " (commands shaders see)", " (a shader's commands)" };
+
+static BOOL run(const Case &c, How how)
 {
 	NSError *e = nil;
 	const NSUInteger points = c.tri ? 3 : 4, words = c.tri ? 4 : 6;
@@ -67,6 +82,7 @@ static BOOL run(const Case &c)
 	pd.vertexFunction = [lib newFunctionWithName:c.bare ? @"bare" : c.tri ? @"triOf" : @"quadOf"], pd.fragmentFunction = [lib newFunctionWithName:@"one"];
 	pd.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA32Float, pd.colorAttachments[0].blendingEnabled = YES;
 	pd.colorAttachments[0].destinationRGBBlendFactor = MTLBlendFactorOne;
+	pd.supportIndirectCommandBuffers = how != Encoder;
 	pd.maxTessellationFactor = c.most, pd.tessellationPartitionMode = c.mode, pd.tessellationFactorStepFunction = c.step;
 	pd.tessellationFactorScaleEnabled = c.scale != 0;
 	pd.tessellationOutputWindingOrder = c.counterClockwise ? MTLWindingCounterClockwise : MTLWindingClockwise;
@@ -117,11 +133,64 @@ static BOOL run(const Case &c)
 		[b endEncoding];
 		factors = own;
 	}
+	id<MTLIndirectCommandBuffer> icb = nil;
+	const NSUInteger cps = c.bare ? 0 : points;
+	if (how) {
+		MTLIndirectCommandBufferDescriptor *id_ = [MTLIndirectCommandBufferDescriptor new];
+		id_.commandTypes = MTLIndirectCommandTypeDrawPatches | MTLIndirectCommandTypeDrawIndexedPatches;
+		id_.inheritPipelineState = NO, id_.inheritBuffers = NO, id_.maxVertexBufferBindCount = 12;
+		icb = [dev newIndirectCommandBufferWithDescriptor:id_ maxCommandCount:1 options:MTLResourceStorageModeShared];
+		id<MTLBuffer> pi = c.patchIndex ? patchBuffer : nil;
+		if (!icb) {
+			printf("FAIL %s%s: no indirect command buffer\n", c.name, kHow[how]);
+			return NO;
+		}
+		if (how == Shader) {
+			id<MTLComputePipelineState> k = [dev newComputePipelineStateWithFunction:[lib newFunctionWithName:@"encode"] error:&e];
+			id<MTLBuffer> handle = [dev newBufferWithLength:256 options:MTLResourceStorageModeShared];
+			id<MTLArgumentEncoder> ae = [[lib newFunctionWithName:@"encode"] newArgumentEncoderWithBufferIndex:0];
+			[ae setArgumentBuffer:handle offset:0];
+			[ae setIndirectCommandBuffer:icb atIndex:0];
+			const Enc x = { p.gpuResourceID, values.gpuAddress, n.gpuAddress, recs.gpuAddress, pi.gpuAddress, c.index ? idBuffer.gpuAddress : 0, factors.gpuAddress,
+				            (uint32_t)cps, (uint32_t)c.start, (uint32_t)c.count, (uint32_t)c.instances, (uint32_t)c.base, (uint32_t)c.instanceStride,
+				            (uint32_t)c.index, c.scale ?: 1 };
+			id<MTLComputeCommandEncoder> ce = [cb computeCommandEncoder];
+			[ce setComputePipelineState:k];
+			[ce setBuffer:handle offset:0 atIndex:0];
+			[ce setBytes:&x length:sizeof x atIndex:1];
+			[ce useResource:icb usage:MTLResourceUsageWrite];
+			[ce dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+			[ce endEncoding];
+		} else {
+			id<MTLIndirectRenderCommand> r = [icb indirectRenderCommandAtIndex:0];
+			[r setRenderPipelineState:p];
+			for (int k = 0; k < 3 && !c.bare; k++)
+				[r setVertexBuffer:values offset:4 * k atIndex:1 + k];
+			[r setVertexBuffer:n offset:0 atIndex:10];
+			[r setVertexBuffer:recs offset:0 atIndex:11];
+			if (c.index)
+				[r drawIndexedPatches:cps patchStart:c.start patchCount:c.count patchIndexBuffer:pi patchIndexBufferOffset:0 controlPointIndexBuffer:idBuffer
+				    controlPointIndexBufferOffset:0 instanceCount:c.instances baseInstance:c.base tessellationFactorBuffer:factors
+				    tessellationFactorBufferOffset:0 tessellationFactorBufferInstanceStride:c.instanceStride];
+			else
+				[r drawPatches:cps patchStart:c.start patchCount:c.count patchIndexBuffer:pi patchIndexBufferOffset:0 instanceCount:c.instances baseInstance:c.base
+				    tessellationFactorBuffer:factors tessellationFactorBufferOffset:0 tessellationFactorBufferInstanceStride:c.instanceStride];
+			if (how == Late)
+				(void)icb.gpuResourceID;
+		}
+	}
 	MTLRenderPassDescriptor *rp = [MTLRenderPassDescriptor renderPassDescriptor];
 	rp.colorAttachments[0].texture = t, rp.colorAttachments[0].loadAction = MTLLoadActionClear, rp.colorAttachments[0].storeAction = MTLStoreActionStore;
 	id<MTLRenderCommandEncoder> r = [cb renderCommandEncoderWithDescriptor:rp];
-	[r setRenderPipelineState:p];
 	[r setCullMode:c.cull];
+	if (how) {
+		for (id<MTLResource> b in @[ values, factors, patchBuffer, idBuffer ])
+			[r useResource:b usage:MTLResourceUsageRead stages:MTLRenderStageVertex];
+		for (id<MTLResource> b in @[ n, recs ])
+			[r useResource:b usage:MTLResourceUsageRead | MTLResourceUsageWrite stages:MTLRenderStageVertex];
+		[r executeCommandsInBuffer:icb withRange:NSMakeRange(0, 1)];
+	} else {
+	[r setRenderPipelineState:p];
 	for (int k = 0; k < 3 && !c.bare; k++)
 		[r setVertexBuffer:values offset:4 * k atIndex:1 + k];
 	[r setVertexBuffer:n offset:0 atIndex:10];
@@ -130,7 +199,6 @@ static BOOL run(const Case &c)
 	if (c.scale)
 		[r setTessellationFactorScale:c.scale];
 	id<MTLBuffer> pi = c.patchIndex ? patchBuffer : nil;
-	const NSUInteger cps = c.bare ? 0 : points;
 	if (c.index && c.indirect)
 		[r drawIndexedPatches:cps patchIndexBuffer:pi patchIndexBufferOffset:0 controlPointIndexBuffer:idBuffer controlPointIndexBufferOffset:0 indirectBuffer:arguments indirectBufferOffset:0];
 	else if (c.index)
@@ -140,6 +208,7 @@ static BOOL run(const Case &c)
 		[r drawPatches:cps patchIndexBuffer:pi patchIndexBufferOffset:0 indirectBuffer:arguments indirectBufferOffset:0];
 	else
 		[r drawPatches:cps patchStart:c.start patchCount:c.count patchIndexBuffer:pi patchIndexBufferOffset:0 instanceCount:c.instances baseInstance:c.base];
+	}
 	[r endEncoding];
 	id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
 	[b copyFromTexture:t sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(Cell * Columns, Cell * Rows, 1)
@@ -225,7 +294,7 @@ static BOOL run(const Case &c)
 		}
 	const BOOL ok = !cb.error && !missing && !extra && !pixel && !turned && thirds;
 	if (!ok || loud) {
-		printf("%s %s: %zu points wanted, %zu made (%u vertices), %zu missing, %zu extra, %d pixels wrong, %d facing the other way%s%s\n", ok ? "ok  " : "FAIL", c.name,
+		printf("%s %s%s: %zu points wanted, %zu made (%u vertices), %zu missing, %zu extra, %d pixels wrong, %d facing the other way%s%s\n", ok ? "ok  " : "FAIL", c.name, kHow[how],
 		       want.size(), got.size(), made, missing, extra, pixel, turned, thirds ? "" : ", u + v + w not 1", cb.error ? cb.error.localizedDescription.UTF8String : "");
 		auto show = [](const char *what, const Point &x) {
 			printf("       %s: patch %u instance %u base %u at %.5f %.5f, points %g .. %g, own %g, each %g\n", what, std::get<0>(x), std::get<1>(x), std::get<2>(x),
@@ -305,9 +374,12 @@ int main(int argc, char **argv)
 		more("no control points", false, [&](Case &c) { c.bare = true; });
 		for (const Case &c : all)
 			if (!only || strstr(c.name, only))
-				@autoreleasepool {
-					cases++, wrong += !run(c);
-				}
+				for (int how = Encoder; how <= Shader; how++)
+					@autoreleasepool {
+						if (how && (c.indirect || c.scale))   // (Metal has neither for commands)
+							continue;
+						cases++, wrong += !run(c, (How)how);
+					}
 		printf("tessellation-probe: %d of %d cases wrong on %s\n", wrong, cases, dev.name.UTF8String);
 	}
 	return wrong != 0;

@@ -8400,8 +8400,17 @@ static NSError *indirectGroups(RDNA4MTLDevice *device, id<MTLBuffer> b, NSUInteg
 // was (executeLate:). Buffers are addresses there and pipelines their gpuResourceIDs, kept alive by the app, as Metal has it. ponytail: the
 // CPU waits for the card once an execute; the card's own indirect draws (argsGpu) would do where the pipeline and the buffers are the encoder's.
 struct IndirectBinding { NSUInteger index, offset, stride; id<MTLBuffer> buffer; BOOL strided; uint64_t address; };   // address: a record's, without a buffer
+// A drawPatches' arguments; a shader's record of one has addresses and no buffers (the offsets are 0 then)
+struct PatchDraw {
+	NSUInteger points, start, count, instances, base;
+	id<MTLBuffer> factors, indices, controls, indirect;   // the last three may be nil
+	NSUInteger factorsAt, stride, indicesAt, controlsAt, indirectAt;
+	float scale;
+	uint64_t factorsGpu, indicesGpu, controlsGpu;
+};
+
 struct IndirectCommand {
-	enum Kind { None, Draw, DrawIndexed, Groups, Threads } kind = None;
+	enum Kind { None, Draw, DrawIndexed, Groups, Threads, Patches } kind = None;
 	id pipeline;
 	std::vector<IndirectBinding> buffers[2];                       // vertex or kernel, fragment
 	std::vector<std::pair<NSUInteger, NSUInteger>> groupMemory;   // threadgroup memory: index, length
@@ -8412,6 +8421,7 @@ struct IndirectCommand {
 	id<MTLBuffer> indexBuffer;
 	uint64_t indexAddress = 0;   // a record's, without a buffer
 	MTLSize grid = {}, group = {};
+	PatchDraw patches = {};      // (its count and instances above too)
 	BOOL barrier = NO;
 	// (macOS 26) state of its own; not set: the encoder's
 	BOOL ownDepthState = NO, ownCull = NO, ownWinding = NO, ownBias = NO, ownClamp = NO, ownLines = NO, depthClamp = NO, lines = NO;
@@ -8460,12 +8470,23 @@ static void putRecord(uint32_t *r, const IndirectCommand &c)
 		r[RDNA4_MTLC_ICB_BASE_INSTANCE] = (uint32_t)c.baseInstance;
 		r[RDNA4_MTLC_ICB_INDEX_BYTES] = c.indexType == MTLIndexTypeUInt32 ? 4 : 2;
 		put64(RDNA4_MTLC_ICB_INDICES, c.indexBuffer ? c.indexBuffer.gpuAddress + c.indexOffset : 0);
+	} else if (c.kind == IndirectCommand::Patches) {
+		const PatchDraw &p = c.patches;
+		auto at = [](id<MTLBuffer> b, NSUInteger offset) { return b ? b.gpuAddress + offset : 0; };
+		r[RDNA4_MTLC_ICB_TYPE] = (uint32_t)p.points, r[RDNA4_MTLC_ICB_COUNT] = (uint32_t)p.count, r[RDNA4_MTLC_ICB_START] = (uint32_t)p.start;
+		r[RDNA4_MTLC_ICB_INSTANCES] = (uint32_t)p.instances, r[RDNA4_MTLC_ICB_BASE_INSTANCE] = (uint32_t)p.base;
+		r[RDNA4_MTLC_ICB_FACTOR_STRIDE] = (uint32_t)p.stride;
+		memcpy(r + RDNA4_MTLC_ICB_FACTOR_SCALE, &p.scale, 4);
+		put64(RDNA4_MTLC_ICB_INDICES, at(p.controls, p.controlsAt));
+		put64(RDNA4_MTLC_ICB_PATCHES_AT, at(p.indices, p.indicesAt));
+		put64(RDNA4_MTLC_ICB_FACTORS, at(p.factors, p.factorsAt));
 	} else if (c.kind) {
 		const NSUInteger sizes[] = { c.grid.width, c.grid.height, c.grid.depth, c.group.width, c.group.height, c.group.depth };
 		for (int i = 0; i < 6; i++)
 			r[RDNA4_MTLC_ICB_GRID + i] = (uint32_t)sizes[i];
 	}
-	static const uint32_t kinds[] = { 0, RDNA4_MTLC_ICB_DRAW, RDNA4_MTLC_ICB_DRAW_INDEXED, RDNA4_MTLC_ICB_GROUPS, RDNA4_MTLC_ICB_THREADS };
+	static const uint32_t kinds[] = { 0, RDNA4_MTLC_ICB_DRAW, RDNA4_MTLC_ICB_DRAW_INDEXED, RDNA4_MTLC_ICB_GROUPS, RDNA4_MTLC_ICB_THREADS,
+		                              RDNA4_MTLC_ICB_PATCHES };
 	if (c.kind || c.refused)
 		r[RDNA4_MTLC_ICB_KIND] = c.refused ? RDNA4_MTLC_ICB_REFUSED : kinds[c.kind];
 }
@@ -8479,11 +8500,11 @@ static IndirectCommand ofRecord(const uint32_t *r, BOOL inheritsBuffers)
 		return c;
 	auto get64 = [&](unsigned at) { uint64_t v; memcpy(&v, r + at, 8); return v; };
 	if (kind >= RDNA4_MTLC_ICB_REFUSED) {
-		c.refused = @"what the CPU was refused, patches or a mesh stage";
+		c.refused = @"what the CPU was refused, or a mesh stage";
 		return c;
 	}
 	static const IndirectCommand::Kind kinds[] = { IndirectCommand::None, IndirectCommand::Draw, IndirectCommand::DrawIndexed, IndirectCommand::Groups,
-		                                           IndirectCommand::Threads };
+		                                           IndirectCommand::Threads, IndirectCommand::Patches };
 	c.kind = kinds[kind];
 	c.pipeline = stateOf(get64(RDNA4_MTLC_ICB_PIPELINE));
 	for (int table = 0; table < 2 && !inheritsBuffers; table++)
@@ -8507,6 +8528,12 @@ static IndirectCommand ofRecord(const uint32_t *r, BOOL inheritsBuffers)
 		c.type = (MTLPrimitiveType)r[RDNA4_MTLC_ICB_TYPE], c.count = r[RDNA4_MTLC_ICB_COUNT], c.instances = r[RDNA4_MTLC_ICB_INSTANCES];
 		c.start = r[RDNA4_MTLC_ICB_START], c.baseVertex = (int32_t)r[RDNA4_MTLC_ICB_START], c.baseInstance = r[RDNA4_MTLC_ICB_BASE_INSTANCE];
 		c.indexType = r[RDNA4_MTLC_ICB_INDEX_BYTES] == 4 ? MTLIndexTypeUInt32 : MTLIndexTypeUInt16, c.indexAddress = get64(RDNA4_MTLC_ICB_INDICES);
+	} else if (kind == RDNA4_MTLC_ICB_PATCHES) {
+		PatchDraw &p = c.patches;
+		p.points = r[RDNA4_MTLC_ICB_TYPE], p.start = r[RDNA4_MTLC_ICB_START], p.count = c.count = r[RDNA4_MTLC_ICB_COUNT];
+		p.instances = c.instances = r[RDNA4_MTLC_ICB_INSTANCES], p.base = r[RDNA4_MTLC_ICB_BASE_INSTANCE], p.stride = r[RDNA4_MTLC_ICB_FACTOR_STRIDE];
+		memcpy(&p.scale, r + RDNA4_MTLC_ICB_FACTOR_SCALE, 4);
+		p.controlsGpu = get64(RDNA4_MTLC_ICB_INDICES), p.indicesGpu = get64(RDNA4_MTLC_ICB_PATCHES_AT), p.factorsGpu = get64(RDNA4_MTLC_ICB_FACTORS);
 	} else {
 		const uint32_t *g = r + RDNA4_MTLC_ICB_GRID;
 		c.grid = MTLSizeMake(g[0], g[1], g[2]), c.group = MTLSizeMake(g[3], g[4], g[5]);
@@ -8659,15 +8686,32 @@ static IndirectCommand ofRecord(const uint32_t *r, BOOL inheritsBuffers)
 - (void)setStageInRegion:(MTLRegion)region { }
 - (void)setImageblockWidth:(NSUInteger)width height:(NSUInteger)height { }
 
-// (no buffer is made for these: newIndirectCommandBufferWithDescriptor:)
+- (void)patches:(const PatchDraw &)p of:(MTLIndirectCommandType)type
+{
+	if (!p.factors)
+		return [self refuse:@"patches without tessellation factors"];
+	[self kind:IndirectCommand::Patches of:type];
+	c.patches = p, c.count = p.count, c.instances = p.instances;
+	[self changed];
+}
 - (void)drawPatches:(NSUInteger)points patchStart:(NSUInteger)start patchCount:(NSUInteger)count patchIndexBuffer:(id<MTLBuffer>)indices
      patchIndexBufferOffset:(NSUInteger)offset instanceCount:(NSUInteger)instances baseInstance:(NSUInteger)baseInstance
    tessellationFactorBuffer:(id<MTLBuffer>)factors tessellationFactorBufferOffset:(NSUInteger)factorOffset
-    tessellationFactorBufferInstanceStride:(NSUInteger)stride { [self refuse:@"patches"]; }
+    tessellationFactorBufferInstanceStride:(NSUInteger)stride
+{
+	[self patches:{ .points = points, .start = start, .count = count, .instances = instances, .base = baseInstance, .factors = factors, .indices = indices,
+		            .factorsAt = factorOffset, .stride = stride, .indicesAt = offset, .scale = 1 } of:MTLIndirectCommandTypeDrawPatches];
+}
 - (void)drawIndexedPatches:(NSUInteger)points patchStart:(NSUInteger)start patchCount:(NSUInteger)count patchIndexBuffer:(id<MTLBuffer>)indices
        patchIndexBufferOffset:(NSUInteger)offset controlPointIndexBuffer:(id<MTLBuffer>)controls controlPointIndexBufferOffset:(NSUInteger)controlOffset
                 instanceCount:(NSUInteger)instances baseInstance:(NSUInteger)baseInstance tessellationFactorBuffer:(id<MTLBuffer>)factors
-    tessellationFactorBufferOffset:(NSUInteger)factorOffset tessellationFactorBufferInstanceStride:(NSUInteger)stride { [self refuse:@"patches"]; }
+    tessellationFactorBufferOffset:(NSUInteger)factorOffset tessellationFactorBufferInstanceStride:(NSUInteger)stride
+{
+	[self patches:{ .points = points, .start = start, .count = count, .instances = instances, .base = baseInstance, .factors = factors, .indices = indices,
+		            .controls = controls, .factorsAt = factorOffset, .stride = stride, .indicesAt = offset, .controlsAt = controlOffset, .scale = 1 }
+	             of:MTLIndirectCommandTypeDrawIndexedPatches];
+}
+// (no buffer is made for these: newIndirectCommandBufferWithDescriptor:)
 - (void)setObjectThreadgroupMemoryLength:(NSUInteger)length atIndex:(NSUInteger)index { [self refuse:@"an object stage"]; }
 - (void)setObjectBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index { [self refuse:@"an object stage"]; }
 - (void)setMeshBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index { [self refuse:@"a mesh stage"]; }
@@ -9649,12 +9693,21 @@ struct DrawStep {
 };
 
 // A drawPatches as recorded
-struct PatchDraw {
-	NSUInteger points, start, count, instances, base;
-	id<MTLBuffer> factors, indices, controls, indirect;   // the last three may be nil
-	NSUInteger factorsAt, stride, indicesAt, controlsAt, indirectAt;
-	float scale;
-};
+// The same of memory known by its address alone (a shader's record): copied by the card, wherever it lies
+// ponytail: a wait for the card each time; a draw's reads in one copy when an app encodes many patch draws in shaders
+static NSError *readAddress(RDNA4MTLDevice *device, uint64_t at, void *into, NSUInteger bytes, NSString *what)
+{
+	id<MTLBuffer> back = [device newBufferWithLength:bytes options:MTLResourceStorageModeShared];
+	if (!at || !cpuOf(back))
+		return rdna4Error([what stringByAppendingString:at ? @": no memory to read them into" : @" without a buffer"], 0);
+	const RDNA4Copy copy = { at, back.gpuAddress, bytes };
+	if (NSError *why = [device gpuBarrier:&copy count:1 fresh:YES flushAfter:YES])
+		return why;
+	if (NSError *why = [device drainGfx])
+		return why;
+	memcpy(into, cpuOf(back), bytes);
+	return nil;
+}
 
 // (work queue) The triangles of `p` into `d`, their memory kept by `cb`; d->count 0: nothing to draw
 static NSError *cutPatches(RDNA4MTLDevice *device, RDNA4MTLCommandBuffer *cb, PatchDraw p, const patches::Kind &kind, RDNA4Draw *d)
@@ -9673,19 +9726,23 @@ static NSError *cutPatches(RDNA4MTLDevice *device, RDNA4MTLCommandBuffer *cb, Pa
 		return nil;
 	if (p.count > UINT32_MAX || times > UINT32_MAX / p.count || (p.count * times) >> (32 - RDNA4_MTLC_PATCH_POINT_BITS))
 		return rdna4Error([NSString stringWithFormat:@"%lu patches in a draw: more than it can have", (unsigned long)(p.count * times)], 0);
-	std::vector<uint32_t> ids(p.indices ? p.count : 0);
-	if (p.indices)
-		if (NSError *why = readIndirect(device, p.indices, p.indicesAt + 4 * p.start, ids.data(), 4 * p.count, @"patch indices"))
+	auto read = [&](id<MTLBuffer> b, uint64_t address, NSUInteger at, void *into, NSUInteger length, NSString *what) {
+		return b ? readIndirect(device, b, at, into, length, what) : readAddress(device, address ? address + at : 0, into, length, what);
+	};
+	const BOOL indexed = p.indices || p.indicesGpu;
+	std::vector<uint32_t> ids(indexed ? p.count : 0);
+	if (indexed)
+		if (NSError *why = read(p.indices, p.indicesGpu, p.indicesAt + 4 * p.start, ids.data(), 4 * p.count, @"patch indices"))
 			return why;
 	patches::Cutter cutter(kind, p.scale);
 	const NSUInteger each = kind.perPatch() ? p.count : 1;
 	std::vector<__fp16> halves(each * kind.factors());
 	for (NSUInteger i = 0; i < times; i++) {
 		const NSUInteger at = p.factorsAt + (kind.perInstance() ? (p.base + i) * p.stride : 0) + (kind.perPatch() ? p.start * bytes : 0);
-		if (NSError *why = readIndirect(device, p.factors, at, halves.data(), each * bytes, @"tessellation factors"))
+		if (NSError *why = read(p.factors, p.factorsGpu, at, halves.data(), each * bytes, @"tessellation factors"))
 			return why;
 		for (NSUInteger k = 0; k < p.count; k++)
-			if (!cutter.add(&halves[kind.perPatch() ? k * kind.factors() : 0], p.indices ? ids[k] : (uint32_t)(p.start + k), (uint32_t)i))
+			if (!cutter.add(&halves[kind.perPatch() ? k * kind.factors() : 0], indexed ? ids[k] : (uint32_t)(p.start + k), (uint32_t)i))
 				return rdna4Error(@"more patches than a draw can have", 0);
 	}
 	const patches::Made &made = cutter.made;
@@ -9700,7 +9757,7 @@ static NSError *cutPatches(RDNA4MTLDevice *device, RDNA4MTLCommandBuffer *cb, Pa
 	[cb hold:block];
 	const uint64_t gpu = block.gpuAddress;
 	const struct { uint64_t controls; uint32_t bytes, points; uint64_t at, records; } head = {
-		p.controls ? p.controls.gpuAddress + p.controlsAt : 0, p.controls ? kind.indexBytes : 0, (uint32_t)p.points, gpu + pointsAt, gpu + recordsAt };
+		p.controls ? p.controls.gpuAddress + p.controlsAt : p.controlsGpu, p.controls || p.controlsGpu ? kind.indexBytes : 0, (uint32_t)p.points, gpu + pointsAt, gpu + recordsAt };
 	static_assert(sizeof head == 32, "the patches' block as src/kext/include/rdna4mtlc.h has it");
 	memcpy(cpu, &head, sizeof head);
 	memcpy(cpu + recordsAt, made.records.data(), recordBytes);
@@ -10962,7 +11019,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 				return rdna4Error([NSString stringWithFormat:@"%@: %s", pipeline.names, patches ? "patches drawn with an ordinary vertex function"
 				                                                                              : "a post-tessellation vertex function drawn without patches"], 0);
 			if (patches && pipeline && !pipeline.broken) {
-				if (!patches->factors)
+				if (!patches->factors && !patches->factorsGpu)
 					return rdna4Error(@"patches drawn without a tessellation factor buffer", 0);
 				if (NSError *why = cutPatches(device, cb, *patches, *pipeline.tessellation, &dd))
 					return why;
@@ -11259,7 +11316,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 		if (indirect)
 			_commandBuffer.onlyIf = ^{ return NSLocationInRange(i, *indirect); };
 		id own = icb.inheritsPipeline ? pipeline : c.pipeline;
-		if (c.refused || ![own isKindOfClass:[RDNA4MTLRenderPipeline class]] || (c.kind != IndirectCommand::Draw && c.kind != IndirectCommand::DrawIndexed)) {
+		if (c.refused || ![own isKindOfClass:[RDNA4MTLRenderPipeline class]] || (c.kind != IndirectCommand::Draw && c.kind != IndirectCommand::DrawIndexed && c.kind != IndirectCommand::Patches)) {
 			failIndirect(_commandBuffer, c.refused ?: @"a draw without a render pipeline of this device");
 		} else if (c.count && c.instances) {
 			[self setRenderPipelineState:own];
@@ -11281,6 +11338,8 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 			memcpy(_depthBias, c.ownBias ? c.depthBias : depthBias, sizeof _depthBias);
 			if (c.kind == IndirectCommand::Draw)
 				[self drawPrimitives:c.type vertexStart:c.start vertexCount:c.count instanceCount:c.instances baseInstance:c.baseInstance];
+			else if (c.kind == IndirectCommand::Patches)
+				[self patches:c.patches];
 			else if ((_indexAddress = c.indexAddress))
 				[self record:c.type start:(uint32_t)c.baseVertex count:c.count instances:c.instances baseInstance:c.baseInstance indices:nil offset:0 type:c.indexType],
 				    _indexAddress = 0;
@@ -18955,12 +19014,13 @@ RDNA4_ANSWER_MISSING
 	return [[RDNA4MTLHeap alloc] initWithDevice:self descriptor:descriptor];
 }
 
-// Draws and dispatches (see RDNA4MTLIndirectCommandBuffer); nil for patches and mesh stages, as for a mix of draws and dispatches, which
+// Draws and dispatches (see RDNA4MTLIndirectCommandBuffer); nil for mesh stages, as for a mix of draws and dispatches, which
 // Metal does not have.
 - (id<MTLIndirectCommandBuffer>)newIndirectCommandBufferWithDescriptor:(MTLIndirectCommandBufferDescriptor *)descriptor maxCommandCount:(NSUInteger)count
                                                                 options:(MTLResourceOptions)options
 {
-	const NSUInteger types = descriptor.commandTypes, draws = MTLIndirectCommandTypeDraw | MTLIndirectCommandTypeDrawIndexed;
+	const NSUInteger types = descriptor.commandTypes, draws = MTLIndirectCommandTypeDraw | MTLIndirectCommandTypeDrawIndexed |
+		MTLIndirectCommandTypeDrawPatches | MTLIndirectCommandTypeDrawIndexedPatches;
 	const NSUInteger dispatches = MTLIndirectCommandTypeConcurrentDispatch | MTLIndirectCommandTypeConcurrentDispatchThreads;
 	if (!types || !count || count > 1 << 24 || ((types & ~draws) && (types & ~dispatches))) {
 		RLOG(@"RDNA4MTL: an indirect command buffer of %lu commands of types 0x%lx: not supported", (unsigned long)count, (unsigned long)types);

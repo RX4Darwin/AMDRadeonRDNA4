@@ -5562,7 +5562,16 @@ static std::string lowerIndirectCommands(Module &m) {
 			put(RDNA4_MTLC_ICB_KIND, b.getInt32(name.ends_with("threads") ? RDNA4_MTLC_ICB_THREADS : RDNA4_MTLC_ICB_GROUPS));
 		} else if (name == "set_barrier" || name == "clear_barrier") {
 			put(RDNA4_MTLC_ICB_BARRIER, b.getInt32(name == "set_barrier"));
-		} else if (name.starts_with("draw_")) {   // patches, a mesh stage: refused when it is executed, as the CPU's
+		} else if (name == "draw_patches" || name == "draw_indexed_patches") {
+			// control points, first patch, patches, patch indices, (the control points' indices,) instances, base instance, factors, stride, scale
+			const unsigned to[] = {RDNA4_MTLC_ICB_TYPE, RDNA4_MTLC_ICB_START, RDNA4_MTLC_ICB_COUNT, RDNA4_MTLC_ICB_PATCHES_AT, RDNA4_MTLC_ICB_INDICES,
+			                       RDNA4_MTLC_ICB_INSTANCES, RDNA4_MTLC_ICB_BASE_INSTANCE, RDNA4_MTLC_ICB_FACTORS, RDNA4_MTLC_ICB_FACTOR_STRIDE,
+			                       RDNA4_MTLC_ICB_FACTOR_SCALE};
+			const bool indexed = name == "draw_indexed_patches";
+			for (unsigned i = 0, from = 2; i < 10; i++)
+				put(to[i], to[i] == RDNA4_MTLC_ICB_INDICES && !indexed ? b.getInt64(0) : arg(from++));
+			put(RDNA4_MTLC_ICB_KIND, b.getInt32(RDNA4_MTLC_ICB_PATCHES));
+		} else if (name.starts_with("draw_")) {   // a mesh stage: refused when it is executed, as the CPU's
 			put(RDNA4_MTLC_ICB_KIND, b.getInt32(RDNA4_MTLC_ICB_REFUSED));
 		} else if (!name.starts_with("set_")) {   // (else set for those, or for kernels no pipeline here is made from: [[stage_in]], imageblocks)
 			return c->getCalledFunction()->getName().str() + " is not supported yet";

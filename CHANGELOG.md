@@ -34,8 +34,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Shaders can encode indirect command buffers.** A renderer that picks its draws on the card (`render_command` and `compute_command` in a
   kernel) got no pipeline for that kernel. Draws, indexed draws and dispatches now work, with pipelines, buffers, threadgroup memory and, on
   macOS 26, state of their own, over what the CPU encoded or on their own, and reset, copied and executed in the same command buffer. The CPU
-  waits for the card once an execute and then submits the draws, 16384 of them in 31 ms (15 encoded by the CPU as plain draws). Patches and
-  mesh draws stay refused; visibility results count these draws too. `test/shader-icb-probe.m`: 0 of 1687 cases wrong.
+  waits for the card once an execute and then submits the draws, 16384 of them in 31 ms (15 encoded by the CPU as plain draws). Mesh
+  draws stay refused; visibility results count these draws too. `test/shader-icb-probe.m`: 0 of 1687 cases wrong.
 - **Shaders can run once a sample, and masks of samples are kept.** On multisampled targets a fragment function that asks for its sample
   (`[[sample_id]]`, a value interpolated at the sample) ran once a pixel and always saw sample 0; it now runs for each. A `[[sample_mask]]`
   it writes covers exactly those samples (it used to be all or none), one it reads is what the primitive covers, `get_num_samples` and
@@ -44,8 +44,9 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Tessellation.** Pipelines with a post-tessellation vertex function were refused and `supportsTessellation` said no. Triangle and quad
   patches now draw, with all four partition modes, patch and control point index buffers, factors a patch, an instance or both, scaled and
   capped, and indirect patch draws. The CPU cuts the patches when the draw runs, with Microsoft's reference tessellator from Mesa, and
-  waits for the card first if it is still writing the factors. Patches in indirect command buffers stay refused.
-  `test/tessellation-probe.mm`: 0 of 36 cases wrong (34 before), the same as on an Apple M5.
+  waits for the card first if it is still writing the factors. Indirect command buffers take patches as well, encoded by the CPU or by a
+  shader; a shader's makes the CPU wait for the card again, for the factors. `test/tessellation-probe.mm`: 0 of 132 cases wrong, the same as
+  on an Apple M5.
 - **8x multisampling.** Colour, depth and stencil targets of 8 samples draw, copy and resolve; the driver took 2 and 4 only. The samples lie
   where Metal, Direct3D and Vulkan have them. `test/per-sample-probe.m` 0 of 50 cases wrong, `test/samples-copy-probe.m` and
   `test/depth-resolve-probe.m` 0 of 162 each, all now with 8 samples, the same as on an Apple M5.
