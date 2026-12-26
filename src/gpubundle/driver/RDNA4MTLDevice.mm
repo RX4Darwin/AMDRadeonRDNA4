@@ -465,6 +465,7 @@ struct HeapPlace { __unsafe_unretained RDNA4MTLHeap *heap; uint64_t offset; rdna
 // textures were refused and showed black, 2026-11-23), and every allocation and free walks the list.
 static BOOL dropKept(rdna4_t *gpu, BOOL syncEvict = NO);   // (below)
 static bool outOfMemory(kern_return_t kr);
+static BOOL isWindowServer(void);
 namespace {
 struct Pooled { rdna4_t *gpu; rdna4_buffer_t buf; void *cpu; uint64_t bytes; CFAbsoluteTime at; uint64_t gen; };
 constexpr uint64_t kPoolBytes = 128ull << 20;
@@ -820,6 +821,13 @@ void piecesFree(rdna4_t *gpu, std::vector<rdna4_buffer_t> &pieces)
 	pieces.clear();
 }
 
+// The size of each of a large buffer's pieces but the last
+uint64_t pieceBytes(uint64_t bytes)
+{
+	const uint64_t count = (bytes + kPieceMax - 1) / kPieceMax;
+	return ((bytes + count - 1) / count + (2u << 20) - 1) & ~((2ull << 20) - 1);   // (at most kPieceMax, itself such a multiple)
+}
+
 // `bytes` (over kPieceMax, a multiple of 4096) at `cpu`, a page's start. The pieces are nearly equal and all but the last a multiple of
 // 2 MiB, the kext's alignment for such sizes, so that one taken after another follows it. The kext hands out a client's addresses first
 // fit: a piece that went into a hole below is held aside, which fills the hole, and taken again; one that went past the address it had to
@@ -828,8 +836,7 @@ kern_return_t piecesImport(rdna4_t *gpu, void *cpu, uint64_t bytes, uint64_t fla
 {
 	if (bytes > kLargeMax)
 		return kIOReturnNoResources;
-	const uint64_t count = (bytes + kPieceMax - 1) / kPieceMax;
-	const uint64_t size = ((bytes + count - 1) / count + (2u << 20) - 1) & ~((2ull << 20) - 1);   // (at most kPieceMax, itself such a multiple)
+	const uint64_t size = pieceBytes(bytes);
 	kern_return_t kr = KERN_SUCCESS;
 	std::vector<rdna4_buffer_t> aside;
 	{
@@ -870,8 +877,58 @@ kern_return_t piecesImport(rdna4_t *gpu, void *cpu, uint64_t bytes, uint64_t fla
 	return KERN_SUCCESS;
 }
 
-// New memory, so zeroed.
-kern_return_t largeAlloc(rdna4_t *gpu, uint64_t bytes, rdna4_buffer_t *buf, void **cpu, std::vector<rdna4_buffer_t> &pieces)
+// The same of the kext's memory (zeroed), whose use by the CPU it sees (rdna4_host_touched), so that the buffer can have a copy on the card
+// (cardCopy:). The pieces have to follow one another in the process's addresses too, and as a rule do, both being handed out first fit; one
+// that does not starts the run again, a few times. It counts in the client's host memory at the kext (kHostMaxClient), where imports do
+// not: at most kWatchedMax of it, and only while 1 GiB of that is left to other buffers. False: nothing taken.
+constexpr uint64_t kWatchedMax = 2ull << 30, kHostClientMax = 6ull << 30;
+std::atomic<uint64_t> gWatchedBytes;
+bool piecesAlloc(rdna4_t *gpu, uint64_t bytes, rdna4_buffer_t *buf, void **cpu, std::vector<rdna4_buffer_t> &pieces)
+{
+	if (gWatchedBytes.fetch_add(bytes) + bytes > kWatchedMax ||
+	    hostLiveBytes() + bytes + (1ull << 30) > MIN(kHostClientMax, installedMemory() / 2)) {
+		gWatchedBytes -= bytes;
+		return false;
+	}
+	const uint64_t size = pieceBytes(bytes);
+	std::vector<rdna4_buffer_t> aside;
+	uint8_t *base = nullptr;
+	{
+		std::lock_guard<std::mutex> hold(gLargeLock);
+		for (uint64_t at = 0; at < bytes && aside.size() < 8;) {
+			rdna4_buffer_t piece;
+			void *here = nullptr;
+			if (rdna4_alloc_host(gpu, MIN(size, bytes - at), &piece, &here))
+				break;
+			if (!pieces.empty() && (piece.gpu != pieces[0].gpu + at || here != base + at)) {
+				aside.insert(aside.end(), pieces.begin(), pieces.end());
+				pieces.clear();
+				if (at + size >= bytes) {   // (the last, it may be too small to be the first)
+					aside.push_back(piece);
+					at = 0;
+					continue;
+				}
+				at = 0;
+			}
+			if (pieces.empty())
+				base = static_cast<uint8_t *>(here);
+			pieces.push_back(piece);
+			at += size;
+		}
+	}
+	piecesFree(gpu, aside);
+	if (pieces.size() * size < bytes) {
+		piecesFree(gpu, pieces);
+		gWatchedBytes -= bytes;
+		return false;
+	}
+	*buf = { pieces[0].handle, pieces[0].gpu, bytes };
+	*cpu = base;
+	return true;
+}
+
+// New memory, so zeroed. *watched: the kext's own (piecesAlloc), given back with the pieces
+kern_return_t largeAlloc(rdna4_t *gpu, uint64_t bytes, rdna4_buffer_t *buf, void **cpu, std::vector<rdna4_buffer_t> &pieces, BOOL *watched)
 {
 	const uint64_t total = MIN(MAX(installedMemory() / 4, 4ull << 30), 12ull << 30);
 	vm_address_t base = 0;
@@ -881,6 +938,8 @@ kern_return_t largeAlloc(rdna4_t *gpu, uint64_t bytes, rdna4_buffer_t *buf, void
 		gLargeBytes -= bytes;
 		return kIOReturnNoResources;
 	}
+	if ((*watched = !isWindowServer() && piecesAlloc(gpu, bytes, buf, cpu, pieces)))
+		return KERN_SUCCESS;
 	kern_return_t kr = vm_allocate(mach_task_self(), &base, bytes, VM_FLAGS_ANYWHERE) ? kIOReturnNoMemory : KERN_SUCCESS;
 	if (!kr && (kr = piecesImport(gpu, reinterpret_cast<void *>(base), bytes, 0, buf, pieces)))
 		vm_deallocate(mach_task_self(), base, bytes);
@@ -1471,6 +1530,7 @@ static void cardWroteHost(const void *at, uint64_t bytes)
 	rdna4_buffer_t _buf;
 	void *_cpu;
 	std::vector<rdna4_buffer_t> _large;   // a large buffer's pieces (largeAlloc): _buf is all of it, at the first one's address
+	BOOL _watchedPieces;                  // they are the kext's memory (piecesAlloc)
 	NSUInteger _length;
 	MTLResourceOptions _options;
 	void (^_deallocator)(void *, NSUInteger);   // an imported buffer's owner's
@@ -1735,7 +1795,7 @@ static void cardWroteHost(const void *at, uint64_t bytes)
 	bool sameGen = false;
 	const auto take = [&] {
 		return bytes <= kPieceMax ? allocHostBuffer(device.gpu, bytes, &_buf, &_cpu, zeroed, curGen, &sameGen)
-		                          : (sameGen = false, largeAlloc(device.gpu, bytes, &_buf, &_cpu, _large));
+		                          : (sameGen = false, largeAlloc(device.gpu, bytes, &_buf, &_cpu, _large, &_watchedPieces));
 	};
 	kern_return_t kr = take();
 
@@ -1846,7 +1906,10 @@ static void cardWroteHost(const void *at, uint64_t bytes)
 		if (!_large.empty()) {
 			piecesFree(_device.gpu, _large);
 			if (!_imported) {   // (its own memory, largeAlloc's)
-				vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(_cpu), _buf.bytes);
+				if (_watchedPieces)
+					gWatchedBytes -= _buf.bytes;
+				else
+					vm_deallocate(mach_task_self(), reinterpret_cast<vm_address_t>(_cpu), _buf.bytes);
 				gLargeBytes -= _buf.bytes;
 			}
 		}
@@ -2036,16 +2099,32 @@ static NSUInteger cardCopiesDrop(void)
 	return card;
 }
 
+// rdna4_host_touched for the whole buffer
+- (kern_return_t)hostTouched:(int *)touched watch:(BOOL)watch
+{
+	if (_large.empty())
+		return rdna4_host_touched(_device.gpu, &_buf, watch, touched);
+	int any = 0;
+	for (const rdna4_buffer_t &piece : _large) {
+		int one = 1;
+		if (const kern_return_t kr = rdna4_host_touched(_device.gpu, &piece, watch, &one))
+			return *touched = 1, kr;
+		any |= one;
+	}
+	*touched = any;
+	return KERN_SUCCESS;
+}
+
 // (work queue) The copy for a kernel recorded when writesEncoded was `writes`, nil: it reads the buffer itself. Made at the second such
 // kernel in a row with nothing written between, or at once with `again` (the kernel is known to read its inputs many times over).
 - (RDNA4MTLBuffer *)cardCopy:(uint64_t)writes again:(BOOL)again copied:(BOOL *)copied error:(NSError **)why
 {
-	if (_unwatchable || !_allocated || !_buf.handle || !_large.empty() || _length < kCardMin || !cardCopiesOn())
+	if (_unwatchable || !_allocated || !_buf.handle || (!_large.empty() && !_watchedPieces) || _length < kCardMin || !cardCopiesOn())
 		return nil;
 	const uint64_t run = _writesRun.load() + gWritesRun.load(), disk = diskBytesRead();
 	int touched = 1;
 	if (_watched && writes <= _watchEncoded && run == _watchRun && disk == _watchDisk)
-		rdna4_host_touched(_device.gpu, &_buf, 0, &touched);
+		[self hostTouched:&touched watch:NO];
 	RDNA4MTLBuffer *card = nil;
 	{
 		std::lock_guard<std::mutex> hold(gCardLock);   // (dropKept, on any thread, takes _card)
@@ -2075,7 +2154,7 @@ static NSUInteger cardCopiesDrop(void)
 			gCarded.push_back(self);
 			_listed = YES;
 		}
-		if (rdna4_host_touched(_device.gpu, &_buf, 1, &touched)) {   // (a kext before 0.5.11, or a kernel it does not know)
+		if ([self hostTouched:&touched watch:YES]) {   // (a kext before 0.5.11, or a kernel it does not know)
 			_unwatchable = YES;
 			return nil;
 		}
@@ -9529,7 +9608,8 @@ static std::shared_ptr<NSRange> indirectRange(RDNA4MTLCommandBuffer *cb, id<MTLI
 // work around it, and the kernel reads the copies. Which kernels gain is measured: the first dispatch of a kernel over a given amount is
 // timed as it is; if it took several times what reading its inputs once does, the next is timed with the copies, and the faster way kept.
 // RDNA4_REREAD=0: never copied.
-// An input that nothing writes between two kernels keeps its copy (cardCopy:); only the others are copied for every dispatch.
+// An input that nothing writes between two kernels keeps its copy (cardCopy:); only the others are copied for every dispatch, and of those
+// none over kRereadMax: a language model's output matrix (311 MB in Qwen3-8B) is read once a token, from its kept copy.
 enum { kRereadUnknown, kRereadTry, kRereadCopy, kRereadDirect };
 struct Reread { int state; uint64_t us; };
 constexpr uint64_t kRereadMin = 1 << 20, kRereadMax = 256 << 20, kRereadThreads = 1 << 14, kHostBytesPerUs = 25000;
@@ -9600,7 +9680,7 @@ static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pi
 	NSError *why = timed ? [device drainGfx] : nil;
 	const uint64_t t0 = nowUs();
 	for (uint32_t i = 0; !why && r.state != kRereadUnknown && i < step.hosts; i++) {
-		const uint64_t to = [device rereadCopy:i bytes:step.host[i].bytes];
+		const uint64_t to = step.host[i].bytes <= kRereadMax ? [device rereadCopy:i bytes:step.host[i].bytes] : 0;
 		if (!to || ![device copyBytesByKernel:step.host[i].from to:to bytes:step.host[i].bytes error:&why])
 			continue;   // (this one read where it is)
 		uint64_t address;
@@ -9796,7 +9876,7 @@ static NSError *runRereading(RDNA4MTLDevice *device, RDNA4MTLComputePipeline *pi
 				if (!b || b.vram || b.stageChunk || (pipeline.written >> i & 1))
 					continue;
 				const uint64_t from = _addresses[i] & ~15ull, end = (b.gpuAddress + b.length + 15) & ~15ull;
-				BOOL alone = from < end && end - from >= kRereadMin && end - from <= kRereadMax;
+				BOOL alone = from < end && end - from >= kRereadMin && (end - from <= kRereadMax || b.length > kPieceMax);
 				for (uint32_t j = 0; j < n && alone; j++)   // memory the kernel also writes, it may read back: left where it is
 					if ((pipeline.written >> j & 1) && _bound[j] && _bound[j].gpuAddress < end && _bound[j].gpuAddress + _bound[j].length > from)
 						alone = NO;

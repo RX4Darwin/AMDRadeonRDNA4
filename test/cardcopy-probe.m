@@ -1,5 +1,6 @@
 // The driver's copies on the card of host buffers (cardCopy: in RDNA4MTLDevice.mm): a kernel sums a Shared buffer that is read again and
 // again, written in between in every way there is; each sum must be of what was last written. RDNA4_CARDCOPY=0: the same without copies.
+// The buffer is of 16 MiB, or of as many as the first argument says (over 256 it is made of pieces); the second: how many rounds, 60.
 // clang -fobjc-arc -O2 test/cardcopy-probe.m -framework Metal -framework Foundation -framework CoreGraphics
 #import <Metal/Metal.h>
 #include <fcntl.h>
@@ -16,7 +17,7 @@ static NSString *const kSource = @"#include <metal_stdlib>\nusing namespace meta
 static id<MTLDevice> dev;
 static id<MTLCommandQueue> queue;
 static id<MTLComputePipelineState> total, put, putThrough;
-static const uint32_t kWords = 4 << 20;
+static uint32_t kWords = 4 << 20;
 static int wrong, checks;
 
 static void encodeTotal(id<MTLCommandBuffer> cb, id<MTLBuffer> in, id<MTLBuffer> out)
@@ -59,8 +60,10 @@ static void encodePut(id<MTLCommandBuffer> cb, id<MTLBuffer> to, uint32_t at, ui
 	[e endEncoding];
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+	const int rounds = argc > 2 ? atoi(argv[2]) : 60;
+	kWords = (argc > 1 ? atoi(argv[1]) : 16) << 18;
 	@autoreleasepool {
 		dev = MTLCreateSystemDefaultDevice();
 		queue = [dev newCommandQueue];
@@ -82,7 +85,7 @@ int main(void)
 		arc4random_buf(file, 1 << 20);
 		write(fd, file, 1 << 20);
 
-		for (int round = 0; round < 60; round++) @autoreleasepool {
+		for (int round = 0; round < rounds; round++) @autoreleasepool {
 			// read often enough that a copy exists, whatever the back-off after the last round's writes
 			for (int i = 0; i < 3 + (round % 5) * 40; i++) {
 				const uint32_t got = sum(in);
@@ -158,7 +161,7 @@ int main(void)
 		unlink(path);
 		NSDate *t = [NSDate date];
 		for (int i = 0; i < 300; i++) @autoreleasepool { sum(in); }
-		printf("%d of %d wrong; %.0f us a read of 16 MiB\n", wrong, checks, -t.timeIntervalSinceNow / 300 * 1e6);
+		printf("%d of %d wrong; %.0f us a read of %u MiB\n", wrong, checks, -t.timeIntervalSinceNow / 300 * 1e6, kWords >> 18);
 	}
 	return wrong != 0;
 }
