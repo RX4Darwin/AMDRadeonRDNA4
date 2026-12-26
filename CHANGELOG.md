@@ -97,6 +97,9 @@ otherwise). The newest version is on top. How versions and branches work is in `
   `test/primitive-id-probe.m`: 26 cases, the same on an M5.
 - **More of what fragment functions take and give**: a stencil reference (`[[stencil]]`), `interpolant<T, P>`, the lane's index and its
   quad's, and `simd_is_helper_thread`. Pipelines with one of them were not made. `test/fragment-io-probe.m`: 18 cases, the same on an M5.
+- **Kernel functions that were refused**: atomic store and compare-exchange on textures of every kind, `quad_shuffle_and_fill_up` and
+  `_down`, `simd_active_threads_mask`, `quad_active_threads_mask`, and the arguments `dispatch_simdgroups_per_threadgroup` and
+  `dispatch_quadgroups_per_threadgroup`.
 - **Quad functions in fragment functions** (`quad_sum`, `quad_shuffle`, ...) count the quad's helper lanes too, as on Apple's GPUs.
 - **A shader that calls something the translator has no code for is refused.** One got through as a jump to address 0 and hung the graphics
   ring.

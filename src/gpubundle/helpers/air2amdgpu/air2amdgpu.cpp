@@ -492,7 +492,7 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 		}
 		return r;
 	}
-	if (op.starts_with("quad_") && what != "shuffle_xor") {
+	if (op.starts_with("quad_") && what != "shuffle_xor" && !what.starts_with("shuffle_and_fill_")) {
 		// the others: q, the lane within its quad (0-3); a shuffle past the quad's edge keeps the lane's own value, votes see its active lanes
 		Value *q = b.CreateAnd(lane, 3), *base = b.CreateAnd(lane, ~3u);
 		auto at = [&](Value *k) { return b.CreateOr(base, b.CreateAnd(k, 3)); };
@@ -505,8 +505,8 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 			Value *v = shuffle(x, at(from));
 			return v ? b.CreateSelect(up ? b.CreateICmpUGE(q, d) : b.CreateICmpULT(from, b.getInt32(4)), v, x) : nullptr;
 		}
-		if (what == "ballot")
-			return b.CreateZExtOrTrunc(votes(x), t);
+		if (what == "ballot" || what == "active_threads_mask")
+			return b.CreateZExtOrTrunc(votes(x ? x : b.getTrue()), t);
 		if (what == "any")
 			return b.CreateICmpNE(votes(x), b.getInt32(0));
 		if (what == "all")
@@ -543,12 +543,12 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 		return v ? b.CreateSelect(inside, v, x) : nullptr;
 	}
 	if (what == "shuffle_and_fill_up" || what == "shuffle_and_fill_down") {
-		// (data, filling, delta[, modulo: 32]): data shuffled within each `modulo` lanes, and past their edge the filling's lanes from the other
+		// (data, filling, delta[, modulo: 32, a quad's 4]): data shuffled within each `modulo` lanes, and past their edge the filling's lanes from the other
 		// end: one long row of data and filling, moved by delta
 		const bool up = what.ends_with("up");
 		Value *d = b.CreateZExtOrTrunc(c->getArgOperand(2), b.getInt32Ty());
-		Value *m = c->arg_size() > 3 ? b.CreateZExtOrTrunc(c->getArgOperand(3), b.getInt32Ty()) : b.getInt32(32);
-		Value *at = b.CreateURem(lane, m), *first = b.CreateSub(lane, at);
+		Value *m = c->arg_size() > 3 ? b.CreateZExtOrTrunc(c->getArgOperand(3), b.getInt32Ty()) : b.getInt32(op.starts_with("quad_") ? 4 : 32);
+		Value *at = b.CreateURem(op.starts_with("quad_") ? b.CreateAnd(lane, 3) : lane, m), *first = b.CreateSub(lane, at);
 		Value *to = up ? b.CreateSub(at, d) : b.CreateAdd(at, d);
 		Value *inside = up ? b.CreateICmpUGE(at, d) : b.CreateICmpULT(to, m);
 		Value *wrapped = b.CreateAdd(first, b.CreateSelect(inside, to, up ? b.CreateAdd(to, m) : b.CreateSub(to, m)));
@@ -556,8 +556,8 @@ static Value *simdOp(IRBuilder<> &b, StringRef op, CallInst *c) {
 		Value *own = shuffle(x, wrapped), *fill = shuffle(c->getArgOperand(1), wrapped);
 		return own && fill ? b.CreateSelect(inside, own, fill) : nullptr;
 	}
-	if (what == "ballot")
-		return b.CreateZExt(ballot(x), t);
+	if (what == "ballot" || what == "active_threads_mask")
+		return b.CreateZExt(ballot(x ? x : b.getTrue()), t);
 	if (what == "any")
 		return b.CreateICmpNE(ballot(x), b.getInt32(0));
 	if (what == "all")
@@ -1143,6 +1143,7 @@ static bool imageCall(IRBuilder<> &b, CallInst *c, StringRef name, bool quads, f
 	Value *t = descriptor(0, 8), *rounding = b.getInt32(0);
 
 	if (!sampled) {
+		Value *stored = what == Atomic && atomic == "store" ? take(isVector(4, false)) : nullptr;   // (before the place)
 		Value *xy = take(isVector(dims, false)), *face = cube ? take(isInt) : nullptr, *slice = array ? take(isInt) : nullptr;
 		if (!xy || (cube && !face) || (array && !slice))
 			return false;
@@ -1151,7 +1152,7 @@ static bool imageCall(IRBuilder<> &b, CallInst *c, StringRef name, bool quads, f
 			coords.push_back(b.CreateZExtOrTrunc(element(xy, i), it));
 		// a constant or run-time offset, added (a read's comes with its sampler, but in 1D the sampler comes alone)
 		const bool offsets = !cube && !ms && !buffer &&
-		                     (what == Read ? sampler && c->arg_size() - at > 2 : what == Atomic && at < c->arg_size() && (atomic == "load" ? c->arg_size() - at > 2 : !isVector(4, false)(c->getArgOperand(at)->getType())));
+		                     (what == Read ? sampler && c->arg_size() - at > 2 : what == Atomic && at < c->arg_size() && (atomic == "load" || stored ? c->arg_size() - at > 2 : c->getArgOperand(at)->getType()->isIntOrIntVectorTy() && !isVector(4, false)(c->getArgOperand(at)->getType())));
 		if (offsets) {
 			Value *offset = take(isVector(dims, false));
 			if (!offset)
@@ -1171,6 +1172,30 @@ static bool imageCall(IRBuilder<> &b, CallInst *c, StringRef name, bool quads, f
 			t = b.CreateInsertElement(t, b.CreateOr(b.CreateAnd(b.CreateExtractElement(t, 3), 0x0fffffff), b.getInt32(13u << 28)), uint64_t(3));
 		const std::string dim = ms ? array ? "2darraymsaa" : "2dmsaa" : buffer ? "2d" : cube ? "2darray" : shape + (array ? "array" : "");
 		SmallVector<Value *, 12> args;
+		if (stored) {   // (relaxed as Metal's texture atomics are: an ordinary store)
+			args = {b.CreateBitCast(b.CreateZExtOrTrunc(stored, v4i), v4f), b.getInt32(15)};
+			args.append(coords);
+			args.append({t, rounding, rounding});
+			const Intrinsic::ID id = Intrinsic::lookupIntrinsicID("llvm.amdgcn.image.store." + dim);
+			if (!id || !stored->getType()->getScalarType()->isIntegerTy(32))
+				return false;
+			b.CreateIntrinsic(b.getVoidTy(), id, args);
+			return true;
+		}
+		if (what == Atomic && atomic == "compare_exchange_weak") {   // (..., what is expected there and gets what was, the new value, ...): whether it was
+			Value *expected = take(isPointer), *value = take(isVector(4, false));
+			const Intrinsic::ID id = Intrinsic::lookupIntrinsicID("llvm.amdgcn.image.atomic.cmpswap." + dim);
+			if (!expected || !value || !id || !value->getType()->getScalarType()->isIntegerTy(32))
+				return false;
+			Value *want = b.CreateLoad(it, expected);
+			args = {b.CreateExtractElement(value, uint64_t(0)), want};
+			args.append(coords);
+			args.append({t, rounding, rounding});
+			Value *old = b.CreateIntrinsic(it, id, args);
+			b.CreateStore(old, expected);
+			r = b.CreateICmpEQ(old, want);
+			return true;
+		}
 		if (what == Atomic) {
 			const std::string op = atomic == "exchange" ? "swap" : atomic == "load" ? "" : StringSwitch<StringRef>(atomic)
 			    .Case("fetch_add", "add").Case("fetch_sub", "sub").Case("fetch_and", "and").Case("fetch_or", "or").Case("fetch_xor", "xor")
@@ -5809,7 +5834,7 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 
 	// What each argument of the AIR function is.
 	enum Role { Buffer, PosInGrid, PosInGroup, GroupInGrid, GroupSize, EnqueuedGroupSize, GridSize, IndexInGroup, Lane, SimdInGroup, SimdWidth,
-	            SimdsInGroup, QuadInGroup, QuadLane, QuadsInGroup, Texture, Sampler, GroupsInGrid, GroupBuffer };
+	            SimdsInGroup, SimdsInFullGroup, QuadInGroup, QuadLane, QuadsInGroup, QuadsInFullGroup, Texture, Sampler, GroupsInGrid, GroupBuffer };
 	struct Arg { Role role; int location; };
 	std::map<unsigned, Arg> roles;
 	int maxLocation = -1;
@@ -5892,6 +5917,10 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 			roles[index] = {SimdWidth, -1};
 		} else if (kind == "air.simdgroups_per_threadgroup") {
 			roles[index] = {SimdsInGroup, -1};
+		} else if (kind == "air.dispatch_simdgroups_per_threadgroup") {
+			roles[index] = {SimdsInFullGroup, -1};
+		} else if (kind == "air.dispatch_quadgroups_per_threadgroup") {
+			roles[index] = {QuadsInFullGroup, -1};
 		} else {
 			return "argument " + std::to_string(index) + ": " + kind + " is not supported yet";
 		}
@@ -5990,7 +6019,7 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 	}
 	// The thread's index in its group, x fastest: the order the hardware packs a group into waves of 32, Metal's SIMD groups.
 	Value *linear = b.CreateAdd(item[0], b.CreateMul(size[0], b.CreateAdd(item[1], b.CreateMul(size[1], item[2]))));
-	Value *groupThreads = b.CreateMul(actual[0], b.CreateMul(actual[1], actual[2]));
+	Value *groupThreads = b.CreateMul(actual[0], b.CreateMul(actual[1], actual[2])), *fullGroup = b.CreateMul(size[0], b.CreateMul(size[1], size[2]));
 	BasicBlock *run = BasicBlock::Create(ctx, "run", kernel), *done = BasicBlock::Create(ctx, "done", kernel);
 	b.CreateCondBr(inside, run, done);
 	b.SetInsertPoint(run);
@@ -6043,6 +6072,8 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 		         : a.role == QuadInGroup  ? b.CreateLShr(linear, 2)
 		         : a.role == QuadLane     ? b.CreateAnd(linear, 3)
 		         : a.role == QuadsInGroup ? b.CreateLShr(b.CreateAdd(groupThreads, b.getInt32(3)), 2)
+		         : a.role == QuadsInFullGroup ? b.CreateLShr(b.CreateAdd(fullGroup, b.getInt32(3)), 2)
+		         : a.role == SimdsInFullGroup ? b.CreateLShr(b.CreateAdd(fullGroup, b.getInt32(31)), 5)
 		                                  : b.CreateLShr(b.CreateAdd(groupThreads, b.getInt32(31)), 5);
 		if (v && v->getType() != air->getArg(i)->getType() && v->getType()->isIntegerTy() && air->getArg(i)->getType()->isIntegerTy(16))
 			v = b.CreateTrunc(v, air->getArg(i)->getType());   // a ushort index
@@ -6062,7 +6093,7 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 		return (f.getName().starts_with("air.get_simdgroup_size.") || f.getName().starts_with("air.get_thread_index_in_simdgroup.")) && !f.use_empty();
 	});
 	for (const auto &[idx, arg] : roles)
-		simdArgs |= arg.role == Lane || arg.role == SimdInGroup || arg.role == SimdWidth || arg.role == SimdsInGroup;
+		simdArgs |= arg.role == Lane || arg.role == SimdInGroup || arg.role == SimdWidth || arg.role == SimdsInGroup || arg.role == SimdsInFullGroup;
 	SmallVector<char, 0> object;
 	// (compiled twice when the units turn out not to fit, so only where there is half or bfloat to widen)
 	const bool matrices = any_of(*m, [](const Function &f) { return f.getName().starts_with("air.simdgroup_matrix_8x8_multiply_accumulate."); }) &&

@@ -11,7 +11,8 @@ enum { kLanes = 64 };
 static NSString *kernelText(NSString *name, NSString *type, NSString *expression)
 {
 	return [NSString stringWithFormat:@"kernel void %@(device const %@ *in [[buffer(0)]], device %@ *out [[buffer(1)]], uint i [[thread_position_in_grid]],"
-	                                   " uint l [[thread_index_in_simdgroup]], uint q [[quadgroup_index_in_threadgroup]], uint ql [[thread_index_in_quadgroup]])"
+	                                   " uint l [[thread_index_in_simdgroup]], uint q [[quadgroup_index_in_threadgroup]], uint ql [[thread_index_in_quadgroup]],"
+	                                   " uint dn [[dispatch_simdgroups_per_threadgroup]], uint dq [[dispatch_quadgroups_per_threadgroup]])"
 	                                   " { %@ x = in[i]; out[i] = %@(%@); }\n", name, type, type, type, type, expression];
 }
 typedef double (^Want)(const double *x, int i);   // x: the lanes' values, i: the lane, from 0 over both groups
@@ -61,6 +62,13 @@ int main(void)
 			{ "simd_shuffle_and_fill_down(x, T(x + T(3)), ushort(7))", ^(const double *x, int i) { const int l = i & 31, b = i & ~31; return l + 7 < 32 ? x[i + 7] : x[b + l + 7 - 32] + 3; } },
 			{ "simd_shuffle_and_fill_up(x, T(x + T(3)), ushort(3), ushort(8))", ^(const double *x, int i) { const int l = i & 7, b = i & ~7; return l >= 3 ? x[i - 3] : x[b + l - 3 + 8] + 3; } },
 			{ "simd_shuffle_and_fill_down(x, T(x + T(3)), ushort(3), ushort(8))", ^(const double *x, int i) { const int l = i & 7, b = i & ~7; return l + 3 < 8 ? x[i + 3] : x[b + l + 3 - 8] + 3; } },
+			{ "quad_shuffle_and_fill_up(x, T(x + T(3)), ushort(1))", ^(const double *x, int i) { const int l = i & 3, b = i & ~3; return l >= 1 ? x[i - 1] : x[b + 3] + 3; } },
+			{ "quad_shuffle_and_fill_down(x, T(x + T(3)), ushort(3))", ^(const double *x, int i) { const int l = i & 3, b = i & ~3; return l + 3 < 4 ? x[i + 3] : x[b + l - 1] + 3; } },
+			{ "quad_shuffle_and_fill_up(x, T(x + T(3)), ushort(1), ushort(2))", ^(const double *x, int i) { return i & 1 ? x[i - 1] : x[i + 1] + 3; } },
+			{ "quad_shuffle_and_fill_down(V(T(1), x), V(T(1), x + T(3)), ushort(1)).y", ^(const double *x, int i) { return (i & 3) < 3 ? x[i + 1] : x[i - 3] + 3; } },
+			{ "T(popcount(uint(ulong(simd_active_threads_mask()))))", ^(const double *x, int i) { return 32.0; } },
+			{ "T(ushort(quad_active_threads_mask()))", ^(const double *x, int i) { return 15.0; } },
+			{ "T(dn * 10 + dq)", ^(const double *x, int i) { return 36.0; } },   // groups of 64
 			{ "T(q % 100)", ^(const double *x, int i) { return (double)(i / 4 % 100); } },
 			{ "T(ql + l)", ^(const double *x, int i) { return (double)(i % 4 + i % 32); } },
 			{ "T(rotations[l & 1][ql] + many[(i * 7) % 300])", ^(const double *x, int i) {

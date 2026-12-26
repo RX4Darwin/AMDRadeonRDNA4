@@ -366,6 +366,13 @@ int main(int argc, char **argv)
 				        " T a = t.atomic_fetch_add(%@, T4(3)).x, b = t.atomic_fetch_max(%@, T4(9999)).x, c = t.atomic_fetch_xor(%@, T4(5)).x, d = t.atomic_load(%@).x;"
 				        " o[i] = float4(a, b, c, d); o[i + 1] = float4(v, v + 3, 9999, 9999 ^ 5); }", k ? k->type : "texture_buffer", p, p, p, p, p], @[ tex ], out, MTLSizeMake(wide, high, slices), params);
 				result(name, why ?: compare(out.contents, wide * high * slices, 0));
+				// store, a compare-exchange that must not happen (what was there comes back) and one that must (weak: again if it failed for nothing)
+				why = !tex ? @"no texture" : kernel(t, [NSString stringWithFormat:@"kernel void f(%s<T, access::read_write> t [[texture(0)]], device float4 *o [[buffer(0)]], uint3 g [[thread_position_in_grid]],"
+				        " uint3 n [[threads_per_grid]]) { uint2 p = g.xy; uint s = g.z, i = 2 * (g.x + n.x * (g.y + n.y * g.z)); T v = want(p, s, 0).x; t.atomic_store(T4(v + 7), %@);"
+				        " T4 a = T4(v + 1), b = T4(v + 7); bool no = t.atomic_compare_exchange_weak(%@, &a, T4(50)), yes = false;"
+				        " for (int k = 0; k < 100 && !yes; k++) yes = t.atomic_compare_exchange_weak(%@, &b, T4(v + 70));"
+				        " o[i] = float4(no, a.x, yes, t.atomic_load(%@).x); o[i + 1] = float4(0, v + 7, 1, v + 70); }", k ? k->type : "texture_buffer", p, p, p, p], @[ tex ], out, MTLSizeMake(wide, high, slices), params);
+				result([name stringByAppendingString:@", store and compare-exchange"], why ?: compare(out.contents, wide * high * slices, 0));
 			}
 
 		// a texture over a buffer, written
