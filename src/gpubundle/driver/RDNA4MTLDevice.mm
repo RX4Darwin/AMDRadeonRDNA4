@@ -19706,9 +19706,11 @@ struct HeapChunk { rdna4_buffer_t buf; void *cpu; uint64_t base; bool vram = fal
 	return [_device newBufferWithLength:length options:options];
 }
 
+// (nil where the heap has no room for it, or is a placement heap, which wants an offset; a buffer gets memory of its own then)
 - (id<MTLAccelerationStructure>)newAccelerationStructureWithSize:(NSUInteger)size
 {
-	return [[RDNA4MTLAccelerationStructure alloc] initWithDevice:_device memory:(RDNA4MTLBuffer *)[self newBufferWithLength:MAX(size, (NSUInteger)kRtHeader) options:self.resourceOptions]];
+	RDNA4MTLBuffer *memory = _whole ? nil : (RDNA4MTLBuffer *)[self newBufferWithLength:MAX(size, (NSUInteger)kRtHeader) options:self.resourceOptions];
+	return memory.heap || !self.givesPieces ? [[RDNA4MTLAccelerationStructure alloc] initWithDevice:_device memory:memory] : nil;
 }
 - (id<MTLAccelerationStructure>)newAccelerationStructureWithSize:(NSUInteger)size offset:(NSUInteger)offset
 {
