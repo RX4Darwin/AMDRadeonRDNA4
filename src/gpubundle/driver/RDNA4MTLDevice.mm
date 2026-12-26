@@ -5452,7 +5452,7 @@ static NSError *rtPrimitives(MTLPrimitiveAccelerationStructureDescriptor *d, NSM
 - (NSError *)build:(MTLAccelerationStructureDescriptor *)descriptor;
 - (NSError *)copyFrom:(RDNA4MTLAccelerationStructure *)source;
 @property (readonly) RDNA4MTLBuffer *memory;
-@property (readonly) uint64_t used;   // bytes, once built: what a compacted copy needs
+@property (readonly) uint64_t used, compacted;   // bytes, once built: its own, and what a compacted copy needs
 @end
 
 // A structure's memory, bound as a buffer (the translator's acceleration structure arguments: their address); nil for another device's
@@ -5481,7 +5481,7 @@ static RDNA4MTLBuffer *structureMemory(id<MTLAccelerationStructure> as);
 // The structure's first `bytes` as the CPU wrote them at `from` (its own view of the memory, or a copy) into the memory shaders read
 - (NSError *)wrote:(const uint8_t *)from bytes:(uint64_t)bytes
 {
-	_used = bytes;
+	_used = _compacted = bytes;
 	if (uint8_t *cpu = (uint8_t *)cpuOf(_memory); cpu && cpu != from)
 		memcpy(cpu, from, bytes);
 	if (!_memory.vram)
@@ -5502,7 +5502,9 @@ static RDNA4MTLBuffer *structureMemory(id<MTLAccelerationStructure> as);
 	NSError *why = nil;
 	std::vector<uint8_t> staged;
 	const uint8_t *from = cpuOf(source.memory) ? (const uint8_t *)cpuOf(source.memory) : rtInput(source.memory, 0, source.used, staged, &why);
-	return from ? [self wrote:from bytes:source.used] : why;
+	why = from ? [self wrote:from bytes:source.used] : why;
+	_compacted = source.compacted;
+	return why;
 }
 
 // An instance structure ('RAS2', rtlib.c) of `count` instances: per instance its world-to-object transform (3 rows of 4 floats), the address
@@ -5636,7 +5638,10 @@ static RDNA4MTLBuffer *structureMemory(id<MTLAccelerationStructure> as);
 	uint32_t *functions = head + (head[3] = (uint32_t)((dataAt + data.length) / 4));   // (a structure this large does not fit the card)
 	for (MTLAccelerationStructureGeometryDescriptor *g in d.geometryDescriptors)
 		*functions++ = (uint32_t)g.intersectionFunctionTableOffset;
-	return [self wrote:(const uint8_t *)head bytes:(uint8_t *)functions - (uint8_t *)head];
+	why = [self wrote:(const uint8_t *)head bytes:(uint8_t *)functions - (uint8_t *)head];
+	if (d.usage & MTLAccelerationStructureUsageRefit)   // (a refit is a build afresh, which may need more nodes)
+		_compacted = room;
+	return why;
 }
 
 - (id<MTLDevice>)device { return _device; }
@@ -11994,7 +11999,7 @@ RDNA4_ANSWER_MISSING
 		return;
 	[_commandBuffer mayWrite:buffer];
 	[_commandBuffer record:^NSError * {
-		const uint64_t size = ((RDNA4MTLAccelerationStructure *)as).used;
+		const uint64_t size = ((RDNA4MTLAccelerationStructure *)as).compacted;
 		if (uint8_t *cpu = (uint8_t *)cpuOf(buffer))
 			memcpy(cpu + offset, &size, bytes);
 		if (((RDNA4MTLBuffer *)buffer).vram)
