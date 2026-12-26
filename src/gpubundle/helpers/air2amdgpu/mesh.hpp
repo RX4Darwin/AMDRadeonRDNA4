@@ -12,7 +12,7 @@
 // The kernels get what their arguments cannot say in one more constant buffer at the first index the function leaves free (Info; the
 // host learns the index from the MeshNote after the code object), and are dispatched as a row of threadgroups:
 struct MeshInfo {   // as RDNA4MeshInfo in src/gpubundle/driver/RDNA4Mesh.hpp
-	enum { Records = 0, Payloads = 8, Table = 16, First = 24, Objects = 28, Groups = 32, Search = 44, Threads = 48, PayloadStride = 60 };
+	enum { Records = 0, Payloads = 8, Table = 16, First = 24, Objects = 28, Groups = 32, Search = 44, Threads = 48, PayloadStride = 60, View = 64, Views = 68 };
 };
 static const char kMeshVertex[] = ":mesh-vertex";
 
@@ -349,7 +349,8 @@ static std::string meshKernel(Module &m, Function *&air, const MDNode *md, bool 
 		         : !t->isIntegerTy()                          ? PoisonValue::get(t)   // (the handles, and what goes unused)
 		         : kind == "air.simdgroups_per_threadgroup"   ? b.CreateZExtOrTrunc(per(32), t)
 		         : kind == "air.quadgroups_per_threadgroup"   ? b.CreateZExtOrTrunc(per(4), t)
-		         : kind == "air.amplification_count"          ? static_cast<Value *>(ConstantInt::get(t, 1))
+		         : mesh && kind == "air.amplification_id"     ? b.CreateZExtOrTrunc(info(i32, MeshInfo::View), t)
+		         : mesh && kind == "air.amplification_count"  ? b.CreateZExtOrTrunc(info(i32, MeshInfo::Views), t)
 		                                                      : ConstantInt::get(t, 0);
 		if (!v || v->getType() != t)
 			return "argument " + std::to_string(i) + " (" + kind + "): an unsupported type";

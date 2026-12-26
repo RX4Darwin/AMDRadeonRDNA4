@@ -102,13 +102,13 @@ kernel void rdna4_tiles_to_buffer(device uchar *to [[buffer(0)]], constant rdna4
 
 // A mesh draw whose threadgroups are known only when it runs (RDNA4Mesh.hpp): its table filled on the card, for the dispatches and draws
 // recorded behind these. RDNA4MeshInfo and RDNA4MeshCount, and where things lie in the table.
-struct rdna4_mesh_info { ulong records, payloads, table; uint first, objects; packed_uint3 groups; uint search; packed_uint3 threads; uint payloadStride; };
+struct rdna4_mesh_info { ulong records, payloads, table; uint first, objects; packed_uint3 groups; uint search; packed_uint3 threads; uint payloadStride, view, views; };
 struct rdna4_mesh_count {
 	rdna4_mesh_info info;
 	device uint *refused;                              // {what, what, what, why}: the command buffer fails (RDNA4MTLCommandBuffer refusal)
 	uint objects, indirect, pieces, piece, most, vertices;   // most: mesh threadgroups an object may ask for; vertices: drawn of each
 	packed_uint3 objectSize;                           // 0: no object function
-	uint infosAt, dispatchAt, drawAt, objectAt, gridsAt;
+	uint infosAt, dispatchAt, drawAt, objectAt, gridsAt;   // infosAt: the pieces' for each view
 };
 
 static void rdna4_mesh_refuse(device uint *r, uint3 what, uint why) { r[0] = what.x, r[1] = what.y, r[2] = what.z, r[3] = why; }
@@ -176,7 +176,8 @@ kernel void rdna4_mesh_number(constant rdna4_mesh_count &m [[buffer(1)]], device
 		const uint first = min(i * m.piece, all), n = min(all - first, m.piece);
 		rdna4_mesh_info info = m.info;
 		info.first = first, info.objects = objects, info.search = objects > 1 ? 1u << (31 - clz(objects - 1)) : 0;
-		((device rdna4_mesh_info *)(table + m.infosAt))[i] = info;
+		for (info.view = 0; info.view < info.views; info.view++)
+			((device rdna4_mesh_info *)(table + m.infosAt))[info.view * m.pieces + i] = info;
 		((device uint4 *)(table + m.dispatchAt))[i] = uint4(n, 1, 1, 0);
 		((device uint4 *)(table + m.drawAt))[i] = uint4(n * m.vertices, 1, 0, 0);
 	}

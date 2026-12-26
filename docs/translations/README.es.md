@@ -586,8 +586,8 @@ GPU paravirtual están en `docs/m0-pvgpu.md` y `docs/m1-stream.md`, las del cont
 
 ### Gráficos, cómputo y video
 
-- Se rechaza la amplificación de vértices en shaders de malla. Ejecutar comandos codificados por un shader hace que la CPU
-  espere a la tarjeta, una vez por ejecución. Un dibujo teselado también, mientras la tarjeta aún escribe sus factores.
+- Ejecutar comandos codificados por un shader hace que la CPU espere a la tarjeta, una vez por ejecución. Un dibujo
+  teselado también, mientras la tarjeta aún escribe sus factores.
 - En el modo paravirtual (`rdna4-accel=0 rdna4-pvgpu=1`) no hay trazado de rayos, heaps de Metal, búferes de argumentos ni búferes
   de comandos indirectos, y hay como máximo 16 texturas por etapa, por lo que el WebGL de Chrome no funciona. El controlador
   nativo (el predeterminado) tiene todo esto.

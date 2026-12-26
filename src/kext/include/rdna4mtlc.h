@@ -104,6 +104,11 @@ static inline uint32_t rdna4_mtlc_table_tag(uint32_t tag, const char *name)
 /* The fragment stage's u64 sample positions, for get_sample_position: a byte a sample, signed 4-bit x and y in 1/16 pixel from the centre
  * (PA_SC_AA_SAMPLE_LOCS_PIXEL_*_0 and _1). 0xd28 of the state page. The PV host leaves it 0: the centre. */
 #define RDNA4_MTLC_TABLE_SAMPLE_POSITIONS (0xd28u - 0x800u)
+/* Both stages': of the state page (the vertex stage's table is at 0x400 of it, the fragment stage's at 0x800), the u32 view of a vertex
+ * amplified draw, run once for each: its [[amplification_id]] | the views << 16; then the layer and the viewport it goes into, for a fragment
+ * function that reads them. The PV host leaves them 0. */
+#define RDNA4_MTLC_STATE_VIEW 0xd30u
+#define RDNA4_MTLC_STATE_INTO 0xd34u /* u32 layer, u32 viewport */
 /* An indirect command buffer that shaders encode into (Metal's command_buffer): its handle is the address of a header, the u32 count of its
  * commands first, and a record a command after it. A command's record, as u32 (the 64-bit ones two of them): what a shader or the CPU has
  * set of it, everything else 0. Reset clears the first RDNA4_MTLC_ICB_CLEARED, the masks of what is set past them included. */

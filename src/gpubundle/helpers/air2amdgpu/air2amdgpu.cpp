@@ -4242,6 +4242,14 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		}
 		else if (unused)
 			from[index] = -1;
+		else if (kind == "air.amplification_id")
+			from[index] = 12;
+		else if (kind == "air.amplification_count")
+			from[index] = 13;
+		else if (!vertex && kind == "air.render_target_array_index")
+			from[index] = 14;
+		else if (!vertex && kind == "air.viewport_array_index")
+			from[index] = 15;
 		else
 			return std::string(vertex ? "vertex" : "fragment") + " input " + kind + " is not supported yet";
 	}
@@ -4725,6 +4733,12 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		Value *i = b.CreateAdd(f->getArg(kInstanceId), f->getArg(kBaseInstance));
 		return ofInstance ? b.CreateAdd(i, ofInstance) : i;
 	};
+	auto ofView = [&](int what, Type *t) {   // 12-15: which view of an amplified draw's this is, of how many; the layer and viewport it goes into
+		const uint64_t at = (what < 14 ? RDNA4_MTLC_STATE_VIEW : RDNA4_MTLC_STATE_INTO + 4 * (what - 14)) - (vertex ? 0x400 : 0x800);
+		Value *v = b.CreateAlignedLoad(i32, b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(at)), PointerType::get(ctx, 4)), Align(4));
+		v = what == 12 ? b.CreateAnd(v, 0xffff) : what == 13 ? b.CreateBinaryIntrinsic(Intrinsic::umax, b.CreateLShr(v, 16), b.getInt32(1)) : v;
+		return b.CreateZExtOrTrunc(v, t);
+	};
 	auto callAir = [&](Value *vid) {
 		SmallVector<Value *, 4> args;
 		for (unsigned k = 0; k < air->arg_size(); k++)
@@ -4745,6 +4759,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			               : from[k] == 9 ? b.CreateZExtOrTrunc(patchIs, air->getArg(k)->getType())
 			               : from[k] == 10 ? patchPlace(air->getArg(k)->getType())
 			               : from[k] == 11 ? patchHandle()
+			               : from[k] >= 12 && from[k] <= 15 ? ofView(from[k], air->getArg(k)->getType())
 			               : from[k] >= 300 ? resource(k, RDNA4_MTLC_TABLE_SAMPLERS + 16 * static_cast<unsigned>(from[k] - 300), 16)
 			               : from[k] >= 200 ? resource(k, RDNA4_MTLC_TEXTURE_AT(static_cast<unsigned>(from[k] - 200)), 32)
 			               : from[k] >= 100 ? buffer(static_cast<unsigned>(from[k] - 100), air->getArg(k)->getType())

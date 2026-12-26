@@ -358,7 +358,7 @@ int main(int argc, char **argv)
 		// what makes no pipeline
 		refused(@"clip distances refused", @"clips", nil);
 		refused(@"viewport indices refused", @"viewports", nil);
-		refused(@"vertex amplification refused", @"one", ^(MTLMeshRenderPipelineDescriptor *d) { d.maxVertexAmplificationCount = 2; });
+		refused(@"an amplification of nine views refused", @"one", ^(MTLMeshRenderPipelineDescriptor *d) { d.maxVertexAmplificationCount = 9; });
 		refused(@"a payload without an object function refused", @"of_payload", nil);
 
 		// a mesh function alone

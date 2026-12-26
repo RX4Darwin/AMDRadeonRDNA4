@@ -590,8 +590,8 @@ paravirtuella GPU:n finns i `docs/m0-pvgpu.md` och `docs/m1-stream.md`, den nati
 
 ### Grafik, compute och video
 
-- Vertex amplification i mesh-shaders vägras. Körningen av kommandon som en shader har kodat får processorn att vänta på
-  kortet, en gång per körning. Det gör även en tessellerad ritning medan kortet fortfarande skriver dess faktorer.
+- Körningen av kommandon som en shader har kodat får processorn att vänta på kortet, en gång per körning. Det gör även en
+  tessellerad ritning medan kortet fortfarande skriver dess faktorer.
 - I det paravirtuella läget (`rdna4-accel=0 rdna4-pvgpu=1`) finns ingen ray tracing, inga Metal heaps, argument buffers eller
   indirect command buffers, och högst 16 texturer per steg, så Chromes WebGL körs inte. Den nativa drivrutinen (standard) har alla
   dessa.

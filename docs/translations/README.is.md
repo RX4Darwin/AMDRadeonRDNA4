@@ -584,9 +584,8 @@ Hvað hver mappa og hver frumkóðaskrá er: [docs/index.md](../index.md). Hönn
 
 ### Grafík, reiknivinnsla og myndskeið
 
-- Vertex amplification í mesh-skyggingarforritum er hafnað. Keyrsla skipana sem skyggingarforrit kóðaði lætur örgjörvann
-  bíða eftir kortinu, einu sinni í hvert skipti. Það gerir teikning með tessellation líka á meðan kortið er enn að skrifa
-  stuðla hennar.
+- Keyrsla skipana sem skyggingarforrit kóðaði lætur örgjörvann bíða eftir kortinu, einu sinni í hvert skipti. Það gerir
+  teikning með tessellation líka á meðan kortið er enn að skrifa stuðla hennar.
 - Í hálfsýndarhamnum (`rdna4-accel=0 rdna4-pvgpu=1`) er engin geislarakning, og þar eru engin Metal heaps, argument buffers eða
   indirect command buffers, og mest 16 áferðir á hvert stig, svo WebGL Chrome keyrir ekki. Innfæddi rekillinn (sjálfgefinn) hefur
   allt þetta.

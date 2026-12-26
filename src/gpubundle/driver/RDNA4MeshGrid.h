@@ -12,9 +12,9 @@ enum : uint64_t {
 // What the kernels read (src/gpubundle/helpers/air2amdgpu/mesh.hpp, MeshInfo)
 struct RDNA4MeshInfo {
 	uint64_t records, payloads, table;
-	uint32_t first, objects, groups[3], search, threads[3], payloadStride;
+	uint32_t first, objects, groups[3], search, threads[3], payloadStride, view, views;   // view: of a vertex amplified draw's `views`
 };
-static_assert(sizeof(RDNA4MeshInfo) == 64, "MeshInfo's layout");
+static_assert(sizeof(RDNA4MeshInfo) == 72, "MeshInfo's layout");
 
 // The threadgroups of a grid; UINT64_MAX: too many for anything here
 static inline uint64_t meshProduct(const uint32_t g[3])

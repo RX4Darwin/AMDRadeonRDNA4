@@ -581,8 +581,8 @@ paravirtual GPU are in `docs/m0-pvgpu.md` and `docs/m1-stream.md`, the native Me
 
 ### Graphics, compute and video
 
-- Vertex amplification in mesh shaders is refused. Executing commands that a shader encoded makes the CPU wait for the
-  card, once each time. So does a tessellated draw while the card is still writing its factors.
+- Executing commands that a shader encoded makes the CPU wait for the card, once each time. So does a tessellated draw
+  while the card is still writing its factors.
 - In the paravirtual mode (`rdna4-accel=0 rdna4-pvgpu=1`) there is no ray tracing, and there are no Metal heaps, argument
   buffers or indirect command buffers, and at most 16 textures a stage, so Chrome's WebGL does not run. The native driver
   (the default) has all of these.

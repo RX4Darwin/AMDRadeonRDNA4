@@ -6577,11 +6577,14 @@ enum { kMaxBufferIndex = 31, kTableBuffers = 31 };   // a stage's table holds bu
 enum { kRgfxMagic = 0x58464752u, kHead = 8, kTxrd = 0x44525854u, kTxwr = 0x52575854u, kPosm = 0x4d534f50u, kScrt = 0x54524353u,
        kMrts = 0x5354524du, kArgr = 0x52475241u, kRogs = 0x53474f52u, kPsfl = 0x4c465350u, kTess = 0x53534554u };
 
+enum { kViews = 8 };   // the most views a draw is amplified to, as an M5
+
 @interface RDNA4MTLRenderPipeline : NSObject <MTLRenderPipelineState>
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device descriptor:(MTLRenderPipelineDescriptor *)descriptor error:(NSError **)error;
 @property (readonly, direct) const uint32_t *vs, *ps;   // the RGFX blobs
 @property (readonly, direct) BOOL broken;                // a shader did not translate: draws with it are left out
 @property (readonly, direct) BOOL rasterizationOff;      // rasterizationEnabled NO: its draws run the vertex function and draw nothing
+@property (readonly, direct) uint32_t views;             // maxVertexAmplificationCount
 @property (readonly, direct) uint32_t scratchBytes;      // the most scratch a lane of either stage uses (its blob's SCRT record), 0: none or not said
 @property (readonly, direct) const uint32_t *fragmentWrites;   // TXWR slot masks in the retained fragment blob, NULL when absent
 - (uint32_t)texturesOf:(int)stage __attribute__((objc_direct));               // bit n: the stage's shader uses texture n (its blob's TXRD record)
@@ -6639,6 +6642,7 @@ typedef struct {
 	uint32_t attachment;                // the colour attachment the draw goes into (RDNA4_MTLC_TABLE_ATTACHMENT)
 	uint32_t layer;                     // the layer + 1 of a layered pass the draw runs for, 0 all (RDNA4_MTLC_TABLE_LAYER)
 	uint32_t viewportIndex;             // the viewport + 1 of several the draw runs for, 0 all (RDNA4_MTLC_TABLE_VIEWPORT)
+	uint32_t view, into[2];             // which view of an amplified draw's | how many << 16; the layer and viewport it goes into (RDNA4_MTLC_STATE_VIEW)
 	const uint32_t *levelT;             // for shaders that sample explicit levels: 7 T#s (levels 1-7) for each texture of levelMask, stage 0's
 	uint16_t levelMask[2];              // textures then stage 1's, each in ascending order (levelT NULL: none recorded)
 	const uint64_t *handles;            // for shaders that use texture handles: per stage, textures 31-127's T# slots (else NULL)
@@ -7558,6 +7562,7 @@ static void heldIdle(RDNA4MTLDevice *device)
 	uint32_t _blends[8][10], _attributeRecords[16][4];
 	BOOL _broken;   // a shader did not translate: its draws are left out
 	BOOL _rasterizationOff;
+	uint32_t _views;
 	MTLPixelFormat _formats[8];
 	uint32_t _textures[2], _posm[2];   // _posm: 0 or 1 + the attribute, the buffer
 	uint32_t _scratchBytes;
@@ -7669,6 +7674,9 @@ static BOOL integerFormat(MTLPixelFormat f)
 	// no fragment function (a depth-only pass; MoltenVK's in vkQuake, refused before: the game stopped): one that writes nothing
 	// (rasterization off: that one too, a fragment function given is not run)
 	_rasterizationOff = !desc.rasterizationEnabled;
+	_views = (uint32_t)MAX(desc.maxVertexAmplificationCount, (NSUInteger)1);
+	if (_views > kViews)
+		return rdna4Error([NSString stringWithFormat:@"a vertex amplification of %u: %d at most", _views, kViews], 0);
 	id<MTLFunction> fn[2] = { desc.vertexFunction, (_rasterizationOff ? nil : desc.fragmentFunction) ?: noFragmentFunction(_device) };
 	if (!fn[0] || !fn[1] || fn[0].device != _device || fn[1].device != _device)
 		return rdna4Error([NSString stringWithFormat:@"a render pipeline needs a vertex and a fragment function of this device so far: %@ (%@, device %@) / %@ (%@, "
@@ -7892,6 +7900,7 @@ static BOOL integerFormat(MTLPixelFormat f)
 
 - (BOOL)broken { return _broken; }
 - (BOOL)rasterizationOff { return _rasterizationOff; }
+- (uint32_t)views { return _views; }
 - (uint32_t)scratchBytes { return _scratchBytes; }
 - (BOOL)rasterOrdered { return _rasterOrdered; }
 - (BOOL)wave64 { return _wave64; }
@@ -9899,6 +9908,8 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	MTLScissorRect _scissor;
 	std::vector<MTLViewport> _viewports;   // of setViewports:count:, setScissorRects:count: where there are several (the first is _viewport, _scissor)
 	std::vector<MTLScissorRect> _scissors;
+	uint32_t _viewCount, _view;   // vertex amplification: the views set (0: one), the one of them + 1 that a draw is recorded for (0: all)
+	MTLVertexAmplificationViewMapping _viewMaps[kViews];
 	uint32_t _samplesAt;   // the pass's setSamplePositions:count: (0: none, the default ones), as a draw takes them
 	SampleRegs _sampleAt;
 	BOOL _provokingLast;   // (setProvokingVertexMode:)
@@ -10606,6 +10617,13 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 		_scissor = r[0];
 	_scissors.assign(r, r + (n > 1 ? MIN(n, (NSUInteger)16) : 0));
 }
+- (void)setVertexAmplificationCount:(NSUInteger)count viewMappings:(const MTLVertexAmplificationViewMapping *)maps
+{
+	_viewCount = (uint32_t)MIN(MAX(count, (NSUInteger)1), (NSUInteger)kViews);
+	for (uint32_t i = 0; i < kViews; i++)
+		_viewMaps[i] = maps && i < _viewCount ? maps[i] : (MTLVertexAmplificationViewMapping) {};
+}
+- (uint32_t)views { return MIN(MAX(_viewCount, 1u), _pipeline ? _pipeline.views : 1u); }   // of a draw now
 - (void)setDepthBias:(float)bias slopeScale:(float)slope clamp:(float)clamp { _depthBias[0] = bias, _depthBias[1] = slope, _depthBias[2] = clamp; }
 - (void)setDepthClipMode:(MTLDepthClipMode)mode { _depthClamp = mode == MTLDepthClipModeClamp; }
 - (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)a
@@ -10650,6 +10668,15 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 		statAdd(kStatDraws, 1);
 		return;
 	}
+	const uint32_t views = [self views];
+	if (views > 1 && !_view) {   // ponytail: the vertex work once a view; both in one draw (as instances) when that shows
+		for (_view = 1; _view <= views; _view++)
+			[self record:type start:start count:count instances:instances baseInstance:baseInstance indices:indexBuffer offset:indexOffset type:indexType];
+		_view = 0;
+		return;
+	}
+	const uint32_t view = _view ? _view - 1 : 0;
+	const NSUInteger layerFrom = _viewMaps[view].renderTargetArrayIndexOffset, viewportFrom = _viewMaps[view].viewportArrayIndexOffset;
 	@autoreleasepool {
 		const DrawStatTime timed { kStatRecordUs };
 		id<MTLBuffer> indirect = _indirect;   // an indirect draw's arguments: read when it runs (written on the card by then, below)
@@ -10672,6 +10699,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 		d.type = (uint32_t)type, d.start = (uint32_t)start, d.count = (uint32_t)count, d.instances = (uint32_t)instances;
 		d.baseInstance = (uint32_t)baseInstance;
 		d.provokingLast = _provokingLast;
+		d.view = view | views << 16;
 		d.samplesAt = _samplesAt, d.sampleAt = _sampleAt;
 		d.viewport[0] = (float)_viewport.originX, d.viewport[1] = (float)_viewport.originY;
 		d.viewport[2] = (float)_viewport.width, d.viewport[3] = (float)_viewport.height;
@@ -10813,12 +10841,13 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 		NSMutableArray<RDNA4MTLTexture *> *moreTargets = nil;
 		const BOOL rasterizationOff = pipeline && pipeline.rasterizationOff;
 		// (a layered draw: once a layer, into that layer of each attachment)
-		const NSUInteger layers = pipeline && !rasterizationOff && (pipelineVs[7] >> 18 & 1) ? _layerCount : 0;
+		const BOOL picksLayer = pipeline && (pipelineVs[7] >> 18 & 1), picksViewport = pipeline && (pipelineVs[7] >> 29 & 1);
+		const NSUInteger layers = pipeline && !rasterizationOff && (picksLayer || layerFrom) ? _layerCount : 0;
 		NSArray<RDNA4MTLTexture *> *depthLayers = layers ? _depthLayers : nil, *stencilLayers = layers ? _stencilLayers : nil;
 		// (a draw that picks its viewport: once a viewport. ponytail: primitives of different viewports that overlap blend by viewport, not in their order)
 		std::vector<MTLViewport> viewports;
 		std::vector<MTLScissorRect> scissors;
-		if (pipeline && !rasterizationOff && (pipelineVs[7] >> 29 & 1))
+		if (pipeline && !rasterizationOff && (picksViewport || viewportFrom))
 			viewports = _viewports, scissors = _scissors;
 		NSMutableArray *layerOf = layers ? [NSMutableArray arrayWithCapacity:8] : nil;   // {texture, level, first slice} of each attachment, or NSNull
 		for (uint32_t k = 0; layers && k < 8; k++)
@@ -11083,14 +11112,18 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 			const NSUInteger runs = MAX(layers, (NSUInteger)1);
 			for (NSUInteger run = 0; run < runs * MAX(viewports.size(), (size_t)1) && !why; run++) {
 				const NSUInteger l = run % runs, v = run / runs;
+				// (a view's mapping adds to what the function picked, 0 if nothing)
+				if ((layers && (picksLayer ? l < layerFrom : l != layerFrom)) || (!viewports.empty() && (picksViewport ? v < viewportFrom : v != viewportFrom)))
+					continue;
+				dd.into[0] = (uint32_t)l, dd.into[1] = (uint32_t)v;
 				dd.visibility = visibility ? visibility + run * kVisibilityRecord : 0;
-				dd.layer = layers ? (uint32_t)l + 1 : 0;
+				dd.layer = layers && picksLayer ? (uint32_t)(l - layerFrom) + 1 : 0;
 				if (dd.depthGpu && l < depthLayers.count)
 					dd.depthGpu = depthLayers[l].depthGpu;
 				if (dd.stencilGpu && l < stencilLayers.count)
 					dd.stencilGpu = stencilLayers[l].stencilGpu;
 				if (!viewports.empty()) {
-					dd.viewportIndex = (uint32_t)v + 1;
+					dd.viewportIndex = picksViewport ? (uint32_t)(v - viewportFrom) + 1 : 0;
 					dd.viewport[0] = (float)viewports[v].originX, dd.viewport[1] = (float)viewports[v].originY;
 					dd.viewport[2] = (float)viewports[v].width, dd.viewport[3] = (float)viewports[v].height;
 					dd.depthRange[0] = (float)viewports[v].znear, dd.depthRange[1] = (float)viewports[v].zfar;
@@ -11182,6 +11215,8 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	later->_depthLayers = _depthLayers, later->_stencilLayers = _stencilLayers, later->_depth = _depth, later->_stencil = _stencil;
 	later->_depthState = _depthState, later->_stencilRef = _stencilRef;
 	later->_viewport = _viewport, later->_scissor = _scissor, later->_viewports = _viewports, later->_scissors = _scissors;
+	later->_viewCount = _viewCount;
+	memcpy(later->_viewMaps, _viewMaps, sizeof _viewMaps);
 	later->_provokingLast = _provokingLast, later->_cull = _cull, later->_winding = _winding, later->_lines = _lines, later->_depthClamp = _depthClamp;
 	memcpy(later->_depthBias, _depthBias, sizeof _depthBias);
 	memcpy(later->_blendColour, _blendColour, sizeof _blendColour);
@@ -17561,6 +17596,8 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	memcpy((uint8_t *)misc + 0x800 + RDNA4_MTLC_TABLE_SAMPLE_POSITIONS, sampleAt.locs, sizeof sampleAt.locs);
 	((uint32_t *)misc)[(0x400 + RDNA4_MTLC_TABLE_LAYER) / 4] = d->layer;
 	((uint32_t *)misc)[(0x400 + RDNA4_MTLC_TABLE_VIEWPORT) / 4] = d->viewportIndex;
+	((uint32_t *)misc)[RDNA4_MTLC_STATE_VIEW / 4] = d->view;
+	memcpy((uint8_t *)misc + RDNA4_MTLC_STATE_INTO, d->into, sizeof d->into);
 	misc[(0x400 + RDNA4_MTLC_TABLE_PATCHES) / 8] = d->patches;
 	// the target as an image, for shaders that read it (framebuffer fetch: RDNA4_MTLC_TABLE_FRAMEBUFFER). ponytail: a pixel the same draw
 	// covers twice reads its first write, not the value from before the draw (the PV host's reads a staged copy).
@@ -18072,7 +18109,7 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 - (BOOL)supportsFunctionPointersFromRender { return NO; }
 - (BOOL)supportsBCTextureCompression { return YES; }   // BC1 to BC7, sampled by the card (bcFormat)
 - (BOOL)supportsTextureSwizzle { return YES; }   // (views with a swizzle: newTextureViewWithPixelFormat:...swizzle:)
-- (BOOL)supportsVertexAmplificationCount:(NSUInteger)count { return count == 1; }
+- (BOOL)supportsVertexAmplificationCount:(NSUInteger)count { return count <= kViews; }
 // 1, 2, 4 and 8 samples (MSAA textures and resolves). Apple's GL-on-Metal renderer asks the private supportsSampleCount: (answered NO
 // as a missing selector, it made no context: "invalid memory allocation", 2026-11-21).
 - (BOOL)supportsTextureSampleCount:(NSUInteger)count { return count == 1 || count == 2 || count == 4 || count == 8; }

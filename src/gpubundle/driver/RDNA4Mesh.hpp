@@ -31,7 +31,7 @@ struct RDNA4MeshCount {
 	uint32_t objects, indirect, pieces, piece, most, vertices, objectSize[3];
 	uint32_t infosAt, dispatchAt, drawAt, objectAt, gridsAt;
 };
-static_assert(sizeof(RDNA4MeshCount) == 128, "rdna4_mesh_count's layout");
+static_assert(sizeof(RDNA4MeshCount) == 136, "rdna4_mesh_count's layout");
 
 @implementation RDNA4MTLComputePipeline (Mesh)
 - (BOOL)meshNote:(RDNA4MeshNote *)note
@@ -94,8 +94,6 @@ RDNA4_ANSWER_MISSING
 
 	if (!mesh || mesh.device != device || (object && object.device != device))
 		refuse(@"it needs a mesh function, and its functions made by this device");
-	else if (d.maxVertexAmplificationCount > 1)
-		refuse(@"vertex amplification is not supported");
 	else if (commandBuffers)
 		refuse(@"indirect command buffers do not take mesh draws here");
 	if (!why && (kernel = [[RDNA4MTLComputePipeline alloc] initWithDevice:device function:mesh linked:meshLinked.privateFunctions error:&why]) &&
@@ -130,6 +128,7 @@ RDNA4_ANSWER_MISSING
 		if (fragmentLinked)
 			r.fragmentLinkedFunctions = fragmentLinked;
 		r.rasterSampleCount = d.rasterSampleCount;
+		r.maxVertexAmplificationCount = d.maxVertexAmplificationCount;
 		r.alphaToCoverageEnabled = d.alphaToCoverageEnabled;
 		r.alphaToOneEnabled = d.alphaToOneEnabled;
 		for (NSUInteger i = 0; i < 8; i++)
@@ -281,17 +280,19 @@ static NSMutableArray<RDNA4MTLBuffer *> *gMeshArenas;   // (gMeshArenaLock) unus
 	[_commandBuffer recordDraw:^NSError * { return why; }];
 }
 
-// The records' draw: vertex buffer 0 the arena, what the app bound there back afterwards.
-- (void)meshDraw:(const RDNA4MeshNote &)note count:(NSUInteger)groups indirect:(id<MTLBuffer>)indirect offset:(NSUInteger)offset
+// The records' draw, those of a view's: vertex buffer 0 the arena, what the app bound there back afterwards.
+- (void)meshDraw:(const RDNA4MeshNote &)note view:(uint32_t)view count:(NSUInteger)groups indirect:(id<MTLBuffer>)indirect offset:(NSUInteger)offset
 {
 	const uint64_t address = _addresses[0][0];
 	__unsafe_unretained id<MTLBuffer> bound = _bound[0][0];
 	const MTLPrimitiveType type = note.corners == 3 ? MTLPrimitiveTypeTriangle : note.corners == 2 ? MTLPrimitiveTypeLine : MTLPrimitiveTypePoint;
 	[self bind:0 buffer:_mesh->records.buffer offset:0 index:0];
+	_view = view + 1;
 	if (indirect)
 		[self drawPrimitives:type indirectBuffer:indirect indirectBufferOffset:offset];
 	else
 		[self drawPrimitives:type vertexStart:0 vertexCount:groups * note.primitives * note.corners instanceCount:1 baseInstance:0];
+	_view = 0;
 	_addresses[0][0] = address, _bound[0][0] = bound;
 }
 
@@ -331,7 +332,7 @@ static NSMutableArray<RDNA4MTLBuffer *> *gMeshArenas;   // (gMeshArenaLock) unus
 		};
 		auto room = [&](uint64_t groups) { return grown(stages->records, MIN(groups, piece) * note.stride); };
 		RDNA4MeshInfo info = {};
-		info.payloadStride = p.payloadStride;
+		info.payloadStride = p.payloadStride, info.views = [self views];
 
 		if (!objects && !indirect) {
 			if (total > (uint64_t)kMeshDirectPieces * piece)
@@ -343,10 +344,12 @@ static NSMutableArray<RDNA4MTLBuffer *> *gMeshArenas;   // (gMeshArenaLock) unus
 			for (uint64_t first = 0; first < total; first += piece) {
 				const uint64_t n = MIN(total - first, piece);
 				info.first = (uint32_t)first;
-				if (![stages->mesh mesh:p.mesh note:note info:nil at:0 bytes:&info count:n indirect:nil offset:0 size:meshSize])
-					return [self meshFails:@"no memory for a mesh draw's arguments"];
-				if (draws)
-					[self meshDraw:note count:n indirect:nil offset:0];
+				for (info.view = 0; info.view < info.views; info.view++) {
+					if (![stages->mesh mesh:p.mesh note:note info:nil at:0 bytes:&info count:n indirect:nil offset:0 size:meshSize])
+						return [self meshFails:@"no memory for a mesh draw's arguments"];
+					if (draws)
+						[self meshDraw:note view:info.view count:n indirect:nil offset:0];
+				}
 			}
 			return;
 		}
@@ -364,7 +367,8 @@ static NSMutableArray<RDNA4MTLBuffer *> *gMeshArenas;   // (gMeshArenaLock) unus
 		const uint64_t together = MIN(objectTotal, objectPiece);   // objects a table
 		const uint32_t pieces = !objects ? kMeshPieces : (uint32_t)MIN((uint64_t)kMeshPieces, (together * most + piece - 1) / piece);
 		RDNA4MeshCount count = {};
-		count.infosAt = sizeof info, count.dispatchAt = count.infosAt + pieces * sizeof info, count.drawAt = count.dispatchAt + 16 * pieces;
+		count.infosAt = sizeof info, count.dispatchAt = (count.infosAt + info.views * pieces * sizeof info + 15) & ~15u,
+		count.drawAt = count.dispatchAt + 16 * pieces;
 		count.objectAt = count.drawAt + 16 * pieces, count.gridsAt = (count.objectAt + 16 + 255) & ~255u;
 		count.refused = [cb refusedCounts];
 		if (!room(objects ? together * most : piece) || (objects && !grown(stages->payloads, together * info.payloadStride)) ||
@@ -399,12 +403,13 @@ static NSMutableArray<RDNA4MTLBuffer *> *gMeshArenas;   // (gMeshArenaLock) unus
 			[counter setComputePipelineState:number];
 			[counter setThreadgroupMemoryLength:32 * 4 atIndex:0];
 			[counter dispatchThreadgroups:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1024, 1, 1)];
-			for (uint32_t k = 0; k < pieces; k++) {
-				if (![stages->mesh mesh:p.mesh note:note info:table at:count.infosAt + k * sizeof info bytes:NULL count:0 indirect:table
+			for (uint32_t i = 0; i < pieces * info.views; i++) {   // (a piece's views one after the other, in the same arena)
+				const uint32_t k = i / info.views, view = i % info.views;
+				if (![stages->mesh mesh:p.mesh note:note info:table at:count.infosAt + (view * pieces + k) * sizeof info bytes:NULL count:0 indirect:table
 				                offset:count.dispatchAt + 16 * k size:meshSize])
 					return [self meshFails:@"no memory for a mesh draw's arguments"];
 				if (draws)
-					[self meshDraw:note count:0 indirect:table offset:count.drawAt + 16 * k];
+					[self meshDraw:note view:view count:0 indirect:table offset:count.drawAt + 16 * k];
 			}
 		}
 	}

@@ -586,8 +586,8 @@ Her dizinin ve kaynak dosyanın ne olduğu: [docs/index.md](../index.md). Paravi
 
 ### Grafik, hesaplama ve video
 
-- Mesh shader'larında vertex amplification reddedilir. Bir shader'ın kodladığı komutların yürütülmesi CPU'yu kartı beklemek
-  zorunda bırakır, her seferinde bir kez. Tessellation kullanan bir çizim de kart onun katsayılarını hâlâ yazarken bekletir.
+- Bir shader'ın kodladığı komutların yürütülmesi CPU'yu kartı beklemek zorunda bırakır, her seferinde bir kez.
+  Tessellation kullanan bir çizim de kart onun katsayılarını hâlâ yazarken bekletir.
 - Paravirtual modda (`rdna4-accel=0 rdna4-pvgpu=1`) ışın izleme, Metal heap'leri, argument buffer'lar ve dolaylı komut
   arabellekleri yoktur ve aşama başına en fazla 16 doku vardır; bu yüzden Chrome'un WebGL'i çalışmaz. Yerel sürücüde (varsayılan)
   bunların hepsi var.

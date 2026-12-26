@@ -89,8 +89,12 @@ otherwise). The newest version is on top. How versions and branches work is in `
   34 cases wrong; `t` measures.
 - **Draws behind compute work cost the CPU less.** A draw after a dispatch was a submission to the card of its own, 5 us; it now goes in the
   same one. `RDNA4_DRAWBEHIND=0` in a program's environment: as before.
-- **Mesh and object shaders** (#161, by @shaderforge), as compute kernels and an ordinary draw. Refused: vertex amplification, viewport
-  indices, primitive ids, clip distances, and mesh draws in indirect command buffers.
+- **Mesh and object shaders** (#161, by @shaderforge), as compute kernels and an ordinary draw. Refused: viewport indices, primitive
+  ids, clip distances, and mesh draws in indirect command buffers.
+- **Vertex amplification**: one draw for up to eight views, ordinary and mesh draws, each view with a viewport and a layer of its own. The
+  driver said it had none, ignored what an app asked for anyway and refused such mesh pipelines. A fragment function may read its layer and
+  viewport too; its pipeline drew nothing before. The vertex work is done once a view. `test/amplification-probe.m`: 0 wrong, 52 of
+  149 before.
 - **GPU timestamps** (#160, by @shaderforge): counter sample buffers with the timestamp set, and `sampleTimestamps:gpuTimestamp:`.
 - **`all` and `any` of three-part vectors in kernels** (#158, by @shaderforge); a kernel with one was refused.
 - **Draws read what the shaders of earlier draws wrote** (#167, by @shaderforge). A buffer written by a fragment function and read by a draw
