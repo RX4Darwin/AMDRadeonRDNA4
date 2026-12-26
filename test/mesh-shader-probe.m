@@ -135,12 +135,7 @@ static NSString *const kSource = @"#include <metal_stdlib>\n"
 "[[object]] void quick(object_data Id &p [[payload]], mesh_grid_properties m, uint g [[threadgroup_position_in_grid]]) { p.id = g; m.set_threadgroups_per_grid(uint3(4, 1, 1)); }\n"
 "[[mesh]] void of_quick(Mesh<4, 2> m, const object_data Id &p [[payload]], uint g [[threadgroup_position_in_grid]]) {\n"
 "  square(m, cell((4 * p.id + g) % 16384, 1), 1, 1); }\n"
-"kernel void grid(device uint *b [[buffer(0)]], constant uint4 &value [[buffer(1)]], uint i [[thread_position_in_grid]]) { b[i] = value[i]; }\n"
-
-"struct VC { float4 position [[position]]; float clip [[clip_distance]] [1]; };\n"
-"[[mesh]] void clips(mesh<VC, void, 3, 1, topology::triangle> m) { VC v; v.position = 0; v.clip[0] = 1; m.set_vertex(0, v); m.set_primitive_count(0); }\n"
-"struct PV { uint viewport [[viewport_array_index]]; };\n"
-"[[mesh]] void viewports(mesh<V, PV, 3, 1, topology::triangle> m) { m.set_primitive(0, PV{1}); m.set_primitive_count(0); }\n";
+"kernel void grid(device uint *b [[buffer(0)]], constant uint4 &value [[buffer(1)]], uint i [[thread_position_in_grid]]) { b[i] = value[i]; }\n";
 
 // (Metal 3.1's: commands 0 and 2 of an indirect command buffer)
 static NSString *const kCommands = @"#include <metal_stdlib>\n"
@@ -469,8 +464,6 @@ int main(int argc, char **argv)
 		}
 
 		// what makes no pipeline
-		refused(@"clip distances refused", @"clips", nil);
-		refused(@"viewport indices refused", @"viewports", nil);
 		refused(@"an amplification of nine views refused", @"one", ^(MTLMeshRenderPipelineDescriptor *d) { d.maxVertexAmplificationCount = 9; });
 		refused(@"a payload without an object function refused", @"of_payload", nil);
 

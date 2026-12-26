@@ -4054,6 +4054,10 @@ static uint64_t shaderScratch(ArrayRef<char> object) {
 	return scratch;
 }
 
+// A vertex function's name + this: the same function, which writes each primitive's number for a fragment function's [[primitive_id]] too;
+// and the name of a mesh function's own among the values between the stages.
+static const char kPrimitiveId[] = ":primitive-id";
+
 // A vertex or fragment function as a gfx12 shader with the hardware ABI of the kext's hand-written triangle shaders, for the host's draws
 // (src/kext/pvgpu/pvgpu.cpp), as an RGFX blob: {char[4] "RGFX", u32 stage (1 vertex, 2 fragment), u32 code bytes, u32 SPI_SHADER_PGM_RSRC1, u32 RSRC2,
 // u32 SPI_PS_INPUT_ENA, u32 SPI_PS_INPUT_ADDR, u32 attributes (bits 0-15 the values between the stages; bit 16 its textures' levels read
@@ -4061,7 +4065,7 @@ static uint64_t shaderScratch(ArrayRef<char> object) {
 // exported (MRTZ, 32_R); bits 20-27 the colour attachments
 // written when several, chosen by the host, or a vertex function's number of clip distances (bits 20-23); bits 28-30 the one attachment other than 0 written; bit 31: a fragment shader without a colour)}, then the code
 // (relocation-free, the entry at its start), then per attribute
-// {u32 hash of its AIR name (FNV-1a), u32 flags: bit 0 flat, bit 1 the point's coordinate (no name)}: the vertex function's outputs in ring-slot order, the fragment function's
+// {u32 hash of its AIR name (FNV-1a), u32 flags: bit 0 flat, bit 1 the point's coordinate (no name), bit 2 the primitive's id}: the vertex function's outputs in ring-slot order, the fragment function's
 // inputs in hardware-input order; the host matches them by name (SPI_PS_INPUT_CNTL_n). Then {"TXRD", u32 bit n: texture n is used}, and for a
 // vertex shader whose position is a buffer's float4x4 times an attribute, {"POSM", u32 the attribute, u32 the buffer}; for a fragment shader
 // that exports each attachment it writes to its own target (only when asked: RDNA4_AIR2AMDGPU_MRT), {"MRTS", u32 those attachments' bits};
@@ -4084,7 +4088,8 @@ static uint64_t shaderScratch(ArrayRef<char> object) {
 //            the provoking vertex's value, as ACO's emit_interp_mov_instr).
 // A value between the stages is up to four 32-bit words: float, half, int, short, char or bool, scalar or vector (half widened to float,
 // smaller integers zero-extended).
-static std::string translateShader(Module &m, Function *air, const MDNode *md, bool vertex, Kernel &out) {
+// primitiveId: a vertex function that hands a fragment function its [[primitive_id]] (below).
+static std::string translateShader(Module &m, Function *air, const MDNode *md, bool vertex, Kernel &out, bool primitiveId = false) {
 	if (!vertex)
 		returnAfterDiscards(m);
 	LLVMContext &ctx = m.getContext();
@@ -4099,7 +4104,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	// 400 + n input n
 	std::map<unsigned, int> from;
 	// A value between the stages (index: its argument or member); sprite: the point's coordinate, which the hardware makes (no name)
-	struct Var { unsigned index; uint32_t hash; bool flat; unsigned bary; bool sprite = false; };
+	struct Var { unsigned index; uint32_t hash; bool flat; unsigned bary; bool sprite = false, primitive = false; };
 	std::vector<Var> vars;
 	uint32_t written = 0;   // bit n: buffer n is device memory the shader may write (the host maps it for writing)
 	bool writesTexture = false, readsFramebuffer = false;
@@ -4121,6 +4126,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			h = (h ^ c) * 16777619u;
 		return h;
 	};
+	int primitiveArgument = -1;   // fragment: its [[primitive_id]]
 	for (const MDOperand &op : inputs->operands()) {
 		const auto *a = cast<MDNode>(op);
 		const unsigned index = static_cast<unsigned>(mdInt(a, 0));
@@ -4154,11 +4160,11 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			from[index] = 2;
 		else if (vertex && kind == "air.base_vertex")   // the draw's base vertex (vertexStart without indices): the first vertex, s10
 			from[index] = 7;   // (a game's vertex shaders, SPIRV-Cross's for BaseVertex: 67 of them refused, 2026-12-04)
-		else if (!vertex && kind == "air.fragment_input" && !unused) {
+		else if (!vertex && (kind == "air.fragment_input" || (kind == "air.barycentric_coord" && samples)) && !unused) {
 			// The interpolation: air.flat, or air.center / air.centroid with air.perspective / air.no_perspective; the hardware's
 			// barycentric inputs PERSP_CENTER 4 and LINEAR_CENTER 8, the one before each at the sample, the one after at the centroid (the arguments below).
 			bool flat = false, centroid = false, linear = false, center = false, sample = false;
-			for (unsigned k = 3; k < a->getNumOperands(); k++) {
+			for (unsigned k = kind == "air.fragment_input" ? 3 : 2; k < a->getNumOperands(); k++) {
 				const std::string q = mdString(a, k);
 				flat |= q == "air.flat";
 				centroid |= q == "air.centroid";
@@ -4172,13 +4178,19 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			sample &= !flat && samples;
 			centroid &= !flat && samples;   // (the PV host's: at the centre)
 			perSample |= sample;
-			vars.push_back({index, fnv(mdString(a, 2)), flat, (linear ? 8u : 4u) - sample + centroid});
+			const unsigned bary = (linear ? 8u : 4u) - sample + centroid;
+			if (kind == "air.fragment_input")
+				vars.push_back({index, fnv(mdString(a, 2)), flat, bary});
+			else
+				from[index] = 16 + static_cast<int>(bary);   // [[barycentric_coord]]: 1 - i - j, i, j
 		}
 		else if (!vertex && kind == "air.point_coord" && !unused) {
 			// [[point_coord]]: an input the SPI fills with the point sprite's S, T (PT_SPRITE_TEX); undefined for lines and triangles
 			from[index] = 400 + static_cast<int>(vars.size());
 			vars.push_back({index, 0, false, 4u, true});
 		}
+		else if (!vertex && kind == "air.primitive_id" && !unused && samples)
+			primitiveArgument = static_cast<int>(index);
 		else if (!vertex && kind == "air.position" && !unused)
 			from[index] = 3;
 		else if (!vertex && kind == "air.front_facing" && !unused)
@@ -4252,6 +4264,12 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			from[index] = 15;
 		else
 			return std::string(vertex ? "vertex" : "fragment") + " input " + kind + " is not supported yet";
+	}
+	// [[primitive_id]]: the last input, as the hardware has those that are a primitive's. A mesh function's own comes under this name as a
+	// vertex's value; else the host asks for the vertex function that writes the primitive's number (kPrimitiveId).
+	if (primitiveArgument >= 0) {
+		from[static_cast<unsigned>(primitiveArgument)] = 400 + static_cast<int>(vars.size());
+		vars.push_back({static_cast<unsigned>(primitiveArgument), fnv(kPrimitiveId), true, 0, false, true});
 	}
 	if (from.size() != air->arg_size())
 		return "not every argument of the AIR shader is described";
@@ -4463,7 +4481,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	const bool noPosition = vertex && air->getReturnType()->isVoidTy();
 	if (vertex && position < 0 && !noPosition)
 		return "the vertex function has no position";
-	if (vars.size() > 16)
+	if (vars.size() + (primitiveId && patch) > 16)
 		return "more than 16 values between the stages (so far)";
 	// A value's type: up to four floats, halves or integers of up to 32 bits (bool included); integers only flat.
 	for (const Var &v : vars) {
@@ -4475,6 +4493,8 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		if (!vertex && e->isIntegerTy() && !v.flat)
 			return "an integer fragment input that is not flat";
 	}
+	if (primitiveId && patch)   // a patch's triangles have its number
+		vars.push_back({0, fnv(kPrimitiveId), false, 0, false, true});
 
 	// The shader.
 	// vertex: s0-s5, v0-v3; fragment: PrimMask (s0), then the hardware's pixel inputs in their order up to the position (one argument each:
@@ -4739,6 +4759,11 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		v = what == 12 ? b.CreateAnd(v, 0xffff) : what == 13 ? b.CreateBinaryIntrinsic(Intrinsic::umax, b.CreateLShr(v, 16), b.getInt32(1)) : v;
 		return b.CreateZExtOrTrunc(v, t);
 	};
+	auto barycentrics = [&](unsigned argument, Type *t) {   // the weights of the primitive's first, second and third corner
+		Value *i = b.CreateExtractElement(f->getArg(argument), uint64_t(0)), *j = b.CreateExtractElement(f->getArg(argument), 1);
+		Value *r = b.CreateInsertElement(PoisonValue::get(v3f32), b.CreateFSub(b.CreateFSub(ConstantFP::get(f32, 1.0), i), j), uint64_t(0));
+		return b.CreateFPCast(b.CreateInsertElement(b.CreateInsertElement(r, i, 1), j, 2), t);
+	};
 	auto callAir = [&](Value *vid) {
 		SmallVector<Value *, 4> args;
 		for (unsigned k = 0; k < air->arg_size(); k++)
@@ -4760,6 +4785,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			               : from[k] == 10 ? patchPlace(air->getArg(k)->getType())
 			               : from[k] == 11 ? patchHandle()
 			               : from[k] >= 12 && from[k] <= 15 ? ofView(from[k], air->getArg(k)->getType())
+			               : from[k] >= 16 && from[k] < 32 ? barycentrics(static_cast<unsigned>(from[k] - 16), air->getArg(k)->getType())
 			               : from[k] >= 300 ? resource(k, RDNA4_MTLC_TABLE_SAMPLERS + 16 * static_cast<unsigned>(from[k] - 300), 16)
 			               : from[k] >= 200 ? resource(k, RDNA4_MTLC_TEXTURE_AT(static_cast<unsigned>(from[k] - 200)), 32)
 			               : from[k] >= 100 ? buffer(static_cast<unsigned>(from[k] - 100), air->getArg(k)->getType())
@@ -4801,6 +4827,16 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		BasicBlock *entry = b.GetInsertBlock(), *pos = BasicBlock::Create(ctx, "pos", f), *afterPos = BasicBlock::Create(ctx, "after_pos", f);
 		BasicBlock *prim = BasicBlock::Create(ctx, "prim", f), *afterPrim = BasicBlock::Create(ctx, "after_prim", f);
 		BasicBlock *done = BasicBlock::Create(ctx, "done", f);
+		auto toRing = [&](const std::vector<Value *> &values, unsigned slot) {   // to the attribute ring, a lane's from slot `slot` on
+			Value *rsrc = PoisonValue::get(FixedVectorType::get(i32, 4));
+			Value *dw[4] = {literal(0xc01a0001u), literal(0xc01a0002u), literal(0xc01a0003u), b.getInt32(0x0043ffac)};   // dword3 as nggcol.s
+			for (unsigned k = 0; k < 4; k++)
+				rsrc = b.CreateInsertElement(rsrc, dw[k], k);
+			Value *thread = b.CreateIntrinsic(Intrinsic::amdgcn_mbcnt_lo, {}, {b.getInt32(-1), b.CreateShl(b.CreateAnd(b.CreateLShr(info, 24), 15), 5)});
+			Value *soffset = b.CreateShl(b.CreateAnd(f->getArg(kAttrOffset), 0x7fff), 9);
+			for (unsigned n = 0; n < values.size(); n++)   // slot n at offset 16 n, scope device
+				b.CreateIntrinsic(Intrinsic::amdgcn_struct_buffer_store, {v4f32}, {values[n], rsrc, thread, b.getInt32(16 * (slot + n)), soffset, b.getInt32(2 << 3)});
+		};
 		b.CreateCondBr(b.CreateICmpULT(lane, vertices), pos, afterPos);
 		b.SetInsertPoint(pos);
 		Value *vid = b.CreateAdd(f->getArg(kVertexId), f->getArg(kFirstVertex));
@@ -4852,7 +4888,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			exportF32(12 + k, positions[k], false, k + 1 == positions.size());
 		std::vector<Value *> values;
 		for (const Var &v : vars)
-			values.push_back(toVec4(b.CreateExtractValue(r, v.index)));
+			values.push_back(toVec4(v.primitive ? patchIs : b.CreateExtractValue(r, v.index)));
 		b.CreateBr(afterPos);
 		b.SetInsertPoint(afterPos);
 		for (Value *&v : values) {   // the padding lanes store zeros
@@ -4873,17 +4909,20 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			BasicBlock *store = BasicBlock::Create(ctx, "store", f, done);
 			b.CreateCondBr(b.CreateICmpULT(lane, b.CreateAnd(b.CreateAdd(vertices, b.getInt32(7)), b.getInt32(~7u))), store, done);
 			b.SetInsertPoint(store);
-			Value *rsrc = PoisonValue::get(FixedVectorType::get(i32, 4));
-			Value *dw[4] = {literal(0xc01a0001u), literal(0xc01a0002u), literal(0xc01a0003u), b.getInt32(0x0043ffac)};   // dword3 as nggcol.s
-			for (unsigned k = 0; k < 4; k++)
-				rsrc = b.CreateInsertElement(rsrc, dw[k], k);
-			Value *thread = b.CreateIntrinsic(Intrinsic::amdgcn_mbcnt_lo, {}, {b.getInt32(-1), b.CreateShl(b.CreateAnd(b.CreateLShr(info, 24), 15), 5)});
-			Value *soffset = b.CreateShl(b.CreateAnd(f->getArg(kAttrOffset), 0x7fff), 9);
-			for (unsigned n = 0; n < values.size(); n++)   // slot n at offset 16 n, scope device
-				b.CreateIntrinsic(Intrinsic::amdgcn_struct_buffer_store, {v4f32}, {values[n], rsrc, thread, b.getInt32(16 * n), soffset, b.getInt32(2 << 3)});
+			toRing(values, 0);
 			b.CreateBr(done);
 		}
 		b.SetInsertPoint(done);
+		if (primitiveId && !patch) {   // each primitive's number (v1) into the slot after the vertices' values, of which the hardware has one at least
+			BasicBlock *store = BasicBlock::Create(ctx, "store_primitive", f), *end = BasicBlock::Create(ctx, "end", f);
+			Value *primitives = b.CreateAnd(b.CreateLShr(info, 8), 255);
+			b.CreateCondBr(b.CreateICmpULT(lane, b.CreateAnd(b.CreateAdd(primitives, b.getInt32(7)), b.getInt32(~7u))), store, end);
+			b.SetInsertPoint(store);
+			Value *number = b.CreateBitCast(f->getArg(kPrim + 1), f32);
+			toRing({b.CreateInsertElement(ConstantAggregateZero::get(v4f32), number, uint64_t(0))}, std::max<unsigned>(static_cast<unsigned>(values.size()), 1));
+			b.CreateBr(end);
+			b.SetInsertPoint(end);
+		}
 	} else {
 		for (unsigned n = 0; n < vars.size(); n++) {   // input n's used components: P0 + P10 * i + P20 * j (pscol.s), or P0 if flat
 			Value *v = PoisonValue::get(v4f32);
@@ -5096,7 +5135,7 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	out.hsaco.assign(reinterpret_cast<const char *>(head), sizeof(head));
 	out.hsaco += code.str();
 	for (const Var &v : vars) {
-		const uint32_t entry[2] = {v.hash, (v.flat ? 1u : 0u) | (v.sprite ? 2u : 0u)};
+		const uint32_t entry[2] = {v.hash, (v.flat ? 1u : 0u) | (v.sprite ? 2u : 0u) | (v.primitive ? 4u : 0u)};
 		out.hsaco.append(reinterpret_cast<const char *>(entry), sizeof(entry));
 	}
 	// after the values: {"TXRD", u32 the textures it uses}: the native device copies or waits for those only (a texture left bound from an
@@ -5587,6 +5626,7 @@ static std::string lowerIndirectCommands(Module &m) {
 }
 
 static std::string translate(StringRef input, StringRef requested, Kernel &out) {
+	const bool primitiveId = requested.consume_back(kPrimitiveId);
 	const bool drawsMesh = requested.consume_back(kMeshVertex);   // the vertex function that draws what this mesh function makes
 	std::vector<LinkEntry> linkedFns;
 	if (input.starts_with("RDLK")) {
@@ -5613,7 +5653,7 @@ static std::string translate(StringRef input, StringRef requested, Kernel &out) 
 	for (const char *list : {"air.vertex", "air.fragment"})
 		for (unsigned i = 0; air && m->getNamedMetadata(list) && i < m->getNamedMetadata(list)->getNumOperands(); i++)
 			if (const MDNode *md = m->getNamedMetadata(list)->getOperand(i); mdconst::dyn_extract<Function>(md->getOperand(0)) == air)
-				return translateShader(*m, air, md, list[4] == 'v', out);
+				return translateShader(*m, air, md, list[4] == 'v', out, primitiveId);
 	NamedMDNode *kernels = m->getNamedMetadata("air.kernel");
 	const MDNode *args = nullptr;
 	for (unsigned i = 0; kernels && i < kernels->getNumOperands(); i++) {

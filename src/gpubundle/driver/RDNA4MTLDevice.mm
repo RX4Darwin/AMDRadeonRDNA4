@@ -5745,6 +5745,30 @@ static NSData *functionAir(id<MTLFunction> function, NSData *stage)
 	return [bitcode isKindOfClass:[NSData class]] ? bitcode : nil;
 }
 
+// A function under the name by which the translator makes another vertex function of it: ":mesh-vertex", the one that draws a mesh function's
+// records; ":primitive-id", the same vertex function, which writes each primitive's number too. `stage`: as glStageData's
+@interface RDNA4VertexVariant : NSObject <MTLFunction>
+- (instancetype)initWithFunction:(id<MTLFunction>)function stage:(NSData *)stage as:(NSString *)suffix;
+@end
+@implementation RDNA4VertexVariant {
+	id<MTLFunction> _function;
+	NSData *_stage;
+	NSString *_suffix;
+}
+@synthesize label;
+- (instancetype)initWithFunction:(id<MTLFunction>)function stage:(NSData *)stage as:(NSString *)suffix
+{
+	if ((self = [super init]))
+		_function = function, _stage = stage, _suffix = suffix;
+	return self;
+}
+- (id<MTLDevice>)device { return _function.device; }
+- (NSString *)name { return [_function.name stringByAppendingString:_suffix]; }
+- (MTLFunctionType)functionType { return MTLFunctionTypeVertex; }
+- (NSData *)bitcodeData { return functionAir(_function, _stage); }
+RDNA4_ANSWER_MISSING
+@end
+
 // One entry of a container of linked functions (air2amdgpu.cpp linkEntries): {u32 name bytes, name, u32 data bytes, data}
 static BOOL appendLinkEntry(NSMutableData *box, NSString *name, NSData *data)
 {
@@ -6596,6 +6620,7 @@ enum { kViews = 8 };   // the most views a draw is amplified to, as an M5
 @property (readonly) BOOL supportIndirectCommandBuffers;   // as its descriptor asked
 @property (readonly, direct) uint32_t outs, ins;        // values the vertex function writes, the fragment function reads
 @property (readonly, direct) const uint32_t *inputCntl; // SPI_PS_INPUT_CNTL_0 .. ins - 1
+@property (readonly, direct) BOOL primitiveId;         // its vertex function writes each primitive's number, for the last of them
 @property (readonly, direct) BOOL sprite;               // a fragment input is the point's coordinate
 @property (readonly, direct) BOOL openGLClip;           // openGLModeEnabled (Apple's OpenGL renderer): clip space depth -w..w, not Metal's 0..w
 @property (readonly, direct) BOOL exportsNothing;       // the fragment code has no export instruction (drawn as a shader without a colour)
@@ -7552,6 +7577,16 @@ static void heldIdle(RDNA4MTLDevice *device)
 	});
 }
 
+// A fragment function's translation: it reads its primitive's id
+static BOOL readsPrimitiveId(NSData *blob)
+{
+	const uint32_t *h = (const uint32_t *)blob.bytes;
+	for (uint32_t k = 0; k < (h[7] & 0xffff); k++)
+		if (h[kHead + h[2] / 4 + 2 * k + 1] & 4)
+			return YES;
+	return NO;
+}
+
 @implementation RDNA4MTLRenderPipeline {
 	RDNA4MTLDevice *_device;
 	NSData *_blob[2];
@@ -7735,13 +7770,17 @@ static BOOL integerFormat(MTLPixelFormat f)
 			_dynamicAttributes |= 1u << i;
 		memcpy(_attributeRecords[i], rec, sizeof rec);
 	}
-	for (int k = 0; k < 2; k++) {
+	for (int k = 1; k >= 0; k--) {   // (the fragment function first: whether it reads its primitive's id)
 		uint32_t unused;
 		NSData *blob = nil;
 		_names = [NSString stringWithFormat:@"%@ / %@", fn[0].name, fn[1].name];
 		const BOOL notRun = k && _rasterizationOff;
 		NSArray *linked = notRun ? nil : (k ? desc.fragmentLinkedFunctions : desc.vertexLinkedFunctions).privateFunctions;
 		NSData *stage = notRun ? nil : glStageData(desc, k);
+		if (!k && readsPrimitiveId(_blob[1]) && !([fn[0] isKindOfClass:[RDNA4VertexVariant class]])) {
+			fn[0] = [[RDNA4VertexVariant alloc] initWithFunction:fn[0] stage:stage as:@":primitive-id"];
+			_primitiveId = YES;
+		}
 		NSError *why = translateFunction(fn[k], linked, stage, &blob, &unused);
 		if (why)   // once more: the helper may have been out of memory or busy
 			why = translateFunction(fn[k], linked, stage, &blob, &unused);
@@ -7749,7 +7788,7 @@ static BOOL integerFormat(MTLPixelFormat f)
 			// A pipeline whose draws are left out, not none: Core Animation aborts WindowServer when one fails to build (the session
 			// logged out when TkfhBvcmXc_Iclr did not translate, 2026-11-20). Stand-in shaders (s_endpgm) keep the rest of the setup whole.
 			RLOG(@"RDNA4MTL: %@: its draws are left out", _names);
-			_broken = YES;
+			_broken = YES, _primitiveId = NO;
 			const uint32_t stub[9] = { kRgfxMagic, (uint32_t)k + 1, 4, 0, 0, 0, 0, k ? 0x80000000u : 0, 0xbfb00000u };
 			blob = [NSData dataWithBytes:stub length:sizeof stub];
 		}
@@ -7849,6 +7888,12 @@ static BOOL integerFormat(MTLPixelFormat f)
 		// One the vertex function does not write reads (0, 0, 0, 0), as RADV and radeonsi give it (OFFSET 0x20, DEFAULT_VAL 0), not a
 		// refused pipeline: SDL3's SDL_Solid_fragment declares a position its vertex function never writes and never reads it, and Steam's
 		// GPU process, left without the pipeline, restarted in a loop (2026-12-15).
+		if (slot == _outs && (in[1] & 4) && _primitiveId) {   // PRIM_ATTR: a value of the primitive's, after the vertices'
+			_cntl[k] = MAX(_outs, 1u) | 1u << 12;
+			continue;
+		}
+		if (in[1] & 4)   // (a patch's number, or a mesh function's own: a value of the vertices')
+			_primitiveId = NO;
 		if (slot == _outs) {
 			RLOG(@"RDNA4MTL: fragment input %u is not written by %@: it reads zeros", k, fn[0].name);
 			_cntl[k] = 0x20;
@@ -7871,9 +7916,10 @@ static BOOL integerFormat(MTLPixelFormat f)
 	if (_rasterOrdered)
 		code[_psAt / 4 + _waitAt] |= RDNA4_MTLC_WAIT_EXPORT_READY;
 	const uint64_t rings = _device.gfxRings;
-	for (uint32_t i = 0; _outs && i < _psAt / 4; i++)
+	const uint32_t values = _primitiveId ? MAX(_outs, 1u) + 1 : _outs;   // a lane's in the attribute ring
+	for (uint32_t i = 0; values && i < _psAt / 4; i++)
 		code[i] = code[i] == 0xc01a0001u ? (uint32_t)rings
-		        : code[i] == 0xc01a0002u ? (uint32_t)((rings >> 32) & 0xffff) | 0xc0000000u | 16u * _outs << 16
+		        : code[i] == 0xc01a0002u ? (uint32_t)((rings >> 32) & 0xffff) | 0xc0000000u | 16u * values << 16
 		        : code[i] == 0xc01a0003u ? (uint32_t)RDNA4_TRICOL(kColAttrRingBytes)
 		                                 : code[i];
 	// The colours as halves where the targets take them so. A function that exports one of several attachments (the draw's) does it one way
@@ -17645,7 +17691,8 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 	const struct { uint32_t opcode, reg, value; } patch[] = {
 		// SPI_SHADER_PGM_RSRC1, RSRC2 of the GS and PS; RSRC2's USER_SGPR: 4 for the vertex stage (and ES_VGPR_COMP_CNT 1: InstanceID
 		// in v4), 2 for the fragment stage (air2amdgpu.cpp)
-		{ 0x76, 0x8a, vs[3] }, { 0x76, 0x8b, (vs[4] & ~0x3003eu) | 4u << 1 | 1u << 16 },
+		// (GS_VGPR_COMP_CNT 1: the primitive's number in v1)
+		{ 0x76, 0x8a, vs[3] | (p.primitiveId ? 1u << 29 : 0) }, { 0x76, 0x8b, (vs[4] & ~0x3003eu) | 4u << 1 | 1u << 16 },
 		{ 0x76, 0x0a, ps[3] }, { 0x76, 0x0b, (ps[4] & ~0x3003eu) | 2u << 1 },
 		// PA_SC_MODE_CNTL_1: WALK_SIZE into a linear target, else WALK_FENCE_ENABLE (radeonsi's any_dst_linear), twice the rate
 		// PS_ITER_SAMPLE for a shader that runs once a sample
@@ -17661,7 +17708,8 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		{ 0x69, 0x10f, floatBits(v[2] / 2) }, { 0x69, 0x110, floatBits(v[0] + v[2] / 2) },    // PA_CL_VPORT_XSCALE, XOFFSET
 		{ 0x69, 0x111, floatBits(-v[3] / 2) }, { 0x69, 0x112, floatBits(v[1] + v[3] / 2) },   // YSCALE (Metal's y up), YOFFSET
 		{ 0x79, 0x242, kPrimitive[d->type][0] }, { 0x79, 0x266, kPrimitive[d->type][1] },     // VGT_PRIMITIVE_TYPE, VGT_GS_OUT_PRIM_TYPE
-		{ 0x76, 0x31, outs ? (outs - 1) | ins << 11 : 0x400u },          // SPI_SHADER_GS_OUT_CONFIG_PS
+		// SPI_SHADER_GS_OUT_CONFIG_PS: VS_EXPORT_COUNT, NUM_INTERP, or NO_PC_EXPORT; PRIM_EXPORT_COUNT and NUM_PRIM_INTERP the primitive's id
+		{ 0x76, 0x31, p.primitiveId ? (MAX(outs, 1u) - 1) | 1u << 5 | (ins - 1) << 11 | 1u << 17 : outs ? (outs - 1) | ins << 11 : 0x400u },
 		{ 0x69, 0x207, rasterMode }, { 0x69, 0x204, clipMode },          // PA_SU_SC_MODE_CNTL, PA_CL_CLIP_CNTL
 		{ 0x69, 0x1e0, blend[2] ? both.control : 0 },                   // CB_BLEND0_CONTROL
 		{ 0x69, 0x1d8, dualSource ? 0u : blend[2] ? both.opt : 0x06000600u },   // SX_MRT0_BLEND_OPT: else BLEND_DISABLED; NONE for dual source
@@ -18335,6 +18383,8 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 - (BOOL)supportsPartialRenderMemoryBarrier { return YES; }
 - (BOOL)supportsPlacementHeaps { return NO; }
 - (BOOL)supportsPrimitiveRestartOverride { return NO; }
+- (BOOL)supportsShaderBarycentricCoordinates { return YES; }
+- (BOOL)areBarycentricCoordsSupported { return YES; }
 - (BOOL)supportsProgrammableBlending { return NO; }
 - (BOOL)supportsRayTracingTraversalMetrics { return NO; }
 - (BOOL)supportsReadWriteBufferArguments { return YES; }

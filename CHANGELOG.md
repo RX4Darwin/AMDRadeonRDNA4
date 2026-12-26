@@ -91,7 +91,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Draws behind compute work cost the CPU less.** A draw after a dispatch was a submission to the card of its own, 5 us; it now goes in the
   same one. `RDNA4_DRAWBEHIND=0` in a program's environment: as before.
 - **Mesh and object shaders** (#161, by @shaderforge), as compute kernels and an ordinary draw. Indirect command buffers take mesh
-  draws too, encoded by the CPU or by a shader. Refused: viewport indices, primitive ids and clip distances.
+  draws too, encoded by the CPU or by a shader; mesh functions may give viewport indices, primitive ids and clip distances.
+- **`[[primitive_id]]` and `[[barycentric_coord]]` in fragment functions.** A pipeline whose fragment function read its primitive's id or
+  its barycentric coordinates was not made. In a tessellated draw the id is the patch's, as on Apple's GPUs.
+  `test/primitive-id-probe.m`: 26 cases, the same on an M5.
 - **Vertex amplification**: one draw for up to eight views, ordinary and mesh draws, each view with a viewport and a layer of its own. The
   driver said it had none, ignored what an app asked for anyway and refused such mesh pipelines. A fragment function may read its layer and
   viewport too; its pipeline drew nothing before. The vertex work is done once a view. `test/amplification-probe.m`: 0 wrong, 52 of

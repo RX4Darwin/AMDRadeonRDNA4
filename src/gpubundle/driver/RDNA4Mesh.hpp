@@ -44,26 +44,6 @@ static_assert(sizeof(RDNA4MeshCount) == 136, "rdna4_mesh_count's layout");
 }
 @end
 
-// The mesh function under the name by which the translator makes the vertex function that draws its records.
-@interface RDNA4MeshVertexFunction : NSObject <MTLFunction>
-@end
-@implementation RDNA4MeshVertexFunction {
-	id<MTLFunction> _mesh;
-}
-@synthesize label;
-- (instancetype)initWithFunction:(id<MTLFunction>)mesh
-{
-	if ((self = [super init]))
-		_mesh = mesh;
-	return self;
-}
-- (id<MTLDevice>)device { return _mesh.device; }
-- (NSString *)name { return [_mesh.name stringByAppendingString:@":mesh-vertex"]; }
-- (MTLFunctionType)functionType { return MTLFunctionTypeVertex; }
-- (NSData *)bitcodeData { return functionAir(_mesh, nil); }
-RDNA4_ANSWER_MISSING
-@end
-
 @interface RDNA4MTLMeshPipeline : RDNA4MTLRenderPipeline   // the draw's pipeline, with the kernels before it
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device meshDescriptor:(MTLMeshRenderPipelineDescriptor *)d error:(NSError **)error;
 @property (readonly) RDNA4MTLComputePipeline *mesh, *object;   // object: nil without an object function
@@ -119,7 +99,7 @@ RDNA4_ANSWER_MISSING
 		NSData *blob = nil;
 		if (d.label)   // (nil is asserted against)
 			r.label = d.label;
-		r.vertexFunction = [[RDNA4MeshVertexFunction alloc] initWithFunction:mesh];
+		r.vertexFunction = [[RDNA4VertexVariant alloc] initWithFunction:mesh stage:nil as:@":mesh-vertex"];
 		r.fragmentFunction = d.fragmentFunction;
 		if (meshLinked)
 			r.vertexLinkedFunctions = meshLinked;

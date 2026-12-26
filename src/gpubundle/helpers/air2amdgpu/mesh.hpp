@@ -21,7 +21,9 @@ struct MeshLayout {
 	unsigned nv = 0, np = 0, corners = 0;
 	uint32_t vertexBytes = 16, primitiveBytes = 0, vertices = 16, primitives = 0, indices = 0, stride = 0;
 	std::map<int64_t, MeshMember> vertexData, primitiveData;   // by the member number the function's calls give
-	int layer = -1, culled = -1;   // in a primitive's values
+	int layer = -1, viewport = -1, id = -1, culled = -1;   // in a primitive's values
+	int clip = -1;                // in a vertex's: its clip distances
+	unsigned clips = 0;
 };
 
 // A member's type by its Metal name ("float3", "uint", "half4"): its 32-bit words, and whether they are floats; 0 words: none known here.
@@ -70,6 +72,18 @@ static std::string meshLayout(const MDNode *inputs, MeshLayout &l) {
 				(part ? l.primitiveData : l.vertexData)[mdInt(m, 1)] = v;
 			} else if (part && kind == "air.render_target_array_index") {
 				l.layer = static_cast<int>(bytes), bytes += 4;
+			} else if (part && kind == "air.viewport_array_index") {
+				l.viewport = static_cast<int>(bytes), bytes += 4;
+			} else if (part && kind == "air.primitive_id") {
+				l.id = static_cast<int>(bytes), bytes += 4;
+			} else if (!part && kind == "air.clip_distance") {
+				l.clips = 1;
+				for (unsigned k = 1; k + 1 < m->getNumOperands(); k++)
+					if (mdString(m, k) == "air.clip_distance_array_size")
+						l.clips = static_cast<unsigned>(mdInt(m, k + 1));
+				if (l.clips < 1 || l.clips > 8)
+					return std::to_string(l.clips) + " clip distances: 1-8";
+				l.clip = static_cast<int>(bytes), bytes += 4 * l.clips;
 			} else if (part && kind == "air.primitive_culled") {
 				l.culled = static_cast<int>(bytes), bytes += 4;
 			} else if (kind != "air.position" && kind != "air.point_size") {   // (points are a pixel, as an ordinary draw's here)
@@ -100,9 +114,17 @@ static Function *meshVertex(Module &m, StringRef name, const MeshLayout &l, cons
 			types.push_back(typeOf(v));
 			outputs.push_back(MDNode::get(ctx, {str("air.vertex_output"), str(v.name)}));
 		}
-	if (l.layer >= 0) {
-		types.push_back(i32);
-		outputs.push_back(MDNode::get(ctx, {str("air.render_target_array_index")}));
+	std::vector<int> words;   // a primitive's, as vertex outputs of their own kind
+	auto word = [&](int at, std::initializer_list<Metadata *> kind) {
+		if (at >= 0)
+			words.push_back(at), types.push_back(i32), outputs.push_back(MDNode::get(ctx, SmallVector<Metadata *, 2>(kind)));
+	};
+	word(l.layer, {str("air.render_target_array_index")});
+	word(l.viewport, {str("air.viewport_array_index")});
+	word(l.id, {str("air.vertex_output"), str(kPrimitiveId)});
+	if (l.clip >= 0) {
+		types.push_back(ArrayType::get(f32, l.clips));
+		outputs.push_back(MDNode::get(ctx, {str("air.clip_distance")}));
 	}
 	PointerType *constant = PointerType::get(ctx, 2);
 	StructType *result = StructType::get(ctx, types);
@@ -127,8 +149,10 @@ static Function *meshVertex(Module &m, StringRef name, const MeshLayout &l, cons
 		r = b.CreateInsertValue(r, load(types[n], b.CreateAdd(v, b.getInt32(member.at)), 4), n), n++;
 	for (const auto &[k, member] : l.primitiveData)
 		r = b.CreateInsertValue(r, load(types[n], b.CreateAdd(prim, b.getInt32(member.at)), 4), n), n++;
-	if (l.layer >= 0)
-		r = b.CreateInsertValue(r, load(i32, b.CreateAdd(prim, b.getInt32(l.layer)), 4), n);
+	for (int at : words)
+		r = b.CreateInsertValue(r, load(i32, b.CreateAdd(prim, b.getInt32(static_cast<uint32_t>(at))), 4), n), n++;
+	if (l.clip >= 0)
+		r = b.CreateInsertValue(r, load(types[n], b.CreateAdd(v, b.getInt32(static_cast<uint32_t>(l.clip))), 4), n);
 	b.CreateRet(r);
 	MDNode *inputs = MDNode::get(ctx, {MDNode::get(ctx, {num(0), str("air.vertex_id")}),
 	                                   MDNode::get(ctx, {num(1), str("air.buffer"), str("air.location_index"), num(0), num(1), str("air.read")})});
@@ -415,10 +439,15 @@ static std::string meshKernel(Module &m, Function *&air, const MDNode *md, bool 
 			b.CreateAlignedStore(v, place((vertex ? l.vertices : l.primitives) + member->second.at, vertex ? l.vertexBytes : l.primitiveBytes, held(2, vertex ? l.nv : l.np)), Align(4));
 		} else if (callee == "set_index_mesh" || callee.starts_with("set_indices_mesh.")) {
 			b.CreateAlignedStore(c->getArgOperand(2), place(l.indices, 1, held(1, l.corners * l.np)), Align(1));
-		} else if (callee.starts_with("set_render_target_array_index_mesh") && l.layer >= 0) {
-			b.CreateAlignedStore(argument(2), place(l.primitives + static_cast<uint32_t>(l.layer), l.primitiveBytes, held(1, l.np)), Align(4));
-		} else if (callee.starts_with("set_primitive_culled_mesh") && l.culled >= 0) {
-			b.CreateAlignedStore(argument(2), place(l.primitives + static_cast<uint32_t>(l.culled), l.primitiveBytes, held(1, l.np)), Align(4));
+		} else if (const int at = callee.starts_with("set_render_target_array_index_mesh") ? l.layer
+		                        : callee.starts_with("set_viewport_array_index_mesh")      ? l.viewport
+		                        : callee.starts_with("set_primitive_id_mesh")              ? l.id
+		                        : callee.starts_with("set_primitive_culled_mesh")          ? l.culled : -1; at >= 0) {
+			b.CreateAlignedStore(argument(2), place(l.primitives + static_cast<uint32_t>(at), l.primitiveBytes, held(1, l.np)), Align(4));
+		} else if (callee.starts_with("set_clip_distance_mesh") && l.clip >= 0) {   // which, the vertex, the distance
+			Value *which = b.CreateBinaryIntrinsic(Intrinsic::umin, argument(1), b.getInt32(l.clips - 1));
+			Value *of = place(l.vertices + static_cast<uint32_t>(l.clip), l.vertexBytes, held(2, l.nv));
+			b.CreateAlignedStore(b.CreateFPCast(c->getArgOperand(3), b.getFloatTy()), b.CreateGEP(b.getFloatTy(), of, which), Align(4));
 		} else if (!callee.starts_with("set_point_size_mesh")) {
 			return c->getCalledFunction()->getName().str() + " is not supported yet";
 		}
