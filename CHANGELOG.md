@@ -106,7 +106,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Fences and parallel render encoders** (#165, by @shaderforge). A pass that waits for a fence waits for all work before it.
 - **Function pointers in compute kernels** (#163, by @shaderforge): visible function tables and function handles. Not in render functions, not
   in argument buffers, and no intersection function tables.
-- **Programmable sample positions** (#168, by @shaderforge), for 2, 4 and 8 samples, on the card's 1/16 pixel grid.
+- **Programmable sample positions** (#168, by @shaderforge), for 2, 4 and 8 samples, on the card's 1/16 pixel grid. In passes without
+  attachments too.
 - **Automatic heaps hold their textures** (#173, by @shaderforge), so memory made aliasable is used again. They had memory of their own.
 - **The reflection of render pipelines is Metal's own** (#166, by @shaderforge), with struct types and argument buffers, and residency sets
   keep what is in them for as long as the card may use it.

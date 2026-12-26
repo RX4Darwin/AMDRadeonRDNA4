@@ -5001,10 +5001,9 @@ bool RDNA4PvHost::resolveMsaa(uint32_t task, uint32_t tex)
 		return false;
 
 	static uint32_t table[0x400 / 4];   // ponytail: one host, its work loop only
-	// 16_16_16_16 float or 8_8_8_8 unorm, as stored; 10_10_10_2 unorm for RGB10A2 and BGR10A2 (vkQuake's scene: averaged as 8-bit
-	// channels its bit fields were mixed)
+	// in its own format, channels as stored; an sRGB one as 8_8_8_8 unorm, which rdna4_resolve_srgb decodes
 	const TextureFormat *fm = textureFormat(ts.format);
-	const uint32_t raw = fm && fm->gfx == 36 ? 36 : ms->bpp == 8 ? 57 : 42, sel = 4 | 5 << 3 | 6 << 6 | 7 << 9;
+	const uint32_t raw = !fm || fm->gfx == 66 ? 42 : fm->gfx, sel = 4 | 5 << 3 | 6 << 6 | 7 << 9;
 
 	memset(table, 0, sizeof(table));
 	msaaImage(table + RDNA4_MTLC_TABLE_TEXTURES / 4, ms->gpu, raw, sel, ms->width, ms->height, ms->samples == 4 ? 2 : 1);

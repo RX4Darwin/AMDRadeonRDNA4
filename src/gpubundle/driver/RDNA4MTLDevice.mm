@@ -10185,8 +10185,9 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	}
 	// Programmed sample positions: 2, 4 or 8, as Apple's descriptor aborts on another number. One that is not the attachments' is refused, as
 	// Metal's validation does. A position off the 1/16 grid is the one below it, as RADV rounds.
-	if (const NSUInteger n = first ? [pass getSamplePositions:NULL count:0] : 0; n && n != first.samples) {
-		NSString *what = [NSString stringWithFormat:@"%lu sample positions for a render pass of %u samples", (unsigned long)n, MAX(first.samples, 1u)];
+	const NSUInteger samples = MAX(first ? (NSUInteger)first.samples : _bareSamples, (NSUInteger)1);
+	if (const NSUInteger n = first || bare ? [pass getSamplePositions:NULL count:0] : 0; n && n != samples) {
+		NSString *what = [NSString stringWithFormat:@"%lu sample positions for a render pass of %lu samples", (unsigned long)n, (unsigned long)samples];
 		[commandBuffer recordDraw:^NSError * { return rdna4Error(what, 0); }];
 	} else if (n) {
 		MTLSamplePosition at[8];
@@ -18976,7 +18977,7 @@ struct HeapChunk { rdna4_buffer_t buf; void *cpu; uint64_t base; bool vram = fal
 		const MTLSizeAndAlign needs = [_device heapTextureSizeAndAlignWithDescriptor:descriptor];
 		HeapPiece piece;
 		if (needs.size && needs.size <= kHeapLargest && [self take:needs.size align:needs.align piece:&piece]) {
-			RDNA4MTLBuffer *const holds = [[RDNA4MTLBuffer alloc] initWithDevice:_device heap:self piece:&piece length:needs.size options:self.resourceOptions];
+			__attribute__((objc_precise_lifetime)) RDNA4MTLBuffer *const holds = [[RDNA4MTLBuffer alloc] initWithDevice:_device heap:self piece:&piece length:needs.size options:self.resourceOptions];
 			const HeapPlace place = { self, piece.at, piece.buf, holds };
 			if (RDNA4MTLTexture *t = [_device newTextureWithDescriptor:descriptor place:&place])
 				return t;

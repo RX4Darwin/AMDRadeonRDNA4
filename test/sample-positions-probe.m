@@ -23,6 +23,8 @@ static NSString *const kSource = @"#include <metal_stdlib>\n#include <metal_comm
 "fragment float4 told(uint s [[sample_id]]) { return float4(get_sample_position(s), s, 1); }\n"
 "fragment float4 own(Own in [[stage_in]]) { return float4(in.own - floor(in.position.xy), 0, 1); }\n"
 "fragment float4 middle(Mid in [[stage_in]]) { return float4(in.mid - floor(in.position.xy), 0, 1); }\n"
+"fragment void notes(float4 at [[position]], uint s [[sample_id]], constant uint2 &size [[buffer(1)]], device float4 *o [[buffer(2)]]) {\n"
+"  o[(uint(at.y) * size.x + uint(at.x)) * size.y + s] = float4(get_sample_position(s), s, 1); }\n"
 "struct Commands { command_buffer list [[id(0)]]; };\n"
 "kernel void encodes(device Commands &c [[buffer(0)]]) { render_command(c.list, 0).draw_primitives(primitive_type::triangle, 0, 3, 1, 0); }\n"
 // a sample's colour as a number: 0 clear, 1 red, 2 green, 3 blue, 7 none of them; four bits a sample
@@ -556,6 +558,37 @@ static NSString *inTurn(void) {
 	return what;
 }
 
+// A pass without attachments, its samples and size the descriptor's: which samples a triangle covers, noted in a buffer
+static NSString *withoutTargets(int n) {
+	enum { W = 130, H = 70 };
+	id<MTLRenderPipelineState> p = pipelineOf(@"notes", MTLPixelFormatInvalid, MTLPixelFormatInvalid, MTLPixelFormatInvalid, n, YES);
+	id<MTLBuffer> b = [gDevice newBufferWithLength:W * H * n * 16 options:MTLResourceStorageModeShared];
+	if (!p || !b)
+		return @"no pipeline or buffer";
+	MTLRenderPassDescriptor *d = [MTLRenderPassDescriptor renderPassDescriptor];
+	d.renderTargetWidth = W, d.renderTargetHeight = H, d.defaultRasterSampleCount = n;
+	place(d, kMoved[0], n);
+	id<MTLCommandBuffer> cb = [gQueue commandBuffer];
+	id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:d];
+	const uint32_t size[2] = { W, n };
+	[e setFragmentBytes:size length:sizeof size atIndex:1];
+	[e setFragmentBuffer:b offset:0 atIndex:2];
+	draw(e, p, 0, 0, W, H, (Params) {});
+	[e endEncoding];
+	NSError *error = finish(cb);
+	if (error)
+		return error.localizedDescription;
+	const float(*got)[4] = b.contents;
+	const Tri tri = triangle(0, W, H);
+	for (int i = 0; i < W * H * n; i++) {
+		const int s = i % n, x = i / n % W, y = i / n / W, in = inside(&tri, x * 256 + kMoved[0][s][0] * 16, y * 256 + kMoved[0][s][1] * 16);
+		const float *c = got[i];
+		if (in >= 0 && (in ? c[0] != kMoved[0][s][0] / 16.f || c[1] != kMoved[0][s][1] / 16.f || c[2] != s || c[3] != 1 : c[3] != 0))
+			return NAME(@"(%d, %d) sample %d, %s: %g, %g, %g, %g", x, y, s, in ? "covered" : "not covered", c[0], c[1], c[2], c[3]);
+	}
+	return nil;
+}
+
 // A pass whose positions are not as many as its samples: an error on its command buffer, and the pass after it right
 static NSString *refusedPass(int samples, int positions) {
 	enum { W = 64, H = 64 };
@@ -620,6 +653,7 @@ int main(int argc, char **argv) {
 			run(NAME(@"%dx, get_sample_position", n), ^{ return seen(kTold, n); });
 			run(NAME(@"%dx, a value at the sample", n), ^{ return seen(kOwn, n); });
 			run(NAME(@"%dx, a value at the centroid", n), ^{ return seen(kMiddle, n); });
+			run(NAME(@"%dx, a pass without attachments", n), ^{ return withoutTargets(n); });
 			run(NAME(@"%dx, a depth-only pass resolved: first, nearest, farthest", n), ^{ return resolvedDepth(n); });
 		}
 		run(@"4x, a draw encoded by a kernel", ^{ return shaderEncoded(4); });
