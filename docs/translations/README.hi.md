@@ -245,6 +245,22 @@ sysctl debug.rdna4_n48nmes=1` (या `rdna4-n48nmes`) इसके बजाय
 
 ## इंस्टॉल करना
 
+0.6.0 से इंस्टॉलर सब कुछ करता है, EFI पार्टिशन समेत:
+
+1. `Kernel → Add` में **Lilu 1.7.1 या नया** चालू रखें, और `csr-active-config`, `SecureBootModel` और BIOS को [OpenCore
+   सेटिंग](#opencore-सेटिंग) के अनुसार सेट करें: पहले दो के बारे में इंस्टॉलर केवल चेतावनी देता है, उन्हें बदलता नहीं।
+   अपने EFI की एक काम करती कॉपी USB स्टिक पर रखें।
+2. `AMDRadeonRDNA4-<version>.dmg` और उसके अंदर का पैकेज खोलें। यह साइन किया हुआ नहीं है, इसलिए पहली बार macOS उसे मना
+   कर देता है: **System Settings → Privacy & Security** में जाएँ और **Open Anyway** पर क्लिक करें। या Terminal में:
+   `sudo installer -pkg AMDRadeonRDNA4-<version>.pkg -target /`।
+3. यह वह EFI पार्टिशन खोजता है जिससे OpenCore शुरू हुआ था, उसे माउंट करता है, kext वहाँ कॉपी करता है, उसे
+   `config.plist` में Lilu के बाद जोड़ता है, दूसरे ग्राफ़िक्स kext बंद करता है और `boot-args`, `NVRAM → Delete` और
+   `ResizeAppleGpuBars` सेट करता है। पुराना `config.plist` और kext `EFI/rdna4-backups` में रहते हैं। अगर यह सुरक्षित
+   रूप से नहीं हो सकता (Lilu नहीं, vault, या दो पार्टिशन पर OpenCore), तो यह कारण बताता है और कुछ नहीं बदलता।
+4. रीस्टार्ट करें।
+
+### हाथ से
+
 1. **Lilu 1.7.1 या नया** इस्तेमाल करें।
 2. `AMDRadeonRDNA4.kext` (किसी रिलीज़ से, या `Build/AMDRadeonRDNA4-<version>-RELEASE/`) को `EFI/OC/Kexts/` में कॉपी करें और
    **Lilu के बाद** एक `Kernel → Add` एंट्री जोड़ें:
@@ -276,15 +292,9 @@ sysctl debug.rdna4_n48nmes=1` (या `rdna4-n48nmes`) इसके बजाय
      - `Kernel → Add` में Lilu के बाद [`AMFIPass.kext`](https://github.com/dortania/OpenCore-Legacy-Patcher/blob/main/payloads/Kexts/Acidanthera/AMFIPass-v1.4.1-RELEASE.zip)
        — यह बाक़ी सिस्टम के लिए AMFI का लाइब्रेरी वैलिडेशन चालू रहने देता है। जिस macOS को यह kext बिल्ड नहीं जानता, यानी
        उससे नए पर (v1.4.1 के साथ Tahoe को इसकी ज़रूरत है), `boot-args` में `-amfipassbeta` जोड़ें।
-6. kext वाली **उसी रिलीज़** के `AMDRadeonRDNA4-<version>.pkg` से यूज़र-स्पेस ड्राइवर (Metal, OpenGL, Vulkan) इंस्टॉल करें,
-   फिर रीबूट करें:
-
-   ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
-   ```
-
-   या उस पर डबल-क्लिक करें; पैकेज साइन किया हुआ नहीं है, इसलिए पहली बार Finder उसे मना कर देता है: उस पर Control-क्लिक करें और
-   **खोलें** (Open) चुनें। यह क्या इंस्टॉल करता है: [Metal, OpenGL और Vulkan](#metal-opengl-और-vulkan)।
+6. यूज़र-स्पेस ड्राइवर (Metal, OpenGL, Vulkan) को kext वाली **उसी रिलीज़** के `AMDRadeonRDNA4-<version>.pkg` से
+   इंस्टॉल करें, **Customize** में **Kernel extension** से टिक हटाकर, फिर रीस्टार्ट करें। यह क्या इंस्टॉल करता है:
+   [Metal, OpenGL और Vulkan](#metal-opengl-और-vulkan)।
 
 टेस्ट करते समय अपने EFI की एक ऐसी कॉपी USB स्टिक पर रखें जो काम करती हो। `rdna4-off=1` प्लगइन को बंद करता है और `-liluoff` सभी
 Lilu प्लगइन को; तब macOS अपना स्टॉक फ़्रेमबफ़र चलाता है।
@@ -307,24 +317,26 @@ Lilu प्लगइन को; तब macOS अपना स्टॉक फ़
 | USB | एक पोर्ट मैप (Tahoe पर USBToolBox 1.2.0 या नया) | इसके बिना हो सकता है कि कीबोर्ड और माउस बिलकुल काम न करें |
 | सिस्टम स्लीप | अगर USB मशीन को नहीं जगाता: USBWakeFixup और आपके बोर्ड के GPE के लिए एक `SSDT-USBW` | कुछ बोर्ड USB को ऐसे GPE से जगाते हैं जिस पर किसी का दावा नहीं होता (मुख्य टेस्ट सिस्टम पर GPE 8) |
 
-`tools/package/efi.sh` (ड्राइवर बंडल के `Contents/Resources` में भी) इस टेबल के kext, boot-args, `NVRAM → Delete` और
-`ResizeAppleGpuBars` वाले हिस्से एक माउंट किए हुए EFI पर लागू करता है, और बैकअप रखता है। SIP और Secure Boot की स्थिति यह केवल बताता है, उन्हें बदलता नहीं। इसे सैंपल
-config पर टेस्ट किया गया है, असली EFI पर अभी नहीं, इसलिए अपनी USB कॉपी रखें। पहले इसे `--dry-run` के साथ आज़माएँ:
+`tools/package/efi.sh` (ड्राइवर बंडल के `Contents/Resources` में भी) वही है जिसे इंस्टॉलर चलाता है। यह वह EFI पार्टिशन
+खोजकर माउंट करता है जिससे OpenCore शुरू हुआ था, इस टेबल के kext, boot-args, `NVRAM → Delete` और `ResizeAppleGpuBars`
+वाले हिस्से उस पर लागू करता है, और बैकअप रखता है; `--efi /Volumes/EFI` इसके बजाय पहले से माउंट किया हुआ EFI बताता है।
+SIP और Secure Boot की स्थिति यह केवल बताता है, उन्हें बदलता नहीं। फिर भी अपनी USB कॉपी रखें, और पहले इसे `--dry-run`
+के साथ आज़माएँ:
 
 ```bash
-sh tools/package/efi.sh install --efi /Volumes/EFI --kext AMDRadeonRDNA4.kext --dry-run
+sudo sh tools/package/efi.sh install --kext AMDRadeonRDNA4.kext --dry-run
 ```
 
 किसी config को बदले बिना जाँचें:
 
 ```bash
-sh tools/package/efi.sh check --efi /Volumes/EFI
+sudo sh tools/package/efi.sh check
 ```
 
 पिछले इंस्टॉल से पहले वाले `config.plist` और kext पर वापस जाएँ:
 
 ```bash
-sh tools/package/efi.sh remove --efi /Volumes/EFI
+sudo sh tools/package/efi.sh remove
 ```
 
 ### 0.3.3 से अपडेट करना
@@ -356,12 +368,13 @@ package` (पहली बार शेडर ट्रांसलेटर `Bu
 
 | विकल्प | क्या |
 |--------|------|
+| Kernel extension (kext) | EFI पार्टिशन पर kext और उसकी सेटिंग; EFI हाथ से करने के लिए इससे टिक हटाएँ |
 | Metal ड्राइवर (ज़रूरी) | नीचे वाला ड्राइवर बंडल; LaunchDaemon `org.rdna4.air2amdgpu` (WindowServer के लिए शेडर ट्रांसलेटर, लॉग `/var/log/rdna4-air2amdgpu.log`) और `org.rdna4.iop` (हर बूट के लिए CoreDisplay सेट अप करता है, लॉग `/var/log/rdna4-iop.log`); `/usr/local/bin/rdna4-run` |
 | बूट लॉग | LaunchDaemon `org.rdna4.logd`: हर बूट का कर्नेल लॉग `/var/log/rdna4` में |
 | Vulkan (RADV) | `/usr/local/share/vulkan/icd.d` में RADV का manifest, जहाँ Khronos का Vulkan लोडर देखता है |
 
 यह 0.3 की हर कंपोनेंट वाली अलग स्क्रिप्ट से इंस्टॉल हुई चीज़ों की जगह लेता है। इसे हटाने के लिए:
-`sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh` (kext EFI पर बना रहता है)।
+`sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh` (यह पहले EFI पर kext बंद करता है)।
 
 यूज़र-स्पेस ड्राइवर एक ही बंडल है, `AMDRadeonRDNA4MTLDriver.bundle`, जो `/Library/GPUBundles` में इंस्टॉल होता है, एकमात्र जगह
 जहाँ से Metal थर्ड-पार्टी ड्राइवर लोड करता है:
@@ -518,7 +531,7 @@ make PVGPU=1                    # the Metal path: the driver's own Metal driver 
 make PVGPU=1 metal-helper       # the shader translator for it
 make mesa && make vkcube        # RADV and Khronos's vkcube
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle: the Metal driver with librdna4, RADV and the helpers
-make package                    # AMDRadeonRDNA4-<version>.pkg: the bundle and its daemons in one installer
+make package                    # AMDRadeonRDNA4-<version>.pkg and .dmg: the kext, the bundle and its daemons in one installer
 make package GADGET=0           # the same without the menu bar app, which needs Xcode
 make CONFIG=DEBUG               # unoptimised, with DEBUG defined
 make test                       # host-side tests: parsers, EDID fixtures, the display engines' plans against Linux's

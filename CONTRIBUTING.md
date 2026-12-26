@@ -64,10 +64,11 @@ git push origin main v0.1.0
 ```
 
 Build the release zips from the tag, with `tools/package/efi.sh` beside the kext, and go through
-[docs/licenses.md](docs/licenses.md). Upload the checksums with the zips:
+[docs/licenses.md](docs/licenses.md). `make PVGPU=1 package` makes the `.dmg`: upload it beside the zips, which installed copies of
+RDNA4Gadget update from. Upload the checksums with them:
 
 ```bash
-shasum -a 256 AMDRadeonRDNA4-*.zip > SHA256SUMS
+shasum -a 256 AMDRadeonRDNA4-*.zip AMDRadeonRDNA4-*.dmg > SHA256SUMS
 ```
 
 Then, on `next`, raise `VERSION` to the following one and open its section in `CHANGELOG.md`. After a `PATCH`

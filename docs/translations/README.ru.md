@@ -258,6 +258,22 @@ TFLOPS, матричные блоки (WMMA) — 99 TFLOPS в FP16. См. раз
 
 ## Установка
 
+Начиная с 0.6.0 установщик делает всё сам, включая раздел EFI:
+
+1. Включите **Lilu 1.7.1 или новее** в `Kernel → Add` и настройте `csr-active-config`, `SecureBootModel` и BIOS, как
+   описано в разделе [Настройки OpenCore](#настройки-opencore): о первых двух установщик только предупреждает и не
+   меняет их. Держите заведомо рабочую копию своего EFI на USB-накопителе.
+2. Откройте `AMDRadeonRDNA4-<version>.dmg`, а в нём пакет. Он не подписан, поэтому в первый раз macOS откажется его
+   открывать: зайдите в **Системные настройки → Конфиденциальность и безопасность** и нажмите **Всё равно открыть**.
+   Или в Терминале: `sudo installer -pkg AMDRadeonRDNA4-<version>.pkg -target /`.
+3. Установщик находит раздел EFI, с которого загрузился OpenCore, монтирует его, копирует туда кекст, добавляет его в
+   `config.plist` после Lilu, отключает другие графические кексты и настраивает `boot-args`, `NVRAM → Delete` и
+   `ResizeAppleGpuBars`. Прежние `config.plist` и кекст остаются в `EFI/rdna4-backups`. Если сделать это безопасно
+   нельзя (нет Lilu, есть vault, OpenCore на двух разделах), он называет причину и ничего не меняет.
+4. Перезагрузитесь.
+
+### Вручную
+
 1. Используйте **Lilu 1.7.1 или новее**.
 2. Скопируйте `AMDRadeonRDNA4.kext` (из релиза или из `Build/AMDRadeonRDNA4-<version>-RELEASE/`) в `EFI/OC/Kexts/` и добавьте
    запись в `Kernel → Add` **после Lilu**:
@@ -289,15 +305,9 @@ TFLOPS, матричные блоки (WMMA) — 99 TFLOPS в FP16. См. раз
      - [`AMFIPass.kext`](https://github.com/dortania/OpenCore-Legacy-Patcher/blob/main/payloads/Kexts/Acidanthera/AMFIPass-v1.4.1-RELEASE.zip)
        в `Kernel → Add` после Lilu — он оставляет проверку библиотек AMFI включённой для остальной системы. На macOS
        новее, чем известно сборке кекста (Tahoe с v1.4.1 этого требует), добавьте `-amfipassbeta` в `boot-args`.
-6. Установите пользовательскую часть драйвера (Metal, OpenGL, Vulkan) из `AMDRadeonRDNA4-<version>.pkg` **того же релиза**,
-   что и кекст, затем перезагрузитесь:
-
-   ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
-   ```
-
-   Или дважды щёлкните по нему; пакет не подписан, поэтому в первый раз Finder откажется его открывать: щёлкните по нему с
-   Control и выберите **Открыть**. Что он устанавливает: [Metal, OpenGL и Vulkan](#metal-opengl-и-vulkan).
+6. Установите драйвер пространства пользователя (Metal, OpenGL, Vulkan) из `AMDRadeonRDNA4-<version>.pkg` **того же
+   релиза**, что и кекст, сняв флажок **Kernel extension** в панели **Настроить**, затем перезагрузитесь. Что он
+   устанавливает: [Metal, OpenGL и Vulkan](#metal-opengl-и-vulkan).
 
 Во время тестирования держите проверенную копию своего EFI на USB-флешке. `rdna4-off=1` отключает плагин, а `-liluoff` —
 все плагины Lilu; macOS тогда работает со своим стандартным фреймбуфером.
@@ -320,24 +330,26 @@ TFLOPS, матричные блоки (WMMA) — 99 TFLOPS в FP16. См. раз
 | USB | Карта портов (в Tahoe — USBToolBox 1.2.0 или новее) | Без неё клавиатура и мышь могут вообще не работать |
 | Сон системы | Если USB не будит машину: USBWakeFixup и `SSDT-USBW` для GPE вашей платы | Некоторые платы будят USB через GPE, который никто не обслуживает (GPE 8 на основной тестовой системе) |
 
-`tools/package/efi.sh` (также лежит в `Contents/Resources` бандла драйвера) применяет к смонтированному EFI части этой таблицы,
-касающиеся кекста, boot-args, `NVRAM → Delete` и `ResizeAppleGpuBars`, и сохраняет резервную копию. Состояние SIP и Secure Boot он сообщает, но не меняет. Он проверен на
-примерах конфигураций, но ещё не на реальном EFI, так что сохраните свою копию на USB. Сначала попробуйте с `--dry-run`:
+`tools/package/efi.sh` (также лежит в `Contents/Resources` бандла драйвера) — это то, что запускает установщик. Он
+находит и монтирует раздел EFI, с которого загрузился OpenCore, применяет к нему части этой таблицы, касающиеся
+кекста, boot-args, `NVRAM → Delete` и `ResizeAppleGpuBars`, и сохраняет резервную копию; `--efi /Volumes/EFI` вместо
+этого указывает уже смонтированный раздел. Состояние SIP и Secure Boot он сообщает, но не меняет. Всё равно сохраните
+свою копию на USB и сначала попробуйте с `--dry-run`:
 
 ```bash
-sh tools/package/efi.sh install --efi /Volumes/EFI --kext AMDRadeonRDNA4.kext --dry-run
+sudo sh tools/package/efi.sh install --kext AMDRadeonRDNA4.kext --dry-run
 ```
 
 Проверить конфигурацию, ничего не меняя:
 
 ```bash
-sh tools/package/efi.sh check --efi /Volumes/EFI
+sudo sh tools/package/efi.sh check
 ```
 
 Вернуть `config.plist` и кекст, бывшие до последней установки:
 
 ```bash
-sh tools/package/efi.sh remove --efi /Volumes/EFI
+sudo sh tools/package/efi.sh remove
 ```
 
 ### Обновление с 0.3.3
@@ -369,12 +381,13 @@ package` (транслятор шейдеров при первом запуск
 
 | Компонент | Что |
 |--------|------|
+| Kernel extension (кекст) | кекст и его настройки в разделе EFI; снимите флажок, чтобы заняться EFI вручную |
 | Metal-драйвер (обязательно) | бандл драйвера (см. ниже); LaunchDaemon-ы `org.rdna4.air2amdgpu` (транслятор шейдеров для WindowServer, лог `/var/log/rdna4-air2amdgpu.log`) и `org.rdna4.iop` (настраивает CoreDisplay при каждой загрузке, лог `/var/log/rdna4-iop.log`); `/usr/local/bin/rdna4-run` |
 | Загрузочные логи | LaunchDaemon `org.rdna4.logd`: лог ядра каждой загрузки в `/var/log/rdna4` |
 | Vulkan (RADV) | манифест RADV в `/usr/local/share/vulkan/icd.d`, где его ищет загрузчик Vulkan от Khronos |
 
 Он заменяет то, что устанавливали покомпонентные скрипты 0.3. Чтобы удалить его:
-`sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh` (кекст остаётся в EFI).
+`sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh` (сначала он отключает кекст в EFI).
 
 Пользовательская часть драйвера — один бандл, `AMDRadeonRDNA4MTLDriver.bundle`, установленный в `/Library/GPUBundles`,
 единственное место, откуда Metal загружает сторонний драйвер:
@@ -532,7 +545,7 @@ make PVGPU=1                    # путь Metal: по умолчанию соб
 make PVGPU=1 metal-helper       # транслятор шейдеров для него
 make mesa && make vkcube        # RADV и vkcube от Khronos
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle: Metal-драйвер с librdna4, RADV и вспомогательными программами
-make package                    # AMDRadeonRDNA4-<version>.pkg: бандл и его демоны в одном установщике
+make package                    # AMDRadeonRDNA4-<version>.pkg и .dmg: кекст, бандл и его демоны в одном установщике
 make package GADGET=0           # то же без приложения для строки меню, которому нужен Xcode
 make CONFIG=DEBUG               # без оптимизаций, с определённым DEBUG
 make test                       # тесты на хосте: парсеры, фикстуры EDID, планы дисплейных движков против Linux

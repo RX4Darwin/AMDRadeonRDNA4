@@ -23,7 +23,6 @@ enum Driver {
     static let repository = "RX4Darwin/AMDRadeonRDNA4.kext"
     static let kextID = "com.hackintosh.AMDRadeonRDNA4"
     static let bundlePath = "/Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle"
-    static let lilu = "4D1FDA02-38C7-4A6A-9CC6-4BCCA8B30102"
 
     /// The loaded kext's version, nil if it is not loaded.
     static func kextVersion() -> String? {
@@ -76,22 +75,6 @@ enum Driver {
 
     // MARK: install, update, remove
 
-    /// The EFI partition OpenCore booted from (its boot-path: "...HD(n,GPT,<uuid>,...)"), as a device node; nil if it cannot be told.
-    static func bootEFI() -> String? {
-        guard let path = nvram("\(lilu):boot-path"),
-              let r = path.range(of: #"GPT,([0-9A-Fa-f-]{36})"#, options: .regularExpression) else { return nil }
-        let uuid = String(path[r].dropFirst(4))
-        guard let plist = run("/usr/sbin/diskutil", ["info", "-plist", uuid]),
-              let info = try? PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any] else { return nil }
-        return info["DeviceNode"] as? String
-    }
-
-    static func nvram(_ name: String) -> String? {
-        guard let out = run("/usr/sbin/nvram", [name]), let s = String(data: out, encoding: .utf8),
-              let tab = s.firstIndex(of: "\t") else { return nil }
-        return String(s[s.index(after: tab)...]).trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
     /// Downloads the release's RELEASE zip and unpacks it; the folder.
     static func fetch(_ release: Release) async throws -> URL {
         guard let asset = release.releaseZip else { throw GadgetError(String(localized: "\(release.tag_name) has no RELEASE zip")) }
@@ -121,49 +104,20 @@ enum Driver {
         return (k, p, e)
     }
 
-    /// Installs or updates: the package (Metal driver bundle, helpers) and the kext into the EFI OpenCore booted from, with efi.sh's
-    /// backup as the way back. Asks for an administrator's password once.
+    /// Installs or updates: the package (Metal driver bundle, helpers) and the kext into the EFI OpenCore booted from, which efi.sh finds and
+    /// mounts, with its backup as the way back. Asks for an administrator's password once.
     static func install(from dir: URL, dryRun: Bool = false) throws -> String {
         let p = try parts(in: dir)
-        guard let disk = bootEFI() else { throw GadgetError(String(localized: "the EFI OpenCore booted from was not found (no boot-path in NVRAM)")) }
-        return try Admin.run(installScript(p, disk: disk, dryRun: dryRun))
+        return try Admin.run("/bin/sh \(q(p.efi)) install --kext \(q(p.kext)) " + (dryRun ? "--dry-run" : "--pkg \(q(p.pkg))"))
     }
 
-    static func installScript(_ p: (kext: String, pkg: String, efi: String), disk: String, dryRun: Bool) -> String {
-        let mount = "/Volumes/RDNA4EFI"
-        return efiScript(disk: disk, mount: mount, body: [
-            dryRun ? "/bin/sh \(q(p.efi)) install --efi \(q(mount)) --kext \(q(p.kext)) --dry-run"
-                   : "/bin/sh \(q(p.efi)) install --efi \(q(mount)) --kext \(q(p.kext)) --pkg \(q(p.pkg))",
-        ])
-    }
-
-    /// Removes it: the user space (the bundle's uninstall.sh) and the kext, the config.plist back as it was before the last install.
+    /// Removes it: the bundle's uninstall.sh turns the kext off in the EFI and removes the user space.
     static func uninstall() throws -> String {
-        guard let disk = bootEFI() else { throw GadgetError(String(localized: "the EFI OpenCore booted from was not found (no boot-path in NVRAM)")) }
-        let res = bundlePath + "/Contents/Resources"
-        guard FileManager.default.fileExists(atPath: res + "/efi.sh") else {
-            throw GadgetError(String(localized: "the installed driver bundle has no efi.sh (installed without its package, or older than 0.4.0)"))
+        let script = bundlePath + "/Contents/Resources/uninstall.sh"
+        guard FileManager.default.fileExists(atPath: script) else {
+            throw GadgetError(String(localized: "the installed driver bundle has no uninstall.sh (installed without its package, or older than 0.4.0)"))
         }
-        let tmp = NSTemporaryDirectory() + "rdna4-efi.sh"   // (uninstall.sh removes the bundle it is in)
-        let mount = "/Volumes/RDNA4EFI"
-        let script = "/bin/cp \(q(res + "/efi.sh")) \(q(tmp)) && " + efiScript(disk: disk, mount: mount, body: [
-            "/bin/sh \(q(tmp)) remove --efi \(q(mount))",
-            "/bin/sh \(q(res + "/uninstall.sh"))",
-        ])
-        return try Admin.run(script)
-    }
-
-    /// Mounts the EFI at `mount` (unless it is mounted already), runs `body`, unmounts what it mounted.
-    private static func efiScript(disk: String, mount: String, body: [String]) -> String {
-        """
-        set -e
-        m=$(/usr/sbin/diskutil info -plist \(q(disk)) | /usr/bin/plutil -extract MountPoint raw -o - - 2>/dev/null || true)
-        own=0
-        if [ -z "$m" ]; then /bin/mkdir -p \(q(mount)); /sbin/mount -t msdos \(q(disk)) \(q(mount)); m=\(q(mount)); own=1; fi
-        um=\(q(mount))
-        trap '[ $own = 1 ] && /usr/sbin/diskutil unmount "$um" >/dev/null 2>&1' EXIT
-        \(body.map { $0.replacingOccurrences(of: q(mount), with: "\"$m\"") }.joined(separator: "\n"))
-        """
+        return try Admin.run("/bin/sh \(q(script))")
     }
 
     static func q(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }

@@ -247,6 +247,22 @@ fra `src/gadget`. Den kræver macOS 13 eller nyere.
 
 ## Installation
 
+Fra 0.6.0 klarer installeren det hele, også EFI-partitionen:
+
+1. Hav **Lilu 1.7.1 eller nyere** slået til i `Kernel → Add`, og sæt `csr-active-config`, `SecureBootModel` og BIOS
+   som under [OpenCore-indstillinger](#opencore-indstillinger): installeren advarer om de to første og ændrer ingen af
+   dem. Hav en kendt fungerende kopi af din EFI på en USB-nøgle.
+2. Åbn `AMDRadeonRDNA4-<version>.dmg` og pakken i den. Den er ikke signeret, så første gang afviser macOS den: gå til
+   **Systemindstillinger → Anonymitet & sikkerhed**, og klik på **Åbn alligevel**. Eller i Terminal: `sudo installer
+   -pkg AMDRadeonRDNA4-<version>.pkg -target /`.
+3. Den finder den EFI-partition, OpenCore startede fra, monterer den, kopierer kexten dertil, tilføjer den i
+   `config.plist` efter Lilu, slår andre grafik-kexts fra og sætter `boot-args`, `NVRAM → Delete` og
+   `ResizeAppleGpuBars`. Den gamle `config.plist` og kext bliver i `EFI/rdna4-backups`. Kan det ikke gøres sikkert
+   (ingen Lilu, en vault, OpenCore på to partitioner), siger den hvorfor og ændrer intet.
+4. Genstart.
+
+### Manuelt
+
 1. Brug **Lilu 1.7.1 eller nyere**.
 2. Kopiér `AMDRadeonRDNA4.kext` (fra en release eller fra `Build/AMDRadeonRDNA4-<version>-RELEASE/`) til `EFI/OC/Kexts/` og
    tilføj en post under `Kernel → Add` **efter Lilu**:
@@ -279,14 +295,8 @@ fra `src/gadget`. Den kræver macOS 13 eller nyere.
        i `Kernel → Add` efter Lilu — den lader AMFI's library validation være slået til for resten af systemet. På en
        macOS-version, der er nyere end den, kext-buildet kender (Tahoe kræver det med v1.4.1), tilføjes `-amfipassbeta` til `boot-args`.
 6. Installér user space-driveren (Metal, OpenGL, Vulkan) fra `AMDRadeonRDNA4-<version>.pkg` fra **samme release** som
-   kexten, og genstart derefter:
-
-   ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
-   ```
-
-   Eller dobbeltklik på den; pakken er ikke signeret, så første gang afviser Finder den: Ctrl-klik på den og vælg
-   **Åbn**. Hvad den installerer: [Metal, OpenGL og Vulkan](#metal-opengl-og-vulkan).
+   kexten, med **Kernel extension** fravalgt under **Tilpas**, og genstart derefter. Hvad den installerer: [Metal,
+   OpenGL og Vulkan](#metal-opengl-og-vulkan).
 
 Hav en kendt fungerende kopi af din EFI på en USB-nøgle, mens du tester. `rdna4-off=1` slår plugin'et fra og `-liluoff` alle
 Lilu-plugins; macOS kører så sin standard-framebuffer.
@@ -309,24 +319,25 @@ Metal-driveren fra pakken. Slå derefter kexten til, og installér pakken.
 | USB | Et port map (på Tahoe USBToolBox 1.2.0 eller nyere) | Uden et virker tastatur og mus måske slet ikke |
 | Systemdvale | Hvis USB ikke vækker maskinen: USBWakeFixup og en `SSDT-USBW` til dit bundkorts GPE | Nogle bundkort vækker USB via en GPE, som intet gør krav på (GPE 8 på det primære testsystem) |
 
-`tools/package/efi.sh` (også i driver-bundlets `Contents/Resources`) anvender de dele af tabellen, der handler om kext, boot-args,
-`NVRAM → Delete` og `ResizeAppleGpuBars`, på en monteret EFI og gemmer en backup. Den rapporterer SIP og Secure Boot uden at ændre
-dem. Den er testet mod eksempel-configs, endnu ikke på en rigtig EFI, så behold din USB-kopi. Prøv den først med `--dry-run`:
+`tools/package/efi.sh` (også i driver-bundlets `Contents/Resources`) er det, installeren kører. Det finder og monterer
+den EFI-partition, OpenCore startede fra, anvender de dele af tabellen, der handler om kext, boot-args, `NVRAM →
+Delete` og `ResizeAppleGpuBars`, på den og gemmer en backup; `--efi /Volumes/EFI` angiver i stedet en monteret. Det
+rapporterer SIP og Secure Boot uden at ændre dem. Behold alligevel din USB-kopi, og prøv det først med `--dry-run`:
 
 ```bash
-sh tools/package/efi.sh install --efi /Volumes/EFI --kext AMDRadeonRDNA4.kext --dry-run
+sudo sh tools/package/efi.sh install --kext AMDRadeonRDNA4.kext --dry-run
 ```
 
 Tjek en config uden at ændre den:
 
 ```bash
-sh tools/package/efi.sh check --efi /Volumes/EFI
+sudo sh tools/package/efi.sh check
 ```
 
 Gå tilbage til `config.plist` og kexten fra før den seneste installation:
 
 ```bash
-sh tools/package/efi.sh remove --efi /Volumes/EFI
+sudo sh tools/package/efi.sh remove
 ```
 
 ### Opdatering fra 0.3.3
@@ -358,12 +369,13 @@ panel **Tilpas** kan boot-logs og Vulkan fravælges. Den installerer:
 
 | Valg | Hvad |
 |--------|------|
+| Kernel extension (kexten) | kexten og dens indstillinger på EFI-partitionen; fravælg den for at klare EFI'en manuelt |
 | Metal-driver (påkrævet) | driver-bundlet nedenfor; LaunchDaemons `org.rdna4.air2amdgpu` (shader-oversætteren til WindowServer, log `/var/log/rdna4-air2amdgpu.log`) og `org.rdna4.iop` (sætter CoreDisplay op ved hver opstart, log `/var/log/rdna4-iop.log`); `/usr/local/bin/rdna4-run` |
 | Boot-logs | LaunchDaemon `org.rdna4.logd`: kerneloggen fra hver opstart i `/var/log/rdna4` |
 | Vulkan (RADV) | RADV's manifest i `/usr/local/share/vulkan/icd.d`, hvor Khronos' Vulkan-loader leder |
 
 Den erstatter det, 0.3's scripts pr. komponent installerede. Sådan fjernes den:
-`sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh` (kexten bliver på EFI'en).
+`sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh` (den slår først kexten fra på EFI'en).
 
 User space-driveren er ét bundle, `AMDRadeonRDNA4MTLDriver.bundle`, installeret i `/Library/GPUBundles`, det eneste sted,
 Metal indlæser en tredjepartsdriver fra:
@@ -521,7 +533,7 @@ make PVGPU=1                    # Metal-stien: driverens egen Metal-driver som s
 make PVGPU=1 metal-helper       # shader-oversætteren til den
 make mesa && make vkcube        # RADV og Khronos' vkcube
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle: Metal-driveren med librdna4, RADV og hjælpeprogrammerne
-make package                    # AMDRadeonRDNA4-<version>.pkg: bundlet og dets daemons i én installer
+make package                    # AMDRadeonRDNA4-<version>.pkg og .dmg: kexten, bundlet og dets daemons i én installer
 make package GADGET=0           # det samme uden menulinje-appen, som kræver Xcode
 make CONFIG=DEBUG               # uoptimeret, med DEBUG defineret
 make test                       # host-tests: parsere, EDID-fixtures, display-enginernes planer mod Linux'

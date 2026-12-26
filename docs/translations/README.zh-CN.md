@@ -164,6 +164,15 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 
 ## 安装
 
+从 0.6.0 起，安装器会完成全部步骤，包括 EFI 分区：
+
+1. 在 `Kernel → Add` 中启用 **Lilu 1.7.1 或更新版本**，并按照 [OpenCore 设置](#opencore-设置)配置 `csr-active-config`、`SecureBootModel` 和 BIOS：对前两项安装器只会警告，不会修改。请在 U 盘上保留一份确认可用的 EFI。
+2. 打开 `AMDRadeonRDNA4-<version>.dmg`，再打开其中的安装包。它未签名，因此第一次 macOS 会拒绝打开：前往**系统设置 → 隐私与安全性**，点按**仍要打开**。或在终端中运行：`sudo installer -pkg AMDRadeonRDNA4-<version>.pkg -target /`。
+3. 安装器会找到 OpenCore 启动所用的 EFI 分区并挂载它，把 kext 复制进去，在 `config.plist` 中将其添加到 Lilu 之后，关闭其他显卡 kext，并设置 `boot-args`、`NVRAM → Delete` 和 `ResizeAppleGpuBars`。旧的 `config.plist` 和 kext 保留在 `EFI/rdna4-backups` 中。如果无法安全完成（没有 Lilu、启用了 vault、两个分区上都有 OpenCore），它会说明原因，不做任何改动。
+4. 重新启动。
+
+### 手动安装
+
 1. 使用 **Lilu 1.7.1 或更新版本**。
 2. 将 `AMDRadeonRDNA4.kext`（来自发布版本，或 `Build/AMDRadeonRDNA4-<version>-RELEASE/`）复制到 `EFI/OC/Kexts/`，并在 **Lilu 之后**添加一条 `Kernel → Add` 条目：
 
@@ -183,13 +192,7 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
    - **放宽 AMFI**，使 ad hoc 签名被接受，二选一：
      - 在 `boot-args` 中加入 `amfi_get_out_of_my_way=0x1`（最简单，主要测试系统使用此方式），或
      - 在 `Kernel → Add` 中 Lilu 之后加入 [`AMFIPass.kext`](https://github.com/dortania/OpenCore-Legacy-Patcher/blob/main/payloads/Kexts/Acidanthera/AMFIPass-v1.4.1-RELEASE.zip) ——它会让系统其余部分的 AMFI 库验证保持开启。如果 macOS 版本比该 kext 构建时已知的更新（Tahoe 搭配 v1.4.1 时需要），请在 `boot-args` 中加入 `-amfipassbeta`。
-6. 从与 kext **同一发布版本**的 `AMDRadeonRDNA4-<version>.pkg` 安装用户空间驱动（Metal、OpenGL、Vulkan），然后重启：
-
-   ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
-   ```
-
-   也可以双击安装；安装包未签名，因此第一次访达会拒绝打开：按住 Control 键点按它并选择 **打开**。它安装的内容见：[Metal、OpenGL 与 Vulkan](#metalopengl-与-vulkan)。
+6. 从与 kext **同一发布版本**的 `AMDRadeonRDNA4-<version>.pkg` 安装用户空间驱动（Metal、OpenGL、Vulkan），安装时在**自定**中取消勾选 **Kernel extension**，然后重新启动。它安装的内容见：[Metal、OpenGL 与 Vulkan](#metalopengl-与-vulkan)。
 
 测试期间请在 U 盘上保留一份确认可用的 EFI。`rdna4-off=1` 会关闭本插件，`-liluoff` 会关闭所有 Lilu 插件；此时 macOS 使用其默认的帧缓冲。
 
@@ -210,22 +213,22 @@ macOS 的 OpenGL 4.1 运行在 Metal 之上（`AppleMetalOpenGLRenderer`），�
 | USB | 一份 USB 端口映射（在 Tahoe 上需 USBToolBox 1.2.0 或更新版本） | 没有它，键盘和鼠标可能完全无法使用 |
 | 系统睡眠 | 如果 USB 无法唤醒机器：使用 USBWakeFixup，并为你主板的 GPE 添加 `SSDT-USBW` | 部分主板通过一个无人认领的 GPE 唤醒 USB（主要测试系统上是 GPE 8） |
 
-`tools/package/efi.sh`（也位于驱动 bundle 的 `Contents/Resources` 中）会把上表中 kext、启动参数、`NVRAM → Delete` 和 `ResizeAppleGpuBars` 这几部分应用到已挂载的 EFI 上，并保留备份。它会报告 SIP 和安全启动的状态，但不会修改它们。它已针对示例配置测试过，尚未在真实的 EFI 上测试，所以请保留好 U 盘上的副本。先用 `--dry-run` 试一下：
+`tools/package/efi.sh`（也位于驱动 bundle 的 `Contents/Resources` 中）就是安装器所运行的脚本。它会找到并挂载 OpenCore 启动所用的 EFI 分区，把上表中 kext、启动参数、`NVRAM → Delete` 和 `ResizeAppleGpuBars` 这几部分应用到其中，并保留备份；也可以用 `--efi /Volumes/EFI` 指定一个已挂载的 EFI。它会报告 SIP 和安全启动的状态，但不会修改它们。仍请保留好 U 盘上的副本，并先用 `--dry-run` 试一下：
 
 ```bash
-sh tools/package/efi.sh install --efi /Volumes/EFI --kext AMDRadeonRDNA4.kext --dry-run
+sudo sh tools/package/efi.sh install --kext AMDRadeonRDNA4.kext --dry-run
 ```
 
 检查配置而不做修改：
 
 ```bash
-sh tools/package/efi.sh check --efi /Volumes/EFI
+sudo sh tools/package/efi.sh check
 ```
 
 恢复到上次安装之前的 `config.plist` 和 kext：
 
 ```bash
-sh tools/package/efi.sh remove --efi /Volumes/EFI
+sudo sh tools/package/efi.sh remove
 ```
 
 ### 从 0.3.3 升级
@@ -245,11 +248,12 @@ sh tools/package/efi.sh remove --efi /Volumes/EFI
 
 | 选项 | 内容 |
 |--------|------|
+| Kernel extension（kext） | EFI 分区上的 kext 及其设置；如需手动处理 EFI，请取消勾选 |
 | Metal 驱动（必需） | 下文所述的驱动 bundle；LaunchDaemon `org.rdna4.air2amdgpu`（WindowServer 的着色器翻译器，日志 `/var/log/rdna4-air2amdgpu.log`）和 `org.rdna4.iop`（每次启动时为 CoreDisplay 做设置，日志 `/var/log/rdna4-iop.log`）；`/usr/local/bin/rdna4-run` |
 | 启动日志 | LaunchDaemon `org.rdna4.logd`：每次启动的内核日志保存在 `/var/log/rdna4` |
 | Vulkan（RADV） | RADV 的清单文件，位于 `/usr/local/share/vulkan/icd.d`，即 Khronos Vulkan 加载器查找的位置 |
 
-它会替换 0.3 的按组件脚本所安装的内容。卸载方法：`sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh`（kext 仍留在 EFI 中）。
+它会替换 0.3 的按组件脚本所安装的内容。卸载方法：`sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh`（会先在 EFI 中关闭 kext）。
 
 用户空间驱动是一个 bundle，即 `AMDRadeonRDNA4MTLDriver.bundle`，安装在 `/Library/GPUBundles`，这是 Metal 加载第三方驱动的唯一位置：
 
@@ -377,7 +381,7 @@ make PVGPU=1                    # Metal 路径：默认使用驱动自己的 Met
 make PVGPU=1 metal-helper       # 配套的着色器翻译器
 make mesa && make vkcube        # RADV 和 Khronos 的 vkcube
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle：包含 librdna4、RADV 和辅助程序的 Metal 驱动
-make package                    # AMDRadeonRDNA4-<version>.pkg：bundle 及其守护进程打包为一个安装包
+make package                    # AMDRadeonRDNA4-<version>.pkg 和 .dmg：kext、bundle 及其守护进程打包为一个安装包
 make package GADGET=0           # 同上，但不含需要 Xcode 的菜单栏应用
 make CONFIG=DEBUG               # 不优化，定义 DEBUG
 make test                       # 主机端测试：解析器、EDID 样例、对照 Linux 检验显示引擎的执行计划

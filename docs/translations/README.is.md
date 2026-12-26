@@ -251,6 +251,22 @@ Valmyndastikuforrit fyrir kortið og rekilinn. Uppsetningarforritið setur `RDNA
 
 ## Uppsetning
 
+Frá og með 0.6.0 sér uppsetningarforritið um allt, líka EFI-svæðið:
+
+1. Hafðu **Lilu 1.7.1 eða nýrra** virkt í `Kernel → Add` og stilltu `csr-active-config`, `SecureBootModel` og BIOS
+   eins og undir [OpenCore-stillingar](#opencore-stillingar): uppsetningarforritið varar við þeim tveimur fyrstu og
+   breytir hvorugu. Geymdu afrit af EFI-svæðinu sem þú veist að virkar á USB-lykli.
+2. Opnaðu `AMDRadeonRDNA4-<version>.dmg` og pakkann í honum. Hann er ekki undirritaður, svo macOS hafnar honum í
+   fyrsta sinn: farðu í **System Settings → Privacy & Security** og smelltu á **Open Anyway**. Eða í Terminal: `sudo
+   installer -pkg AMDRadeonRDNA4-<version>.pkg -target /`.
+3. Það finnur EFI-svæðið sem OpenCore ræsti af, tengir það, afritar kextið þangað, bætir því við í `config.plist` á
+   eftir Lilu, slekkur á öðrum skjákorta-kextum og stillir `boot-args`, `NVRAM → Delete` og `ResizeAppleGpuBars`.
+   Gamla `config.plist` og kextið geymast í `EFI/rdna4-backups`. Ef það er ekki hægt á öruggan hátt (ekkert Lilu,
+   vault, OpenCore á tveimur svæðum) segir það hvers vegna og breytir engu.
+4. Endurræstu.
+
+### Handvirkt
+
 1. Notaðu **Lilu 1.7.1 eða nýrra**.
 2. Afritaðu `AMDRadeonRDNA4.kext` (úr útgáfu, eða `Build/AMDRadeonRDNA4-<version>-RELEASE/`) í `EFI/OC/Kexts/` og bættu við færslu
    í `Kernel → Add` **á eftir Lilu**:
@@ -281,15 +297,9 @@ Valmyndastikuforrit fyrir kortið og rekilinn. Uppsetningarforritið setur `RDNA
      - [`AMFIPass.kext`](https://github.com/dortania/OpenCore-Legacy-Patcher/blob/main/payloads/Kexts/Acidanthera/AMFIPass-v1.4.1-RELEASE.zip)
        í `Kernel → Add` á eftir Lilu — það heldur library validation AMFI virku fyrir restina af kerfinu. Á macOS sem er nýrra en
        smíði kextsins þekkir (Tahoe þarf þetta með v1.4.1), bættu `-amfipassbeta` við `boot-args`.
-6. Settu upp notendasvæðisrekilinn (Metal, OpenGL, Vulkan) úr `AMDRadeonRDNA4-<version>.pkg` úr **sömu útgáfu** og kextið, og
-   endurræstu svo:
-
-   ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
-   ```
-
-   Eða tvísmelltu á hann; pakkinn er ekki undirritaður, svo Finder hafnar honum í fyrsta sinn: Control-smelltu á hann og veldu
-   **Opna**. Hvað hann setur upp: [Metal, OpenGL og Vulkan](#metal-opengl-og-vulkan).
+6. Settu upp notendarýmisrekilinn (Metal, OpenGL, Vulkan) úr `AMDRadeonRDNA4-<version>.pkg` úr **sömu útgáfu** og
+   kextið, með ekkert hak við **Kernel extension** undir **Sérsníða**, og endurræstu svo. Hvað hann setur upp: [Metal,
+   OpenGL og Vulkan](#metal-opengl-og-vulkan).
 
 Geymdu þekkt, virkt afrit af EFI-svæðinu þínu á USB-lykli meðan þú prófar. `rdna4-off=1` slekkur á viðbótinni og `-liluoff` á öllum
 Lilu-viðbótum; macOS keyrir þá sitt staðlaða rammabiðminni (framebuffer).
@@ -312,25 +322,26 @@ Lilu-viðbótum; macOS keyrir þá sitt staðlaða rammabiðminni (framebuffer).
 | USB | Portakort (port map) (á Tahoe USBToolBox 1.2.0 eða nýrra) | Án þess virka lyklaborð og mús hugsanlega alls ekki |
 | Kerfissvefn | Ef USB vekur ekki vélina: USBWakeFixup og `SSDT-USBW` fyrir GPE móðurborðsins þíns | Sum móðurborð vekja USB í gegnum GPE sem ekkert tekur að sér (GPE 8 á aðalprófunarkerfinu) |
 
-`tools/package/efi.sh` (líka í `Contents/Resources` rekilsknippisins) beitir kext-, ræsibreytu-, `NVRAM → Delete`- og
-`ResizeAppleGpuBars`-hlutum þessarar töflu á tengt (mounted) EFI-svæði og geymir öryggisafrit. Það greinir frá SIP og Secure Boot
-án þess að breyta þeim. Það hefur verið prófað á sýnishornum af stillingaskrám, ekki enn á raunverulegu EFI-svæði, svo haltu
-USB-afritinu þínu. Prófaðu það fyrst með `--dry-run`:
+`tools/package/efi.sh` (líka í `Contents/Resources` rekilsknippisins) er það sem uppsetningarforritið keyrir. Það
+finnur og tengir EFI-svæðið sem OpenCore ræsti af, beitir kext-, ræsibreytu-, `NVRAM → Delete`- og
+`ResizeAppleGpuBars`-hlutum þessarar töflu á það og geymir öryggisafrit; `--efi /Volumes/EFI` tilgreinir í staðinn
+svæði sem er þegar tengt. Það greinir frá SIP og Secure Boot án þess að breyta þeim. Haltu samt USB-afritinu þínu og
+prófaðu það fyrst með `--dry-run`:
 
 ```bash
-sh tools/package/efi.sh install --efi /Volumes/EFI --kext AMDRadeonRDNA4.kext --dry-run
+sudo sh tools/package/efi.sh install --kext AMDRadeonRDNA4.kext --dry-run
 ```
 
 Athugaðu stillingaskrá án þess að breyta henni:
 
 ```bash
-sh tools/package/efi.sh check --efi /Volumes/EFI
+sudo sh tools/package/efi.sh check
 ```
 
 Farðu aftur í `config.plist` og kextið frá því fyrir síðustu uppsetningu:
 
 ```bash
-sh tools/package/efi.sh remove --efi /Volumes/EFI
+sudo sh tools/package/efi.sh remove
 ```
 
 ### Uppfærsla frá 0.3.3
@@ -362,12 +373,13 @@ uppsetningarforritsins má sleppa ræsiannálunum og Vulkan. Hann setur upp:
 
 | Val | Hvað |
 |--------|------|
+| Kernel extension (kextið) | kextið og stillingar þess á EFI-svæðinu; taktu hakið af til að sjá um EFI-svæðið handvirkt |
 | Metal-rekill (nauðsynlegur) | rekilsknippið hér að neðan; LaunchDaemons `org.rdna4.air2amdgpu` (shader-þýðandinn fyrir WindowServer, annáll `/var/log/rdna4-air2amdgpu.log`) og `org.rdna4.iop` (setur CoreDisplay upp fyrir hverja ræsingu, annáll `/var/log/rdna4-iop.log`); `/usr/local/bin/rdna4-run` |
 | Ræsiannálar | LaunchDaemon `org.rdna4.logd`: kjarnaannáll hverrar ræsingar í `/var/log/rdna4` |
 | Vulkan (RADV) | lýsiskrá RADV í `/usr/local/share/vulkan/icd.d`, þar sem Vulkan-hleðsluforrit Khronos leitar |
 
 Hann kemur í stað þess sem skriftur 0.3 fyrir hvern hluta settu upp. Til að fjarlægja hann:
-`sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh` (kextið verður eftir á EFI-svæðinu).
+`sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh` (það slekkur fyrst á kextinu á EFI-svæðinu).
 
 Notendasvæðisrekillinn er eitt knippi, `AMDRadeonRDNA4MTLDriver.bundle`, sett upp í `/Library/GPUBundles`, eina staðnum sem Metal
 hleður inn rekil frá þriðja aðila úr:
@@ -523,7 +535,7 @@ make PVGPU=1                    # Metal-leiðin: eigin Metal-rekill rekilsins sj
 make PVGPU=1 metal-helper       # shader-þýðandinn fyrir hana
 make mesa && make vkcube        # RADV og vkcube frá Khronos
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle: Metal-rekillinn með librdna4, RADV og hjálparforritunum
-make package                    # AMDRadeonRDNA4-<version>.pkg: knippið og þjónustur (daemons) þess í einu uppsetningarforriti
+make package                    # AMDRadeonRDNA4-<version>.pkg og .dmg: kextið, knippið og þjónustur (daemons) þess í einu uppsetningarforriti
 make package GADGET=0           # það sama án valmyndarstikuforritsins, sem þarf Xcode
 make CONFIG=DEBUG               # óbestað, með DEBUG skilgreint
 make test                       # hýsilprófanir: þáttarar, EDID-prófunargögn, áætlanir skjávélanna bornar saman við Linux

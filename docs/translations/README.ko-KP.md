@@ -240,6 +240,19 @@ Metal 장치에서 동작한다. `test/mlx-ops.cpp`가 검사하는 72개 연산
 
 ## 설치
 
+0.6.0부터는 EFI 구획까지 포함하여 설치프로그람이 모든것을 한다:
+
+1. `Kernel → Add`에서 **Lilu 1.7.1 이상**을 켜고 `csr-active-config`, `SecureBootModel`, BIOS를 [OpenCore 설정](#opencore-설정)대로
+   설정한다. 앞의 두가지에 대해서는 설치프로그람이 경고만 하고 바꾸지 않는다. 동작이 확인된 EFI 사본을 USB 기억기에 보관해두라.
+2. `AMDRadeonRDNA4-<version>.dmg`를 열고 그안의 설치묶음을 연다. 서명되지 않았으므로 처음에는 macOS가 거부한다: **System Settings → Privacy &
+   Security**로 가서 **Open Anyway**를 찰칵한다. 또는 Terminal에서: `sudo installer -pkg AMDRadeonRDNA4-<version>.pkg -target /`.
+3. 설치프로그람은 OpenCore가 기동한 EFI 구획을 찾아 탑재하고 거기에 kext를 복사하며 `config.plist`의 Lilu 다음에 추가하고 다른 그라픽스 kext들을 끄며 `boot-args`,
+   `NVRAM → Delete`, `ResizeAppleGpuBars`를 설정한다. 이전의 `config.plist`와 kext는 `EFI/rdna4-backups`에 남는다. 안전하게 할수 없으면(Lilu가
+   없거나 vault가 있거나 OpenCore가 두 구획에 있는 경우) 리유를 알리고 아무것도 바꾸지 않는다.
+4. 재기동한다.
+
+### 손으로 설치하기
+
 1. **Lilu 1.7.1 또는 그 이상**을 리용한다.
 2. `AMDRadeonRDNA4.kext`(발행판 또는 `Build/AMDRadeonRDNA4-<version>-RELEASE/`에서)를 `EFI/OC/Kexts/`에 복사하고
    `Kernel → Add` 항목을 **Lilu 다음에** 추가한다:
@@ -271,15 +284,8 @@ Metal 장치에서 동작한다. `test/mlx-ops.cpp`가 검사하는 72개 연산
      - `Kernel → Add`에서 Lilu 다음에 [`AMFIPass.kext`](https://github.com/dortania/OpenCore-Legacy-Patcher/blob/main/payloads/Kexts/Acidanthera/AMFIPass-v1.4.1-RELEASE.zip)
        — 이것은 체계의 나머지 부분에 대해서는 AMFI의 서고검증을 켜둔다. kext 구축이 아는것보다 새로운
        macOS(Tahoe는 v1.4.1에서 이것이 필요하다)에서는 `boot-args`에 `-amfipassbeta`를 추가한다.
-6. kext와 **같은 발행판**의 `AMDRadeonRDNA4-<version>.pkg`로 리용자공간 구동프로그람(Metal, OpenGL, Vulkan)을
-   설치하고 재기동한다:
-
-   ```bash
-   sudo installer -pkg AMDRadeonRDNA4-0.5.11.pkg -target /
-   ```
-
-   또는 두번찰칵한다. 설치묶음은 서명되지 않았으므로 처음에는 Finder가 거부한다: Control을 누르고 찰칵하여
-   **Open**을 선택한다. 설치되는 내용: [Metal, OpenGL, Vulkan](#metal-opengl-vulkan).
+6. kext와 **같은 발행판**의 `AMDRadeonRDNA4-<version>.pkg`에서 **Customize**의 **Kernel extension** 표식을 지우고 사용자공간구동프로그람(Metal,
+   OpenGL, Vulkan)을 설치한 다음 재기동한다. 설치되는 내용: [Metal, OpenGL, Vulkan](#metal-opengl-vulkan).
 
 시험하는 동안 USB 기억기에 정상동작하는 EFI 사본을 보관해두라. `rdna4-off=1`은 플러그인을 끄고 `-liluoff`는 모든
 Lilu 플러그인을 끈다. 그러면 macOS는 기본 프레임완충기를 실행한다.
@@ -302,25 +308,24 @@ Lilu 플러그인을 끈다. 그러면 macOS는 기본 프레임완충기를 실
 | USB | 포구지도(Tahoe에서는 USBToolBox 1.2.0 또는 그 이상) | 그것이 없으면 건반과 마우스가 전혀 동작하지 않을수 있다 |
 | 체계휴면 | USB가 기계를 깨우지 못하면: USBWakeFixup과 주기판의 GPE를 위한 `SSDT-USBW` | 일부 주기판은 아무것도 차지하지 않는 GPE를 통하여 USB를 깨운다(주시험체계에서는 GPE 8) |
 
-`tools/package/efi.sh`(구동프로그람번들의 `Contents/Resources`에도 있다)는 이 표의 kext, boot-args,
-`NVRAM → Delete`, `ResizeAppleGpuBars` 부분을 탑재된 EFI에 적용하며 예비복사를 남긴다. SIP와 보안기동은 바꾸지 않고
-보고만 한다. 표본설정들에 대해서는 시험되였지만 실제 EFI에서는 아직 시험되지 않았으므로 USB 사본을 보관해두라.
-먼저 `--dry-run`으로 시험해보라:
+`tools/package/efi.sh`(구동프로그람번들의 `Contents/Resources`에도 있다)는 설치프로그람이 실행하는 스크립트이다. OpenCore가 기동한 EFI 구획을 찾아 탑재하고 이 표의
+kext, boot-args, `NVRAM → Delete`, `ResizeAppleGpuBars` 부분을 거기에 적용하며 예비복사를 남긴다. `--efi /Volumes/EFI`는 그대신 이미 탑재된 EFI를
+지정한다. SIP와 보안기동은 바꾸지 않고 보고만 한다. 그래도 USB 사본을 보관해두고 먼저 `--dry-run`으로 시험해보라:
 
 ```bash
-sh tools/package/efi.sh install --efi /Volumes/EFI --kext AMDRadeonRDNA4.kext --dry-run
+sudo sh tools/package/efi.sh install --kext AMDRadeonRDNA4.kext --dry-run
 ```
 
 설정을 바꾸지 않고 검사한다:
 
 ```bash
-sh tools/package/efi.sh check --efi /Volumes/EFI
+sudo sh tools/package/efi.sh check
 ```
 
 마지막 설치이전의 `config.plist`와 kext로 되돌린다:
 
 ```bash
-sh tools/package/efi.sh remove --efi /Volumes/EFI
+sudo sh tools/package/efi.sh remove
 ```
 
 ### 0.3.3에서 갱신하기
@@ -352,12 +357,13 @@ Lilu의것)만 남겨둔다. 그다음 같은 발행판의 kext와 설치묶음�
 
 | 선택 | 내용 |
 |--------|------|
+| Kernel extension(kext) | EFI 구획의 kext와 그 설정; EFI를 손으로 하려면 표식을 지운다 |
 | Metal 구동프로그람(필수) | 아래의 구동프로그람번들; LaunchDaemon `org.rdna4.air2amdgpu`(WindowServer를 위한 쉐이더번역기, 기록 `/var/log/rdna4-air2amdgpu.log`)와 `org.rdna4.iop`(매 기동마다 CoreDisplay를 설정, 기록 `/var/log/rdna4-iop.log`); `/usr/local/bin/rdna4-run` |
 | 기동기록 | LaunchDaemon `org.rdna4.logd`: 매 기동의 핵심부기록을 `/var/log/rdna4`에 |
 | Vulkan (RADV) | Khronos의 Vulkan 적재기가 찾는 `/usr/local/share/vulkan/icd.d`에 RADV의 명세화일 |
 
 이것은 0.3의 구성요소별 스크립트가 설치하던것을 대신한다. 제거하려면:
-`sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh`(kext는 EFI에 남는다).
+`sudo sh /Library/GPUBundles/AMDRadeonRDNA4MTLDriver.bundle/Contents/Resources/uninstall.sh`(먼저 EFI에서 kext를 끈다).
 
 리용자공간 구동프로그람은 하나의 번들 `AMDRadeonRDNA4MTLDriver.bundle`이며 Metal이 제3자 구동프로그람을 적재하는
 유일한 장소인 `/Library/GPUBundles`에 설치된다:
@@ -513,7 +519,7 @@ make PVGPU=1                    # the Metal path: the driver's own Metal driver 
 make PVGPU=1 metal-helper       # the shader translator for it
 make mesa && make vkcube        # RADV and Khronos's vkcube
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle: the Metal driver with librdna4, RADV and the helpers
-make package                    # AMDRadeonRDNA4-<version>.pkg: the bundle and its daemons in one installer
+make package                    # AMDRadeonRDNA4-<version>.pkg and .dmg: the kext, the bundle and its daemons in one installer
 make package GADGET=0           # the same without the menu bar app, which needs Xcode
 make CONFIG=DEBUG               # unoptimised, with DEBUG defined
 make test                       # host-side tests: parsers, EDID fixtures, the display engines' plans against Linux's

@@ -8163,108 +8163,108 @@
         }
       }
     },
-    "The Metal driver, its helpers and the kext are removed, and config.plist goes back to what it was before the last install. The displays run without acceleration after the restart.": {
+    "The Metal driver and its helpers are removed, and the kext is turned off in the EFI's config.plist. The displays run without acceleration after the restart.": {
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "يُزال برنامج تشغيل Metal ومساعداته والـkext، ويعود config.plist إلى ما كان عليه قبل آخر تثبيت. تعمل الشاشات دون تسريع بعد إعادة التشغيل."
+            "value": "يُزال برنامج تشغيل Metal ومساعداته، ويُعطَّل الـkext في config.plist على الـEFI. تعمل الشاشات دون تسريع بعد إعادة التشغيل."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Metal-driveren, dens hjælpeprogrammer og kexten fjernes, og config.plist sættes tilbage til, hvad den var før sidste installation. Skærmene kører uden acceleration efter genstarten."
+            "value": "Metal-driveren og dens hjælpeprogrammer fjernes, og kexten slås fra i EFI'ens config.plist. Skærmene kører uden acceleration efter genstarten."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Der Metal-Treiber, seine Helper und der Kext werden entfernt, und config.plist wird auf den Stand vor der letzten Installation zurückgesetzt. Die Displays laufen nach dem Neustart ohne Beschleunigung."
+            "value": "Der Metal-Treiber und seine Helper werden entfernt, und der Kext wird in der config.plist der EFI ausgeschaltet. Die Displays laufen nach dem Neustart ohne Beschleunigung."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Se eliminan el controlador Metal, sus asistentes y el kext, y config.plist vuelve a estar como antes de la última instalación. Las pantallas funcionan sin aceleración después de reiniciar."
+            "value": "Se eliminan el controlador Metal y sus asistentes, y el kext se desactiva en el config.plist de la EFI. Las pantallas funcionan sin aceleración después de reiniciar."
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "درایور Metal، ابزارهای کمکی آن و kext حذف می‌شوند و config.plist به وضعیت پیش از آخرین نصب برمی‌گردد. پس از راه‌اندازی مجدد، نمایشگرها بدون شتاب‌دهی کار می‌کنند."
+            "value": "درایور Metal و ابزارهای کمکی آن حذف می‌شوند و kext در config.plist روی EFI خاموش می‌شود. پس از راه‌اندازی مجدد، نمایشگرها بدون شتاب‌دهی کار می‌کنند."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le pilote Metal, ses assistants et le kext sont supprimés, et config.plist redevient tel qu'il était avant la dernière installation. Les écrans fonctionnent sans accélération après le redémarrage."
+            "value": "Le pilote Metal et ses assistants sont supprimés, et le kext est désactivé dans le config.plist de l'EFI. Les écrans fonctionnent sans accélération après le redémarrage."
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Metal ड्राइवर, उसके हेल्पर और kext हटा दिए जाते हैं, और config.plist वैसा हो जाता है जैसा पिछले इंस्टॉल से पहले था। रीस्टार्ट के बाद डिस्प्ले ऐक्सेलरेशन के बिना चलते हैं।"
+            "value": "Metal ड्राइवर और उसके हेल्पर हटा दिए जाते हैं, और EFI की config.plist में kext बंद कर दिया जाता है। रीस्टार्ट के बाद डिस्प्ले ऐक्सेलरेशन के बिना चलते हैं।"
           }
         },
         "is": {
           "stringUnit": {
             "state": "translated",
-            "value": "Metal-rekillinn, hjálparforrit hans og kextið eru fjarlægð og config.plist verður aftur eins og hún var fyrir síðustu uppsetningu. Skjáirnir keyra án hröðunar eftir endurræsinguna."
+            "value": "Metal-rekillinn og hjálparforrit hans eru fjarlægð og slökkt er á kextinu í config.plist á EFI-disksneiðinni. Skjáirnir keyra án hröðunar eftir endurræsinguna."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Metal ドライバー、そのヘルパー、kext が削除され、config.plist は前回のインストール前の状態に戻ります。再起動後、ディスプレイはアクセラレーションなしで動作します。"
+            "value": "Metal ドライバーとそのヘルパーが削除され、kext は EFI の config.plist で無効になります。再起動後、ディスプレイはアクセラレーションなしで動作します。"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "Metal 드라이버, 그 도우미와 kext가 제거되고, config.plist는 마지막 설치 이전 상태로 되돌아갑니다. 재시동 후에는 디스플레이가 가속 없이 동작합니다."
+            "value": "Metal 드라이버와 그 도우미가 제거되고, kext는 EFI의 config.plist에서 꺼집니다. 재시동 후에는 디스플레이가 가속 없이 동작합니다."
           }
         },
         "ko-KP": {
           "stringUnit": {
             "state": "translated",
-            "value": "Metal 구동프로그람과 그 보조프로그람들, kext가 제거되고 config.plist는 마지막 설치전의 상태로 돌아갑니다. 재기동후 현시장치들은 가속없이 동작합니다."
+            "value": "Metal 구동프로그람과 그 보조프로그람들이 제거되고 kext는 EFI의 config.plist에서 꺼집니다. 재기동후 현시장치들은 가속없이 동작합니다."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sterownik Metal, jego programy pomocnicze i kext zostaną usunięte, a config.plist wróci do stanu sprzed ostatniej instalacji. Po ponownym uruchomieniu wyświetlacze działają bez akceleracji."
+            "value": "Sterownik Metal i jego programy pomocnicze zostaną usunięte, a kext zostanie wyłączony w config.plist na partycji EFI. Po ponownym uruchomieniu wyświetlacze działają bez akceleracji."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O driver Metal, seus auxiliares e o kext são removidos, e o config.plist volta a ser como era antes da última instalação. As telas funcionam sem aceleração após reiniciar."
+            "value": "O driver Metal e seus auxiliares são removidos, e o kext é desativado no config.plist da EFI. As telas funcionam sem aceleração após reiniciar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Драйвер Metal, его вспомогательные программы и кекст удаляются, а config.plist возвращается к состоянию до последней установки. После перезагрузки дисплеи работают без ускорения."
+            "value": "Драйвер Metal и его вспомогательные программы удаляются, а кекст отключается в config.plist на EFI. После перезагрузки дисплеи работают без ускорения."
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "Metal-drivrutinen, dess hjälpprogram och kexten tas bort, och config.plist återställs till hur den var före den senaste installationen. Skärmarna körs utan acceleration efter omstarten."
+            "value": "Metal-drivrutinen och dess hjälpprogram tas bort, och kexten stängs av i EFI:ns config.plist. Skärmarna körs utan acceleration efter omstarten."
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Metal sürücüsü, yardımcıları ve kext kaldırılır; config.plist son yüklemeden önceki hâline döner. Yeniden başlatmadan sonra ekranlar hızlandırma olmadan çalışır."
+            "value": "Metal sürücüsü ve yardımcıları kaldırılır; kext, EFI'deki config.plist içinde kapatılır. Yeniden başlatmadan sonra ekranlar hızlandırma olmadan çalışır."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Metal 驱动、其辅助程序和 kext 将被移除，config.plist 将恢复到上次安装之前的状态。重新启动后，显示器将在没有加速的情况下运行。"
+            "value": "Metal 驱动及其辅助程序将被移除，kext 将在 EFI 的 config.plist 中关闭。重新启动后，显示器将在没有加速的情况下运行。"
           }
         }
       }
@@ -10389,112 +10389,6 @@
         }
       }
     },
-    "the EFI OpenCore booted from was not found (no boot-path in NVRAM)": {
-      "localizations": {
-        "ar": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "لم يُعثر على قسم EFI الذي أقلع منه OpenCore (لا يوجد boot-path في NVRAM)"
-          }
-        },
-        "da": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "den EFI, som OpenCore startede fra, blev ikke fundet (ingen boot-path i NVRAM)"
-          }
-        },
-        "de": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "die EFI, von der OpenCore gestartet ist, wurde nicht gefunden (kein boot-path im NVRAM)"
-          }
-        },
-        "es": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "no se encontró la EFI desde la que arrancó OpenCore (no hay boot-path en la NVRAM)"
-          }
-        },
-        "fa": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "پارتیشن EFI که OpenCore از آن بوت شده پیدا نشد (boot-path در NVRAM نیست)"
-          }
-        },
-        "fr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "l'EFI depuis laquelle OpenCore a démarré est introuvable (pas de boot-path dans la NVRAM)"
-          }
-        },
-        "hi": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "वह EFI नहीं मिला जिससे OpenCore बूट हुआ (NVRAM में boot-path नहीं है)"
-          }
-        },
-        "is": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "EFI-svæðið sem OpenCore ræsti af fannst ekki (engin boot-path í NVRAM)"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenCore の起動元 EFI が見つかりません（NVRAM に boot-path がありません）"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenCore가 부팅한 EFI를 찾을 수 없음(NVRAM에 boot-path 없음)"
-          }
-        },
-        "ko-KP": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenCore가 기동한 EFI를 찾지 못하였습니다(NVRAM에 boot-path가 없음)"
-          }
-        },
-        "pl": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "nie znaleziono EFI, z którego uruchomił się OpenCore (brak boot-path w NVRAM)"
-          }
-        },
-        "pt-BR": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "a EFI de onde o OpenCore inicializou não foi encontrada (sem boot-path na NVRAM)"
-          }
-        },
-        "ru": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "не найден EFI, с которого загрузился OpenCore (нет boot-path в NVRAM)"
-          }
-        },
-        "sv": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "den EFI som OpenCore startade från hittades inte (ingen boot-path i NVRAM)"
-          }
-        },
-        "tr": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "OpenCore'un önyüklendiği EFI bulunamadı (NVRAM'de boot-path yok)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "找不到 OpenCore 启动时所用的 EFI（NVRAM 中没有 boot-path）"
-          }
-        }
-      }
-    },
     "the command failed": {
       "localizations": {
         "ar": {
@@ -10601,108 +10495,108 @@
         }
       }
     },
-    "the installed driver bundle has no efi.sh (installed without its package, or older than 0.4.0)": {
+    "the installed driver bundle has no uninstall.sh (installed without its package, or older than 0.4.0)": {
       "localizations": {
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا تحتوي حزمة برنامج التشغيل المثبّتة على efi.sh (ثُبّتت دون حزمتها، أو أقدم من 0.4.0)"
+            "value": "لا تحتوي حزمة برنامج التشغيل المثبّتة على uninstall.sh (ثُبّتت دون حزمتها، أو أقدم من 0.4.0)"
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "det installerede driver-bundle har ingen efi.sh (installeret uden sin pakke eller ældre end 0.4.0)"
+            "value": "det installerede driver-bundle har ingen uninstall.sh (installeret uden sin pakke eller ældre end 0.4.0)"
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "das installierte Treiber-Bundle hat kein efi.sh (ohne sein Paket installiert oder älter als 0.4.0)"
+            "value": "das installierte Treiber-Bundle hat kein uninstall.sh (ohne sein Paket installiert oder älter als 0.4.0)"
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "el bundle del controlador instalado no tiene efi.sh (instalado sin su paquete, o anterior a 0.4.0)"
+            "value": "el bundle del controlador instalado no tiene uninstall.sh (instalado sin su paquete, o anterior a 0.4.0)"
           }
         },
         "fa": {
           "stringUnit": {
             "state": "translated",
-            "value": "باندل درایور نصب‌شده efi.sh ندارد (بدون بسته‌اش نصب شده یا قدیمی‌تر از 0.4.0 است)"
+            "value": "باندل درایور نصب‌شده uninstall.sh ندارد (بدون بسته‌اش نصب شده یا قدیمی‌تر از 0.4.0 است)"
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "le bundle du pilote installé n'a pas d'efi.sh (installé sans son paquet, ou antérieur à 0.4.0)"
+            "value": "le bundle du pilote installé n'a pas d'uninstall.sh (installé sans son paquet, ou antérieur à 0.4.0)"
           }
         },
         "hi": {
           "stringUnit": {
             "state": "translated",
-            "value": "इंस्टॉल किए गए ड्राइवर बंडल में efi.sh नहीं है (पैकेज के बिना इंस्टॉल हुआ, या 0.4.0 से पुराना है)"
+            "value": "इंस्टॉल किए गए ड्राइवर बंडल में uninstall.sh नहीं है (पैकेज के बिना इंस्टॉल हुआ, या 0.4.0 से पुराना है)"
           }
         },
         "is": {
           "stringUnit": {
             "state": "translated",
-            "value": "uppsetti rekillinn er ekki með efi.sh (settur upp án pakkans síns, eða eldri en 0.4.0)"
+            "value": "uppsetti rekillinn er ekki með uninstall.sh (settur upp án pakkans síns, eða eldri en 0.4.0)"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "インストール済みのドライバーバンドルに efi.sh がありません（パッケージなしでインストールされたか、0.4.0 より古いバージョンです）"
+            "value": "インストール済みのドライバーバンドルに uninstall.sh がありません（パッケージなしでインストールされたか、0.4.0 より古いバージョンです）"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "설치된 드라이버 번들에 efi.sh가 없음(패키지 없이 설치되었거나 0.4.0보다 이전 버전)"
+            "value": "설치된 드라이버 번들에 uninstall.sh가 없음(패키지 없이 설치되었거나 0.4.0보다 이전 버전)"
           }
         },
         "ko-KP": {
           "stringUnit": {
             "state": "translated",
-            "value": "설치된 구동프로그람번들에 efi.sh가 없습니다(설치묶음없이 설치되였거나 0.4.0보다 오랜 판본)"
+            "value": "설치된 구동프로그람번들에 uninstall.sh가 없습니다(설치묶음없이 설치되였거나 0.4.0보다 오랜 판본)"
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "zainstalowany sterownik nie zawiera efi.sh (zainstalowany bez swojego pakietu lub starszy niż 0.4.0)"
+            "value": "zainstalowany sterownik nie zawiera uninstall.sh (zainstalowany bez swojego pakietu lub starszy niż 0.4.0)"
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "o bundle do driver instalado não tem efi.sh (instalado sem o pacote, ou anterior à 0.4.0)"
+            "value": "o bundle do driver instalado não tem uninstall.sh (instalado sem o pacote, ou anterior à 0.4.0)"
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "в установленном драйвере нет efi.sh (установлен без своего пакета или версии ниже 0.4.0)"
+            "value": "в установленном драйвере нет uninstall.sh (установлен без своего пакета или версии ниже 0.4.0)"
           }
         },
         "sv": {
           "stringUnit": {
             "state": "translated",
-            "value": "den installerade drivrutinen har ingen efi.sh (installerad utan sitt paket eller äldre än 0.4.0)"
+            "value": "den installerade drivrutinen har ingen uninstall.sh (installerad utan sitt paket eller äldre än 0.4.0)"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "yüklü sürücüde efi.sh yok (kendi paketi olmadan yüklenmiş ya da 0.4.0'dan eski)"
+            "value": "yüklü sürücüde uninstall.sh yok (kendi paketi olmadan yüklenmiş ya da 0.4.0'dan eski)"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已安装的驱动包中没有 efi.sh（未通过其安装包安装，或版本早于 0.4.0）"
+            "value": "已安装的驱动包中没有 uninstall.sh（未通过其安装包安装，或版本早于 0.4.0）"
           }
         }
       }
