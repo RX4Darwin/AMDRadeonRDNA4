@@ -378,6 +378,7 @@ make PVGPU=1 metal-helper       # そのためのシェーダートランスレ�
 make mesa && make vkcube        # RADV と Khronos の vkcube
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle：librdna4、RADV、ヘルパーを含む Metal ドライバー
 make package                    # AMDRadeonRDNA4-<version>.pkg：バンドルとそのデーモンをまとめたインストーラー
+make package GADGET=0           # 同上、ただし Xcode が必要なメニューバーアプリを除く
 make CONFIG=DEBUG               # 最適化なし、DEBUG を定義
 make test                       # ホスト側テスト：パーサー、EDID フィクスチャ、ディスプレイエンジンの計画を Linux のものと比較
 make clean                      # make がビルドしたものを削除（make distclean：Build/ 全体）
@@ -385,6 +386,8 @@ tools/build/amdxc64.sh          # 任意：lib/wine（スパース）から Prot
 ```
 
 成果物は `Build/AMDRadeonRDNA4-<version>-<RELEASE|DEBUG>/` に出力されます（kext、ドライバーバンドル、プログラムを収めた `bin/`）。`make product-dir` でそのディレクトリを表示できます。`Makefile` は macOS 同梱の GNU make 3.81 と BSD make の両方で動作し、`AMDRadeonRDNA4.xcodeproj` はそのフロントエンドです。
+
+Xcode がなくても、その Command Line Tools だけで `make metal-driver` と `make package GADGET=0` を実行できます。その場合は、macOS がアプリ用に備えているコンパイラーがバンドルの Metal ライブラリを作成します（`tools/metal/metalc.m`）。この方法で作成したライブラリには、作成時と同じかそれ以降の macOS が必要です。ほかの人がインストールするものは Xcode でビルドしてください。
 
 **Linux / WSL** では、macOS SDK から作成した [osxcross](https://github.com/tpoechtrager/osxcross) ツールチェーンを使います（kext バンドルには Apple の ld64 が必要です）：`tools/build/build-osxcross.sh`。`make test` に必要なのは clang だけです。
 

@@ -313,6 +313,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
   Danish, Swedish, Icelandic, Russian, Chinese (Simplified), Japanese, Korean, Korean (DPRK), Polish, Turkish, Arabic,
   Persian and Hindi (Arabic and Persian right to left), from a string catalog (`src/gadget/Localizable.xcstrings`) that
   `make gadget` compiles. The translations are machine-made and not yet read by native speakers; corrections are welcome.
+- **The driver bundle builds without Xcode** (#175, by @eugenesflanagin-spec): with the Command Line Tools alone, the compiler macOS has for
+  apps makes the bundle's Metal libraries (`tools/metal/metalc.m`), for the macOS they were made on and later ones. The menu bar app still
+  needs Xcode: `make package GADGET=0` makes the installer without it. With Xcode the build is as it was. The shaders of `rdna4.metallib` and
+  `fsr3.metallib` translate to the same machine code either way, and a bundle built without Xcode passed six Metal probes on the card.
 - **The sources are laid out by what ships.** `src/kext/` is the kext, by subject (display, compute, graphics, video, ...), `src/gpubundle/`
   the driver bundle (Metal, Vulkan, video, the shader translator, the helpers) and `src/gadget/` the menu bar app; `userspace/`, `include/`,
   `tools/metal/native/` and `tools/metal/m3/` are gone, and test programs that lived there are in `test/`. `docs/index.md` says where

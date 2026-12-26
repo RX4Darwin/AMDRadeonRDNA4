@@ -378,6 +378,7 @@ make PVGPU=1 metal-helper       # 配套的着色器翻译器
 make mesa && make vkcube        # RADV 和 Khronos 的 vkcube
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle：包含 librdna4、RADV 和辅助程序的 Metal 驱动
 make package                    # AMDRadeonRDNA4-<version>.pkg：bundle 及其守护进程打包为一个安装包
+make package GADGET=0           # 同上，但不含需要 Xcode 的菜单栏应用
 make CONFIG=DEBUG               # 不优化，定义 DEBUG
 make test                       # 主机端测试：解析器、EDID 样例、对照 Linux 检验显示引擎的执行计划
 make clean                      # 清除 make 构建的内容（make distclean：清除整个 Build/）
@@ -385,6 +386,9 @@ tools/build/amdxc64.sh          # 可选：从 lib/wine（稀疏检出）构建 
 ```
 
 构建结果位于 `Build/AMDRadeonRDNA4-<version>-<RELEASE|DEBUG>/`（kext、驱动 bundle，以及存放程序的 `bin/`）；`make product-dir` 会打印该目录。`Makefile` 兼容 macOS 自带的 GNU make 3.81 以及 BSD make；`AMDRadeonRDNA4.xcodeproj` 只是它的一个前端。
+
+没有 Xcode 时，只需其 Command Line Tools 即可运行 `make metal-driver` 和 `make package GADGET=0`：此时由 macOS 为应用提供的编译器生成 bundle 的 Metal
+库（`tools/metal/metalc.m`）。以这种方式生成的库需要生成时所用的 macOS 版本或更高版本：要给他人安装的内容，请用 Xcode 构建。
 
 在 **Linux / WSL** 上，使用基于 macOS SDK 制作的 [osxcross](https://github.com/tpoechtrager/osxcross) 工具链（kext bundle 需要 Apple 的 ld64）：`tools/build/build-osxcross.sh`。`make test` 只需要 clang。
 

@@ -378,6 +378,7 @@ make PVGPU=1 metal-helper       # مترجم المظللات له
 make mesa && make vkcube        # RADV وvkcube من Khronos
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle: برنامج تشغيل Metal مع librdna4 وRADV والبرامج المساعدة
 make package                    # AMDRadeonRDNA4-<version>.pkg: الحزمة وخدماتها في مثبّت واحد
+make package GADGET=0           # الشيء نفسه دون تطبيق شريط القوائم، الذي يحتاج إلى Xcode
 make CONFIG=DEBUG               # دون تحسين، مع تعريف DEBUG
 make test                       # اختبارات على المضيف: المحللات، وملفات EDID للاختبار، وخطط محركات العرض مقارنة بخطط Linux
 make clean                      # ما بناه make (make distclean: كل Build/)
@@ -385,6 +386,8 @@ tools/build/amdxc64.sh          # اختياري: amdxc64.dll من Proton من l
 ```
 
 تذهب النتائج إلى `Build/AMDRadeonRDNA4-<version>-<RELEASE|DEBUG>/` (الـkext، وحزمة برنامج التشغيل، و`bin/` مع البرامج)؛ ويطبع `make product-dir` هذا المجلد. يعمل `Makefile` مع GNU make 3.81 الذي يشحنه macOS ومع BSD make؛ و`AMDRadeonRDNA4.xcodeproj` واجهة أمامية له.
+
+من دون Xcode، تكفي أدوات سطر الأوامر الخاصة به (Command Line Tools) لتنفيذ `make metal-driver` و`make package GADGET=0`: عندها يبني المصرّف الذي يوفره macOS للتطبيقات مكتبات Metal الخاصة بالحزمة (`tools/metal/metalc.m`). المكتبات المبنية بهذه الطريقة تحتاج إلى إصدار macOS الذي بُنيت عليه أو إصدار أحدث: استخدم Xcode لبناء ما سيثبّته الآخرون.
 
 على **Linux / WSL**، مع سلسلة أدوات [osxcross](https://github.com/tpoechtrager/osxcross) مصنوعة من macOS SDK (يلزم ld64 من Apple لحزم امتدادات النواة): `tools/build/build-osxcross.sh`. ولا يحتاج `make test` إلا إلى clang.
 

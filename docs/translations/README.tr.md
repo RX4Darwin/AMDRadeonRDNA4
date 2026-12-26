@@ -524,6 +524,7 @@ make PVGPU=1 metal-helper       # bunun için shader çevirici
 make mesa && make vkcube        # RADV ve Khronos'un vkcube'ü
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle: librdna4, RADV ve yardımcı programlarla birlikte Metal sürücüsü
 make package                    # AMDRadeonRDNA4-<version>.pkg: bundle ve daemon'ları tek bir yükleyicide
+make package GADGET=0           # Xcode gerektiren menü çubuğu uygulaması olmadan aynısı
 make CONFIG=DEBUG               # optimizasyonsuz, DEBUG tanımlı
 make test                       # host tarafı testler: ayrıştırıcılar, EDID fixture'ları, ekran motorlarının planları Linux'unkilere karşı
 make clean                      # make'in derledikleri (make distclean: Build/'in tamamı)
@@ -533,6 +534,11 @@ tools/build/amdxc64.sh          # isteğe bağlı: lib/wine'dan (sparse) Proton'
 Sonuçlar `Build/AMDRadeonRDNA4-<version>-<RELEASE|DEBUG>/` içine gider (kext, sürücü bundle'ı ve programlarla birlikte `bin/`);
 `make product-dir` bu dizini yazdırır. `Makefile`, macOS ile gelen GNU make 3.81 ile ve BSD make ile çalışır;
 `AMDRadeonRDNA4.xcodeproj` onun için bir ön yüzdür.
+
+Xcode olmadan, `make metal-driver` ve `make package GADGET=0` için onun Command Line Tools'u yeterlidir: bundle'ın Metal
+kitaplıklarını o zaman macOS'in uygulamalar için bulundurduğu derleyici oluşturur (`tools/metal/metalc.m`). Bu şekilde
+oluşturulan kitaplıklar, oluşturuldukları macOS sürümünü veya daha yenisini gerektirir: başkalarının kuracaklarını Xcode ile
+derleyin.
 
 **Linux / WSL** üzerinde, bir macOS SDK'sından oluşturulmuş bir [osxcross](https://github.com/tpoechtrager/osxcross) araç zinciriyle
 (kext bundle'ları için Apple'ın ld64'ü gerekir): `tools/build/build-osxcross.sh`. `make test` yalnızca clang gerektirir.

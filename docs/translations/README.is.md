@@ -524,6 +524,7 @@ make PVGPU=1 metal-helper       # shader-þýðandinn fyrir hana
 make mesa && make vkcube        # RADV og vkcube frá Khronos
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle: Metal-rekillinn með librdna4, RADV og hjálparforritunum
 make package                    # AMDRadeonRDNA4-<version>.pkg: knippið og þjónustur (daemons) þess í einu uppsetningarforriti
+make package GADGET=0           # það sama án valmyndarstikuforritsins, sem þarf Xcode
 make CONFIG=DEBUG               # óbestað, með DEBUG skilgreint
 make test                       # hýsilprófanir: þáttarar, EDID-prófunargögn, áætlanir skjávélanna bornar saman við Linux
 make clean                      # það sem make smíðaði (make distclean: allt Build/)
@@ -533,6 +534,10 @@ tools/build/amdxc64.sh          # valfrjálst: amdxc64.dll úr Proton úr lib/wi
 Niðurstöðurnar fara í `Build/AMDRadeonRDNA4-<version>-<RELEASE|DEBUG>/` (kextið, rekilsknippið, og `bin/` með forritunum);
 `make product-dir` prentar þá möppu. `Makefile` virkar með GNU make 3.81 sem fylgir macOS og með BSD make;
 `AMDRadeonRDNA4.xcodeproj` er framhlið fyrir hana.
+
+Án Xcode duga Command Line Tools þess fyrir `make metal-driver` og `make package GADGET=0`: þá býr þýðandinn sem macOS hefur
+fyrir forrit til Metal-söfn knippisins (`tools/metal/metalc.m`). Söfn sem eru gerð þannig þurfa það macOS sem þau voru gerð á,
+eða nýrra: byggið með Xcode það sem aðrir eiga að setja upp.
 
 Á **Linux / WSL**, með [osxcross](https://github.com/tpoechtrager/osxcross)-verkfærakeðju sem gerð er úr macOS SDK (ld64 frá Apple
 þarf fyrir kext-knippi): `tools/build/build-osxcross.sh`. `make test` þarf aðeins clang.

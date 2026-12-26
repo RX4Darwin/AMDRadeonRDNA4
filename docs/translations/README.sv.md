@@ -529,6 +529,7 @@ make PVGPU=1 metal-helper       # shaderöversättaren för den
 make mesa && make vkcube        # RADV och Khronos vkcube
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle: Metal-drivrutinen med librdna4, RADV och hjälpprogrammen
 make package                    # AMDRadeonRDNA4-<version>.pkg: bundlen och dess daemoner i ett installationsprogram
+make package GADGET=0           # samma sak utan menyradsappen, som kräver Xcode
 make CONFIG=DEBUG               # ooptimerat, med DEBUG definierat
 make test                       # tester på värden: parsers, EDID-fixturer, skärmmotorernas planer jämförda med Linux
 make clean                      # det som make byggde (make distclean: hela Build/)
@@ -538,6 +539,10 @@ tools/build/amdxc64.sh          # valfritt: Protons amdxc64.dll från lib/wine (
 Resultaten hamnar i `Build/AMDRadeonRDNA4-<version>-<RELEASE|DEBUG>/` (kexten, drivrutinsbundlen och `bin/` med
 programmen); `make product-dir` skriver ut den katalogen. `Makefile` fungerar med den GNU make 3.81 som följer med macOS
 och med BSD make; `AMDRadeonRDNA4.xcodeproj` är ett gränssnitt till den.
+
+Utan Xcode räcker dess Command Line Tools för `make metal-driver` och `make package GADGET=0`: då gör kompilatorn som macOS har
+för appar bundlens Metal-bibliotek (`tools/metal/metalc.m`). Bibliotek som görs så kräver den macOS de gjordes på, eller en
+senare: bygg med Xcode det som andra ska installera.
 
 På **Linux / WSL**, med en [osxcross](https://github.com/tpoechtrager/osxcross)-verktygskedja gjord från ett macOS SDK
 (Apples ld64 behövs för kext-bundles): `tools/build/build-osxcross.sh`. `make test` behöver bara clang.

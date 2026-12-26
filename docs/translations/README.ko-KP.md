@@ -514,6 +514,7 @@ make PVGPU=1 metal-helper       # the shader translator for it
 make mesa && make vkcube        # RADV and Khronos's vkcube
 make metal-driver               # AMDRadeonRDNA4MTLDriver.bundle: the Metal driver with librdna4, RADV and the helpers
 make package                    # AMDRadeonRDNA4-<version>.pkg: the bundle and its daemons in one installer
+make package GADGET=0           # the same without the menu bar app, which needs Xcode
 make CONFIG=DEBUG               # unoptimised, with DEBUG defined
 make test                       # host-side tests: parsers, EDID fixtures, the display engines' plans against Linux's
 make clean                      # what make built (make distclean: all of Build/)
@@ -523,6 +524,9 @@ tools/build/amdxc64.sh          # optional: Proton's amdxc64.dll from lib/wine (
 결과물은 `Build/AMDRadeonRDNA4-<version>-<RELEASE|DEBUG>/`(kext, 구동프로그람번들, 프로그람들이 있는 `bin/`)로 간다.
 `make product-dir`는 그 등록부를 출력한다. `Makefile`은 macOS에 들어있는 GNU make 3.81과 BSD make에서 동작한다.
 `AMDRadeonRDNA4.xcodeproj`는 그것의 앞단이다.
+
+Xcode가 없어도 그것의 Command Line Tools만 있으면 `make metal-driver`와 `make package GADGET=0`을 실행할수 있다. 이때에는 macOS가 응용프로그람용으로 가지고있는 콤파일러가
+번들의 Metal 서고들을 만든다(`tools/metal/metalc.m`). 이렇게 만든 서고들에는 그것을 만든 macOS나 그보다 새로운 판본이 필요하다. 다른 사람들이 설치할것은 Xcode로 만들어야 한다.
 
 **Linux / WSL**에서는 macOS SDK로 만든 [osxcross](https://github.com/tpoechtrager/osxcross) 도구사슬을 리용한다(kext
 번들에는 Apple의 ld64가 필요하다): `tools/build/build-osxcross.sh`. `make test`에는 clang만 있으면 된다.
