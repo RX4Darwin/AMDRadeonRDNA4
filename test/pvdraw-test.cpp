@@ -208,6 +208,10 @@ int main() {
 			uint32_t t[8];
 			msaaImage(t, 0x1234500ull, 42, 4 | 5 << 3 | 6 << 6 | 7 << 9, 3840, 2160, 2);
 			CHECK((t[1] >> 12 & 0x1f) == 2 && (t[3] >> 15 & 0x1f) == 2 && (t[3] >> 20 & 0x1f) == 3 && t[3] >> 28 == 14 && t[4] == 0);
+			// an array of 7: TYPE 2D_MSAA_ARRAY, DEPTH the last slice, the rest as one image's
+			uint32_t a[8];
+			msaaImage(a, 0x1234500ull, 42, 4 | 5 << 3 | 6 << 6 | 7 << 9, 3840, 2160, 2, 7);
+			CHECK(a[3] == (t[3] | 1u << 28) && a[4] == 6 && !memcmp(a, t, 12) && !memcmp(a + 5, t + 5, 12));
 		}
 		{   // a depth buffer of one sample: 64KB_2D, TYPE 2D, no levels
 			uint32_t t[8];
@@ -248,6 +252,19 @@ int main() {
 		CHECK(!memcmp(a, z, sizeof a));
 		tiledImage(a, 0x1234500ull, 22, 4 | 1u << 9, 256, 128, 9, 2, 5, 13, 7);
 		CHECK((a[1] >> 12 & 31) == 8 && (a[1] >> 25 & 31) == 2 && (a[3] >> 15 & 31) == 5 && (a[3] >> 20 & 31) == 3 && a[3] >> 28 == 13 && a[4] == 6);
+	}
+	// tiledBlock: AddrLib's blocks (HwlCalcBlockSize, ADDR3_64KB_2D) of 1 to 16 bytes a sample and 1 to 8 samples; tiledBytes whole ones
+	{
+		static const uint32_t kBlocks[5][4][2] = {{{256, 256}, {256, 128}, {128, 128}, {128, 64}}, {{256, 128}, {128, 128}, {128, 64}, {64, 64}},
+		                                          {{128, 128}, {128, 64}, {64, 64}, {64, 32}},     {{128, 64}, {64, 64}, {64, 32}, {32, 32}},
+		                                          {{64, 64}, {64, 32}, {32, 32}, {32, 16}}};
+		for (uint32_t b = 0; b < 5; b++)
+			for (uint32_t s = 0; s < 4; s++) {
+				const uint32_t w = kBlocks[b][s][0], h = kBlocks[b][s][1];
+				const TiledBlock k = tiledBlock(1u << b, 1u << s);
+				CHECK(k.width == w && k.height == h && (w * h << (b + s)) == 65536);
+				CHECK(tiledBytes(w, h, 1u << b, 1u << s) == 65536 && tiledBytes(w + 1, 2 * h, 1u << b, 1u << s) == 4 * 65536);
+			}
 	}
 	// linearVolume: a 5x3x4 RGBA8 3D image, the hardware's pitch (DEPTH the depth, no pitch).
 	{

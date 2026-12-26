@@ -379,12 +379,27 @@ static inline void linearImage(uint32_t *t, uint64_t gpu, uint32_t format, uint3
 
 // A multisampled 2D image's T# (as ac_build_gfx12_texture_descriptor for num_samples > 1): log2 of the samples in MAX_MIP and LAST_LEVEL,
 // BASE_LEVEL 0, SW_MODE 64KB_2D (3, the colour surface runDraw draws a multisampled attachment into, and its depth), TYPE 2D_MSAA (14);
-// of one sample (logSamples 0: a depth buffer) TYPE 2D (9).
-static inline void msaaImage(uint32_t *t, uint64_t gpu, uint32_t format, uint32_t sel, uint32_t w, uint32_t h, uint32_t logSamples) {
+// of one sample (logSamples 0: a depth buffer) TYPE 2D (9). `slices`: a multisampled array's (TYPE 2D_MSAA_ARRAY, 15), 0: no array.
+static inline void msaaImage(uint32_t *t, uint64_t gpu, uint32_t format, uint32_t sel, uint32_t w, uint32_t h, uint32_t logSamples,
+                             uint32_t slices = 0) {
 	linearImage(t, gpu, format, sel, w, h, 1);
 	t[1] |= logSamples << 12;
-	t[3] = sel | logSamples << 15 | 3u << 20 | (logSamples ? 14u : 9u) << 28;
-	t[4] = 0;
+	t[3] = sel | logSamples << 15 | 3u << 20 | (slices ? 15u : logSamples ? 14u : 9u) << 28;
+	t[4] = slices ? (slices - 1) & 0x3fff : 0;
+}
+
+// The pixels of a 64KB_2D image's 64 KiB block, `bpp` bytes a sample (AddrLib's Gfx12Lib HwlCalcBlockSize): 256x256 of 1 byte and one
+// sample, 128x128 of 4, 64x64 of 4 and four samples.
+struct TiledBlock { uint32_t width, height; };
+static inline TiledBlock tiledBlock(uint32_t bpp, uint32_t samples) {
+	const uint32_t b = static_cast<uint32_t>(__builtin_ctz(bpp)), s = static_cast<uint32_t>(__builtin_ctz(samples));
+	return {256u >> (b / 2 + s / 2 + (b & s & 1)), 256u >> (b / 2 + s / 2 + ((b | s) & 1))};
+}
+
+// The bytes of one level of a slice in such blocks; the slices of an array follow each other.
+static inline uint64_t tiledBytes(uint64_t width, uint64_t height, uint32_t bpp, uint32_t samples) {
+	const TiledBlock k = tiledBlock(bpp, samples);
+	return (width + k.width - 1) / k.width * ((height + k.height - 1) / k.height) << 16;
 }
 
 // The bytes of one slice of a 64KB_2D image of one sample with its `levels` mip levels, as the hardware lays them out (AddrLib's Gfx12Lib
