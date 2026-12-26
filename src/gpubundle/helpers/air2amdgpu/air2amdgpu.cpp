@@ -5476,8 +5476,6 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			if (!colour->getType()->isStructTy() || static_cast<unsigned>(depthMember) == colourMember)
 				depthMember = -1;
 			Value *alpha = b.CreateExtractElement(out, 3);   // the first colour's, for alpha to coverage, whichever attachment is drawn
-			if (depthMember >= 0 || stencil || mask || alphaInZ)
-				exportDepth(depthMember, samples ? alpha : nullptr, false);
 			// alpha to one: after alpha to coverage took the shader's. An integer's fourth component is no alpha
 			auto withOne = [&](Value *v4, int member) -> Value * {
 				Type *t = colour->getType()->isStructTy() ? cast<StructType>(colour->getType())->getElementType(static_cast<unsigned>(member)) : colour->getType();
@@ -5497,6 +5495,9 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 				Value *on = b.CreateICmpNE(b.CreateAnd(b.CreateAlignedLoad(i32, at, Align(4)), 1), b.getInt32(0));
 				b.CreateIntrinsic(Intrinsic::amdgcn_kill, {}, {b.CreateOr(b.CreateNot(on), b.CreateFCmpOGE(alpha, ConstantFP::get(f32, 0.5)))});
 			}
+			// (behind that discard: a pixel it drops writes no depth, stencil or sample mask either)
+			if (depthMember >= 0 || stencil || mask || alphaInZ)
+				exportDepth(depthMember, samples ? alpha : nullptr, false);
 			if (dualMember >= 0 && colour->getType()->isStructTy()) {
 				// Both sources to the dual-source targets (21, 22), swizzled as gfx11+ wants them: Mesa's ac_build_dual_src_blend_swizzle (the
 				// first source's odd and even lanes swapped, the even lanes swapped between the sources, the first's lanes swapped back)
