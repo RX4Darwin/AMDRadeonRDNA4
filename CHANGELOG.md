@@ -34,8 +34,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
 - **Shaders can encode indirect command buffers.** A renderer that picks its draws on the card (`render_command` and `compute_command` in a
   kernel) got no pipeline for that kernel. Draws, indexed draws and dispatches now work, with pipelines, buffers, threadgroup memory and, on
   macOS 26, state of their own, over what the CPU encoded or on their own, and reset, copied and executed in the same command buffer. The CPU
-  waits for the card once an execute and then submits the draws, 16384 of them in 31 ms (15 encoded by the CPU as plain draws). Mesh
-  draws stay refused; visibility results count these draws too. `test/shader-icb-probe.m`: 0 of 1687 cases wrong.
+  waits for the card once an execute and then submits the draws, 16384 of them in 31 ms (15 encoded by the CPU as plain draws). Visibility
+  results count these draws too. `test/shader-icb-probe.m`: 0 of 1687 cases wrong.
 - **Shaders can run once a sample, and masks of samples are kept.** On multisampled targets a fragment function that asks for its sample
   (`[[sample_id]]`, a value interpolated at the sample) ran once a pixel and always saw sample 0; it now runs for each. A `[[sample_mask]]`
   it writes covers exactly those samples (it used to be all or none), one it reads is what the primitive covers, `get_num_samples` and
@@ -90,8 +90,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
   34 cases wrong; `t` measures.
 - **Draws behind compute work cost the CPU less.** A draw after a dispatch was a submission to the card of its own, 5 us; it now goes in the
   same one. `RDNA4_DRAWBEHIND=0` in a program's environment: as before.
-- **Mesh and object shaders** (#161, by @shaderforge), as compute kernels and an ordinary draw. Refused: viewport indices, primitive
-  ids, clip distances, and mesh draws in indirect command buffers.
+- **Mesh and object shaders** (#161, by @shaderforge), as compute kernels and an ordinary draw. Indirect command buffers take mesh
+  draws too, encoded by the CPU or by a shader. Refused: viewport indices, primitive ids and clip distances.
 - **Vertex amplification**: one draw for up to eight views, ordinary and mesh draws, each view with a viewport and a layer of its own. The
   driver said it had none, ignored what an app asked for anyway and refused such mesh pipelines. A fragment function may read its layer and
   viewport too; its pipeline drew nothing before. The vertex work is done once a view. `test/amplification-probe.m`: 0 wrong, 52 of

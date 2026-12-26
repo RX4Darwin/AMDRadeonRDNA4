@@ -5536,14 +5536,16 @@ static std::string lowerIndirectCommands(Module &m) {
 			for (unsigned i = 2; i < c->arg_size(); i++)
 				put(s->second + i - 2, arg(i));
 			mark(RDNA4_MTLC_ICB_OWN, b.getInt32(s->second - RDNA4_MTLC_ICB_CULL));
-		} else if (name == "set_vertex_buffer" || name == "set_kernel_buffer") {
+		} else if (name == "set_vertex_buffer" || name == "set_kernel_buffer" || name == "set_mesh_buffer") {
 			bind(0, arg(2), arg(c->arg_size() - 1), c->arg_size() > 4 ? arg(3) : b.getInt64(~0ull));
 		} else if (name == "set_fragment_buffer") {
 			bind(1, arg(2), arg(3), nullptr);
-		} else if (name == "set_threadgroup_memory_length") {
+		} else if (name == "set_object_buffer") {
+			bind(2, arg(2), arg(3), nullptr);
+		} else if (name == "set_threadgroup_memory_length" || name == "set_object_threadgroup_memory_length") {
 			Value *index = b.CreateBinaryIntrinsic(Intrinsic::umin, arg(3), b.getInt32(15));
 			b.CreateAlignedStore(arg(2), element(RDNA4_MTLC_ICB_MEMORY, index, 1), Align(4));
-			mark(RDNA4_MTLC_ICB_SET + 2, index);
+			mark(RDNA4_MTLC_ICB_SET + 3, index);
 		} else if (name == "draw_primitives") {   // type, first vertex, vertices, instances, base instance
 			const unsigned to[] = {RDNA4_MTLC_ICB_TYPE, RDNA4_MTLC_ICB_START, RDNA4_MTLC_ICB_COUNT, RDNA4_MTLC_ICB_INSTANCES, RDNA4_MTLC_ICB_BASE_INSTANCE};
 			for (unsigned i = 0; i < 5; i++)
@@ -5571,8 +5573,11 @@ static std::string lowerIndirectCommands(Module &m) {
 			for (unsigned i = 0, from = 2; i < 10; i++)
 				put(to[i], to[i] == RDNA4_MTLC_ICB_INDICES && !indexed ? b.getInt64(0) : arg(from++));
 			put(RDNA4_MTLC_ICB_KIND, b.getInt32(RDNA4_MTLC_ICB_PATCHES));
-		} else if (name.starts_with("draw_")) {   // a mesh stage: refused when it is executed, as the CPU's
-			put(RDNA4_MTLC_ICB_KIND, b.getInt32(RDNA4_MTLC_ICB_REFUSED));
+		} else if (name == "draw_mesh_threadgroups" || name == "draw_mesh_threads") {   // grid, an object threadgroup's threads, a mesh one's
+			put3(RDNA4_MTLC_ICB_GRID, arg(2));
+			put3(RDNA4_MTLC_ICB_OBJECT_GROUP, arg(3));
+			put3(RDNA4_MTLC_ICB_GROUP, arg(4));
+			put(RDNA4_MTLC_ICB_KIND, b.getInt32(name.ends_with("threads") ? RDNA4_MTLC_ICB_MESH_THREADS : RDNA4_MTLC_ICB_MESH_GROUPS));
 		} else if (!name.starts_with("set_")) {   // (else set for those, or for kernels no pipeline here is made from: [[stage_in]], imageblocks)
 			return c->getCalledFunction()->getName().str() + " is not supported yet";
 		}

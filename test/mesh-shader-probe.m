@@ -1,7 +1,7 @@
 // mesh-shader-probe: mesh pipelines, with and without an object function. A threadgroup draws a square of the target with 1 added to every
 // pixel, so a hole or an overlap shows, and its number, the primitive and the place within the square beside it, against what the CPU
 // computes: grids in one to three dimensions, meshes that make nothing or less than they may, 256 vertices and 512 primitives, points and
-// lines, threadgroup memory, bindings, the order of what overlaps, depth, layers, indirect grids, payloads, grids too large for one piece of
+// lines, threadgroup memory, bindings, the order of what overlaps, depth, layers, indirect grids, indirect command buffers, payloads, grids too large for one piece of
 // the driver's memory; and what must be refused. Exit 1 when a case is wrong.
 //
 //   clang -arch x86_64 -mmacosx-version-min=13.0 -fobjc-arc -framework Metal -framework Foundation test/mesh-shader-probe.m -o mesh-shader-probe
@@ -142,7 +142,21 @@ static NSString *const kSource = @"#include <metal_stdlib>\n"
 "struct PV { uint viewport [[viewport_array_index]]; };\n"
 "[[mesh]] void viewports(mesh<V, PV, 3, 1, topology::triangle> m) { m.set_primitive(0, PV{1}); m.set_primitive_count(0); }\n";
 
+// (Metal 3.1's: commands 0 and 2 of an indirect command buffer)
+static NSString *const kCommands = @"#include <metal_stdlib>\n"
+"using namespace metal;\n"
+"struct U { uint cell, mode; };\n"
+"struct A { command_buffer c [[id(0)]]; render_pipeline_state p [[id(1)]]; };\n"
+"struct G { packed_uint3 grid, object, mesh; uint threads, inherits, objects; };\n"
+"kernel void encode(constant A &a [[buffer(0)]], const device U *u [[buffer(1)]], constant G &g [[buffer(2)]], uint i [[thread_position_in_grid]]) {\n"
+"  render_command r(a.c, 2 * i);\n"
+"  if (!g.inherits) { r.set_render_pipeline_state(a.p); r.set_mesh_buffer(u + i, 0);\n"
+"    if (g.objects) { r.set_object_buffer(u + i, 0); r.set_object_threadgroup_memory_length(32, 1); } }\n"
+"  if (g.threads) r.draw_mesh_threads(uint3(g.grid), uint3(g.object), uint3(g.mesh));\n"
+"  else r.draw_mesh_threadgroups(uint3(g.grid), uint3(g.object), uint3(g.mesh)); }\n";
+
 typedef struct { uint32_t cell, mode; } U;
+typedef struct { uint32_t grid[3], object[3], mesh[3], threads, inherits, objects; } G;
 typedef struct { float count, id, prim, in; } Pixel;   // (NaN: not compared)
 typedef void (^Configure)(MTLMeshRenderPipelineDescriptor *d);
 typedef void (^Before)(id<MTLCommandBuffer> cb);
@@ -280,6 +294,105 @@ static void drawn(NSString *name, NSString *object, NSString *mesh, NSString *fr
 		}, out);
 		result(name, why ?: compare(out, want));
 	}
+}
+
+// Two commands of an indirect command buffer, one never encoded between them, then a draw of the encoder's: with cells of 8 and 16 pixels, or
+// all of them the encoder's 8 (g.inherits). `shader`: encoded by a kernel. `id`: what a pixel's threadgroup is told to write
+static void commanded(NSString *name, NSString *object, NSString *mesh, uint32_t mode, bool shader, G g, float (^id_)(int cell))
+{
+	name = [NSString stringWithFormat:@"%@, %@%@", name, shader ? @"a shader's commands" : @"commands", g.inherits ? @", the encoder's buffers" : @""];
+	if (!wanted(name))
+		return;
+	if (@available(macOS 14.0, *)) @autoreleasepool {
+		static float out[kSize * kSize][4];
+		NSError *error = nil;
+		g.objects = object != nil;
+		id<MTLRenderPipelineState> state = pipeline(object, mesh, nil, ^(MTLMeshRenderPipelineDescriptor *d) { d.supportIndirectCommandBuffers = YES; }, &error);
+		if (!state)
+			return result(name, [NSString stringWithFormat:@"no pipeline: %@", error.localizedDescription ?: @"no reason given"]);
+		MTLIndirectCommandBufferDescriptor *d = [MTLIndirectCommandBufferDescriptor new];
+		d.commandTypes = g.threads ? MTLIndirectCommandTypeDrawMeshThreads : MTLIndirectCommandTypeDrawMeshThreadgroups;
+		d.inheritBuffers = d.inheritPipelineState = g.inherits;
+		if (!g.inherits)
+			d.maxMeshBufferBindCount = 1, d.maxObjectBufferBindCount = object ? 1 : 0, d.maxObjectThreadgroupMemoryBindCount = object ? 2 : 0;
+		id<MTLIndirectCommandBuffer> icb = [gDevice newIndirectCommandBufferWithDescriptor:d maxCommandCount:3 options:shader ? MTLResourceStorageModePrivate : 0];
+		if (!icb)
+			return result(name, @"no indirect command buffer");
+		const U own[2] = { { 8, mode }, { 16, mode } };
+		id<MTLBuffer> u = bytes(own, sizeof own);
+		id<MTLComputePipelineState> encode = nil;
+		id<MTLBuffer> args = nil;
+		if (shader) {
+			MTLCompileOptions *o = [MTLCompileOptions new];
+			o.languageVersion = MTLLanguageVersion3_1;
+			id<MTLFunction> f = [[gDevice newLibraryWithSource:kCommands options:o error:&error] newFunctionWithName:@"encode"];
+			encode = f ? [gDevice newComputePipelineStateWithFunction:f error:&error] : nil;
+			if (!encode)
+				return result(name, [NSString stringWithFormat:@"no kernel: %@", error.localizedDescription]);
+			id<MTLArgumentEncoder> a = [f newArgumentEncoderWithBufferIndex:0];
+			args = [gDevice newBufferWithLength:a.encodedLength options:MTLResourceStorageModeShared];
+			[a setArgumentBuffer:args offset:0];
+			[a setIndirectCommandBuffer:icb atIndex:0];
+			[a setRenderPipelineState:state atIndex:1];
+		} else
+			for (int i = 0; i < 2; i++) {
+				id<MTLIndirectRenderCommand> c = [icb indirectRenderCommandAtIndex:2 * i];
+				if (!g.inherits) {
+					[c setRenderPipelineState:state];
+					[c setMeshBuffer:u offset:i * sizeof(U) atIndex:0];
+					if (object) {
+						[c setObjectBuffer:u offset:i * sizeof(U) atIndex:0];
+						[c setObjectThreadgroupMemoryLength:32 atIndex:1];
+					}
+				}
+				const MTLSize grid = SIZE(g.grid[0], g.grid[1], g.grid[2]), os = SIZE(g.object[0], g.object[1], g.object[2]), ms = SIZE(g.mesh[0], g.mesh[1], g.mesh[2]);
+				if (g.threads)
+					[c drawMeshThreads:grid threadsPerObjectThreadgroup:os threadsPerMeshThreadgroup:ms];
+				else
+					[c drawMeshThreadgroups:grid threadsPerObjectThreadgroup:os threadsPerMeshThreadgroup:ms];
+			}
+		NSString *why = pass(1, nil, ^(id<MTLCommandBuffer> cb) {
+			if (!shader)
+				return;
+			id<MTLBlitCommandEncoder> b = [cb blitCommandEncoder];
+			[b resetCommandsInBuffer:icb withRange:NSMakeRange(0, 3)];
+			[b endEncoding];
+			id<MTLComputeCommandEncoder> c = [cb computeCommandEncoder];
+			[c setComputePipelineState:encode];
+			[c setBuffer:args offset:0 atIndex:0];
+			[c setBuffer:u offset:0 atIndex:1];
+			[c setBytes:&g length:sizeof g atIndex:2];
+			[c useResource:icb usage:MTLResourceUsageWrite];
+			[c dispatchThreads:SIZE(2, 1, 1) threadsPerThreadgroup:ONE];
+			[c endEncoding];
+		}, ^(id<MTLRenderCommandEncoder> e) {
+			[e setRenderPipelineState:state];
+			[e setMeshBuffer:u offset:0 atIndex:0];
+			if (object) {
+				[e setObjectBuffer:u offset:0 atIndex:0];
+				[e setObjectThreadgroupMemoryLength:32 atIndex:1];
+			}
+			[e useResource:u usage:MTLResourceUsageRead stages:MTLRenderStageMesh | MTLRenderStageObject];
+			[e executeCommandsInBuffer:icb withRange:NSMakeRange(0, 3)];
+			[e setRenderPipelineState:state];
+			[e drawMeshThreadgroups:ONE threadsPerObjectThreadgroup:SIZE(g.object[0], g.object[1], g.object[2])
+			    threadsPerMeshThreadgroup:SIZE(g.mesh[0], g.mesh[1], g.mesh[2])];
+		}, out);
+		result(name, why ?: compare(out, ^(int x, int y) {
+			Pixel sum = kNone;
+			for (int k = 0; k < 3; k++) {
+				const int size = k == 1 && !g.inherits ? 16 : 8, n = cellOf(x, y, size);
+				if (k == 2 && n >= (object ? 4 : 1))   // (the encoder's: one threadgroup)
+					continue;
+				const Pixel p = in(x, y, size, id_(n));
+				if (isnan(p.id))
+					continue;
+				sum.count += p.count, sum.id += p.id, sum.prim += p.prim, sum.in += p.in;
+			}
+			return sum;
+		}));
+	} else
+		result(name, nil);
 }
 
 static void refused(NSString *name, NSString *mesh, Configure configure)
@@ -634,6 +747,19 @@ int main(int argc, char **argv)
 				printf("      %s\n", failed.UTF8String ?: "");
 				result(name, !state ? error.localizedDescription : failed ? nil : @"it did not");
 			}
+		}
+
+		// from indirect command buffers
+		for (int k = 0; k < 4; k++) {
+			const bool shader = k & 1, inherits = k & 2;
+			commanded(@"8 x 8 threadgroups", nil, @"cells", 0, shader, (G){ { 8, 8, 1 }, { 1, 1, 1 }, { 2, 2, 1 }, 0, inherits },
+			          ^(int n) { return n < 64 ? (float)n : NAN; });
+			commanded(@"17 x 9 threads: 8 x 4 threadgroups", nil, @"cells", 0, shader, (G){ { 17, 9, 1 }, { 1, 1, 1 }, { 2, 2, 1 }, 1, inherits },
+			          ^(int n) { return n < 32 ? (float)n : NAN; });
+			commanded(@"16 object threadgroups", @"asks", @"of_payload", 0, shader, (G){ { 4, 2, 2 }, { 8, 1, 1 }, { 1, 1, 1 }, 0, inherits },
+			          ^(int n) { return n < 64 ? (float)(n / 4) : NAN; });
+			commanded(@"128 object threads in threadgroups of 8", @"asks", @"of_payload", 0, shader, (G){ { 128, 1, 1 }, { 8, 1, 1 }, { 1, 1, 1 }, 1, inherits },
+			          ^(int n) { return n < 64 ? (float)(n / 4) : NAN; });
 		}
 
 		// larger than one piece of the driver's memory

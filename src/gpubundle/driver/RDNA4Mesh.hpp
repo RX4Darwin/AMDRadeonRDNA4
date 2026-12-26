@@ -94,8 +94,6 @@ RDNA4_ANSWER_MISSING
 
 	if (!mesh || mesh.device != device || (object && object.device != device))
 		refuse(@"it needs a mesh function, and its functions made by this device");
-	else if (commandBuffers)
-		refuse(@"indirect command buffers do not take mesh draws here");
 	if (!why && (kernel = [[RDNA4MTLComputePipeline alloc] initWithDevice:device function:mesh linked:meshLinked.privateFunctions error:&why]) &&
 	    (![kernel meshNote:&note] || !note.stride || note.corners < 1 || !note.primitives || note.stride > kMeshArena))
 		refuse(@"its mesh function is none");
@@ -128,6 +126,7 @@ RDNA4_ANSWER_MISSING
 		if (fragmentLinked)
 			r.fragmentLinkedFunctions = fragmentLinked;
 		r.rasterSampleCount = d.rasterSampleCount;
+		r.supportIndirectCommandBuffers = commandBuffers;
 		r.maxVertexAmplificationCount = d.maxVertexAmplificationCount;
 		r.alphaToCoverageEnabled = d.alphaToCoverageEnabled;
 		r.alphaToOneEnabled = d.alphaToOneEnabled;
@@ -272,6 +271,33 @@ static NSMutableArray<RDNA4MTLBuffer *> *gMeshArenas;   // (gMeshArenaLock) unus
 		_mesh->count = [[RDNA4MTLComputeEncoder alloc] initWithCommandBuffer:_commandBuffer];
 	}
 	return _mesh;
+}
+
+- (RDNA4MeshStages *)meshStagesFor:(RDNA4MTLCommandBuffer *)commandBuffer
+{
+	RDNA4MeshStages *now = [self meshStages], *made = [RDNA4MeshStages new];
+	made->mesh = [now->mesh copyFor:commandBuffer], made->object = [now->object copyFor:commandBuffer], made->count = [now->count copyFor:commandBuffer];
+	made->records = now->records, made->payloads = now->payloads, made->table = now->table;
+	return made;
+}
+
+// A command's mesh draw, with the buffers it sets or the encoder's, which has its own back afterwards
+- (void)meshCommand:(const IndirectCommand &)c inherits:(BOOL)inherits
+{
+	RDNA4MeshStages *was = [self meshStages], *own = [self meshStagesFor:_commandBuffer];
+	if (!inherits)
+		[own->mesh unbindBuffers], [own->object unbindBuffers];
+	[own->mesh bindCommand:c.buffers[0]];
+	[own->object bindCommand:c.buffers[2]];
+	for (const auto &m : c.groupMemory)
+		[own->object setThreadgroupMemoryLength:m.second atIndex:m.first];
+	_mesh = own;
+	if (c.kind == IndirectCommand::MeshThreads)
+		[self drawMeshThreads:c.grid threadsPerObjectThreadgroup:c.objectGroup threadsPerMeshThreadgroup:c.group];
+	else
+		[self drawMeshThreadgroups:c.grid threadsPerObjectThreadgroup:c.objectGroup threadsPerMeshThreadgroup:c.group];
+	was->records = own->records, was->payloads = own->payloads, was->table = own->table;
+	_mesh = was;
 }
 
 - (void)meshFails:(NSString *)what

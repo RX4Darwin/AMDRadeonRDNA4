@@ -114,7 +114,7 @@ static inline uint32_t rdna4_mtlc_table_tag(uint32_t tag, const char *name)
  * set of it, everything else 0. Reset clears the first RDNA4_MTLC_ICB_CLEARED, the masks of what is set past them included. */
 enum {
 	RDNA4_MTLC_ICB_HEADER = 64,   /* bytes */
-	RDNA4_MTLC_ICB_RECORD = 832,  /* bytes */
+	RDNA4_MTLC_ICB_RECORD = 1088, /* bytes */
 	RDNA4_MTLC_ICB_KIND = 0,      /* 0 nothing to run, else RDNA4_MTLC_ICB_DRAW.. */
 	RDNA4_MTLC_ICB_TYPE,          /* Metal's primitive type */
 	RDNA4_MTLC_ICB_COUNT,         /* vertices or indices */
@@ -131,6 +131,8 @@ enum {
 	RDNA4_MTLC_ICB_PATCHES_AT = 12, /* 64-bit: the address of the patch indices, 0 none */
 	RDNA4_MTLC_ICB_FACTORS = 14,  /* 64-bit: the tessellation factors' */
 	RDNA4_MTLC_ICB_FACTOR_STRIDE = 16, RDNA4_MTLC_ICB_FACTOR_SCALE = 17, /* bytes an instance; a float */
+	/* a mesh draw: its grid and the mesh stage's threads a threadgroup in GRID and GROUP, and */
+	RDNA4_MTLC_ICB_OBJECT_GROUP = 1, /* 3: the object stage's threads a threadgroup */
 	RDNA4_MTLC_ICB_OWN = 18,      /* bit n: the state at RDNA4_MTLC_ICB_CULL + n is the command's own */
 	RDNA4_MTLC_ICB_DEPTH_STATE = 20, /* 64-bit: its gpuResourceID, 0 the encoder's */
 	RDNA4_MTLC_ICB_CULL = 22,
@@ -138,14 +140,14 @@ enum {
 	RDNA4_MTLC_ICB_CLIP,
 	RDNA4_MTLC_ICB_FILL,
 	RDNA4_MTLC_ICB_BIAS,          /* 3 floats: bias, slope scale, clamp */
-	RDNA4_MTLC_ICB_SET = 29,      /* 3 masks: the vertex or kernel buffers, the fragment buffers, the threadgroup memory below */
-	RDNA4_MTLC_ICB_CLEARED = 32,
-	RDNA4_MTLC_ICB_BUFFERS = 32,  /* 2 x 31, 64-bit: addresses, the vertex (or kernel) stage's then the fragment's */
-	RDNA4_MTLC_ICB_STRIDES = 156, /* 31: the vertex buffers', ~0 the pipeline's */
-	RDNA4_MTLC_ICB_MEMORY = 187,  /* 16: threadgroup memory lengths */
+	RDNA4_MTLC_ICB_SET = 29,      /* 4 masks: of the three stages' buffers and the threadgroup memory below */
+	RDNA4_MTLC_ICB_CLEARED = 34,
+	RDNA4_MTLC_ICB_BUFFERS = 34,  /* 3 x 31, 64-bit: addresses, the vertex (or kernel, or mesh) stage's, the fragment's, the object's */
+	RDNA4_MTLC_ICB_STRIDES = 220, /* 31: the vertex buffers', ~0 the pipeline's */
+	RDNA4_MTLC_ICB_MEMORY = 251,  /* 16: threadgroup memory lengths, a kernel's or an object stage's */
 	RDNA4_MTLC_ICB_DRAW = 1, RDNA4_MTLC_ICB_DRAW_INDEXED, RDNA4_MTLC_ICB_GROUPS, RDNA4_MTLC_ICB_THREADS,
-	RDNA4_MTLC_ICB_PATCHES,
-	RDNA4_MTLC_ICB_REFUSED        /* a mesh stage */
+	RDNA4_MTLC_ICB_PATCHES, RDNA4_MTLC_ICB_MESH_GROUPS, RDNA4_MTLC_ICB_MESH_THREADS,
+	RDNA4_MTLC_ICB_REFUSED        /* what the CPU's encoding was refused */
 };
 /* A literal in a fragment shader's code for the host to patch: with bit n set, colour export n goes out as four halves (FP16_ABGR); as it
  * is, every one as four floats (32_ABGR) */
