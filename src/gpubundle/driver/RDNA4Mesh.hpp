@@ -114,9 +114,9 @@ static_assert(sizeof(RDNA4MeshCount) == 136, "rdna4_mesh_count's layout");
 			r.colorAttachments[i] = d.colorAttachments[i];
 		r.depthAttachmentPixelFormat = d.depthAttachmentPixelFormat;
 		r.stencilAttachmentPixelFormat = d.stencilAttachmentPixelFormat;
-		why = translateFunction(r.vertexFunction, linkedFunctions(meshLinked), nil, &blob, &unused);
+		why = translateFunction(r.vertexFunction, linkedFunctions(meshLinked), nil, 0, &blob, &unused);
 		if (!why && r.fragmentFunction)
-			why = translateFunction(r.fragmentFunction, linkedFunctions(fragmentLinked), nil, &blob, &unused);
+			why = translateFunction(r.fragmentFunction, linkedFunctions(fragmentLinked), nil, alphaOf(r), &blob, &unused);
 	}
 	if (!why && (self = [super initWithDevice:device descriptor:r error:&why]) && self.broken)
 		refuse(@"its draw's shaders do not fit");

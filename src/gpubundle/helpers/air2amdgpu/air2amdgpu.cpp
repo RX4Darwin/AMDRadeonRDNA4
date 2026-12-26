@@ -4549,6 +4549,10 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 	const int attributes = samples ? RDNA4_MTLC_ATTRIBUTES : RDNA4_MTLC_MAX_ATTRIBUTES;
 	bool highAttributes = false;   // it reads one of 16-30 (RDNA4_MTLC_TABLE_ATTRIBUTES_HIGH)
 	const MDNode *controlPoints = nullptr;   // its patch_control_point input: the function that reads one, and what of it
+	// fragment, what the native driver says of the pipeline ($RDNA4_AIR2AMDGPU_ALPHA): 'o' alpha to one; 'z' alpha to coverage takes the alpha
+	// from MRTZ, as MRT0's is not the first colour's own (alpha to one, a draw into another attachment, none)
+	const char *const alphaEnv = vertex ? nullptr : getenv("RDNA4_AIR2AMDGPU_ALPHA");
+	const bool alphaToOne = alphaEnv && strchr(alphaEnv, 'o'), alphaInZ = alphaEnv && strchr(alphaEnv, 'z');
 	bool perSample = false;      // fragment: [[sample_id]] or a value at the sample: run once a sample (record "PSFL")
 	uint32_t texturesRead = 0;   // bit n: texture n is an argument the shader uses (the blob's "TXRD" record)
 	bool ordered = false;   // it has raster order groups: overlapping fragments take turns (the wait before callAir below)
@@ -5471,25 +5475,33 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			Value *out = colour->getType()->isStructTy() ? toVec4(b.CreateExtractValue(colour, colourMember), static_cast<int>(colourMember)) : toVec4(colour, 0);
 			if (!colour->getType()->isStructTy() || static_cast<unsigned>(depthMember) == colourMember)
 				depthMember = -1;
-			if (depthMember >= 0 || stencil || mask)
-				exportDepth(depthMember, samples ? b.CreateExtractElement(out, 3) : nullptr, false);
+			Value *alpha = b.CreateExtractElement(out, 3);   // the first colour's, for alpha to coverage, whichever attachment is drawn
+			// alpha to one: after alpha to coverage took the shader's. An integer's fourth component is no alpha
+			auto withOne = [&](Value *v4, int member) -> Value * {
+				Type *t = colour->getType()->isStructTy() ? cast<StructType>(colour->getType())->getElementType(static_cast<unsigned>(member)) : colour->getType();
+				return alphaToOne && !t->isIntOrIntVectorTy() ? b.CreateInsertElement(v4, ConstantFP::get(f32, 1.0), uint64_t(3)) : v4;
+			};
+			out = withOne(out, static_cast<int>(colourMember));
 			if (writes) {   // the attachment the host draws into, from the table
 				Value *at = b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(RDNA4_MTLC_TABLE_ATTACHMENT)), PointerType::get(ctx, 4));
 				Value *sel = b.CreateAlignedLoad(i32, at, Align(4));
 				for (unsigned n = 0; n < 8; n++)
 					if ((writes >> n & 1) && static_cast<unsigned>(memberOf[n]) != colourMember)
-						out = b.CreateSelect(b.CreateICmpEQ(sel, b.getInt32(n)), toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(memberOf[n])), memberOf[n]), out);
+						out = b.CreateSelect(b.CreateICmpEQ(sel, b.getInt32(n)),
+						                     withOne(toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(memberOf[n])), memberOf[n]), memberOf[n]), out);
 			}
 			{   // alpha to coverage, one sample a pixel: kept when the table's flag is 0 or the alpha is at least 0.5 (bit 0)
 				Value *at = b.CreateIntToPtr(b.CreateAdd(table(), b.getInt64(RDNA4_MTLC_TABLE_ALPHA_TO_COVERAGE)), PointerType::get(ctx, 4));
 				Value *on = b.CreateICmpNE(b.CreateAnd(b.CreateAlignedLoad(i32, at, Align(4)), 1), b.getInt32(0));
-				Value *alpha = b.CreateExtractElement(out, 3);
 				b.CreateIntrinsic(Intrinsic::amdgcn_kill, {}, {b.CreateOr(b.CreateNot(on), b.CreateFCmpOGE(alpha, ConstantFP::get(f32, 0.5)))});
 			}
+			// (behind that discard: a pixel it drops writes no depth, stencil or sample mask either)
+			if (depthMember >= 0 || stencil || mask || alphaInZ)
+				exportDepth(depthMember, samples ? alpha : nullptr, false);
 			if (dualMember >= 0 && colour->getType()->isStructTy()) {
 				// Both sources to the dual-source targets (21, 22), swizzled as gfx11+ wants them: Mesa's ac_build_dual_src_blend_swizzle (the
 				// first source's odd and even lanes swapped, the even lanes swapped between the sources, the first's lanes swapped back)
-				Value *second = toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(dualMember)));
+				Value *second = withOne(toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(dualMember))), dualMember);
 				Value *lane = b.CreateIntrinsic(Intrinsic::amdgcn_mbcnt_hi, {}, {b.getInt32(-1), b.CreateIntrinsic(Intrinsic::amdgcn_mbcnt_lo, {}, {b.getInt32(-1), b.getInt32(0)})});
 				Value *even = b.CreateICmpEQ(b.CreateAnd(lane, 1), b.getInt32(0));
 				auto swapPairs = [&](Value *v) { return b.CreateIntrinsic(Intrinsic::amdgcn_mov_dpp8, {i32}, {v, b.getInt32(0xde54c1)}); };
@@ -5507,7 +5519,8 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 			} else if (together) {   // mrt0 .. mrtn-1; done and the valid mask on the last only
 				const unsigned targets = __builtin_popcount(together);
 				for (unsigned n = 0; n < targets; n++)
-					exportColour(n, n ? toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(memberOf[n])), memberOf[n]) : out, n + 1 == targets);
+					exportColour(n, n ? withOne(toVec4(b.CreateExtractValue(colour, static_cast<unsigned>(memberOf[n])), memberOf[n]), memberOf[n]) : out,
+					             n + 1 == targets);
 			} else {
 				exportColour(0, out, true);   // mrt0 (missing components 0, alpha 1)
 			}
@@ -5651,10 +5664,12 @@ static std::string translateShader(Module &m, Function *air, const MDNode *md, b
 		                          (patch->getNumOperands() > 3 ? static_cast<uint32_t>(mdInt(patch, 3)) << 8 : 0)};
 		out.hsaco.append(reinterpret_cast<const char *>(tess), sizeof(tess));
 	}
-	if (!vertex) {   // bit 0: its code is for waves of 64 pixels; 1: it never discards one, nor writes memory; 2: run for each sample; 3: exports a sample mask; 4: a stencil
+	if (!vertex) {   // bit 0: its code is for waves of 64 pixels; 1: it never discards one, nor writes memory; 2: run for each sample; 3: exports a sample mask; 4: a stencil;
+		// 5: exports alpha to coverage's alpha to MRTZ
 		const bool keeps = !ordered && !f->hasFnAttribute("rdna4-kills") && !written && !writesTexture && maskMember < 0;
 		const uint32_t psfl[2] = {0x4c465350 /* "PSFL" */,
-		                          (regs[4] & 0x8000u ? 0u : 1u) | (keeps ? 2u : 0u) | (perSample ? 4u : 0u) | (maskMember >= 0 && samples ? 8u : 0u) | (stencilMember >= 0 ? 16u : 0u)};
+		                          (regs[4] & 0x8000u ? 0u : 1u) | (keeps ? 2u : 0u) | (perSample ? 4u : 0u) | (maskMember >= 0 && samples ? 8u : 0u) | (stencilMember >= 0 ? 16u : 0u) |
+		                          (alphaInZ && !noColour ? 32u : 0u)};
 		out.hsaco.append(reinterpret_cast<const char *>(psfl), sizeof(psfl));
 	}
 	if (ordered) {   // last: where its s_wait_event is, the one dword of that value (a literal like it: refused)
