@@ -7,21 +7,20 @@
  * libraries.
  *
  * The acceleration structure is the device's own (src/gpubundle/driver/RDNA4MTLDevice.mm -build:), built by the CPU:
- *   +0   u32 magic 'RAS1', u32 node count, u32 primitive count, u32 0
+ *   +0   u32 magic 'RAS1', u32 node count, u32 primitive count, u32 the word where the geometries' function table offsets start
  *   +16  nodes, 32 bytes each, depth first: f32 lo[3], u32 escape, f32 hi[3], u32 prims (0: an inner node; else first << 4 | count)
  *   then primitives, 48 bytes each: a triangle's f32 v0[3], e1[3], e2[3] (e1 = v1 - v0, e2 = v2 - v0) or a box's f32 lo[3], hi[3], 0[3];
  *   u32 primitive id, u32 geometry index, u32 flags and place of its data (rtquery.h)
- *   then the primitives' data
+ *   then the primitives' data, then a word a geometry: its offset into an intersection function table
  * A node's escape is the node after its subtree: the traversal is stackless (kernels get no scratch memory for a stack). A ray that
  * meets a node's box goes on to the next node (an inner node's first child) after testing a leaf's primitives; one that misses goes to
  * the escape.
  *
- * An instance structure ('RAS2', buildInstances): +0 u32 magic, u32 instance count, u32 0, u32 0; then per instance 64 bytes: f32 the
+ * An instance structure ('RAS2', buildInstances): +0 u32 magic, u32 instance count, u32 0, u32 0; then per instance 80 bytes: f32 the
  * world-to-object transform as 3 rows of 4 (x' = m0 x + m1 y + m2 z + m3, ...), u64 the address of its primitive structure with its
- * options in the top bits (rtquery.h), u32 its mask, u32 its user id. The ray goes into each instance's space unnormalised, so a hit's
- * distance is the world's. An instance whose mask shares no bit with the ray's is skipped.
- * ponytail: no intersection function tables (the translator refuses one), and the instances are walked one after another: a tree over them
- * once scenes of many show up in a profile.
+ * options in the top bits (rtquery.h), u32 its mask, u32 its user id, u32 its offset into an intersection function table, 12 of nothing.
+ * The ray goes into each instance's space unnormalised, so a hit's distance is the world's. An instance whose mask shares no bit with the ray's is skipped.
+ * ponytail: the instances are walked one after another: a tree over them once scenes of many show up in a profile.
  */
 #include "rtquery.h"
 
@@ -173,7 +172,7 @@ float16 rdna4_rt_intersect(float ox, float oy, float oz, float dx, float dy, flo
 	float16 r = { 0 };
 	float best = tmax;
 	for (unsigned i = 0, count = as[1]; i < count; i++) {
-		guint *rec = as + 4 + 16 * i;
+		guint *rec = as + 4 + kRtInstanceWords * i;
 		if (!(rec[14] & mask))
 			continue;
 		const unsigned long at = recordOf(rec);
@@ -225,7 +224,7 @@ INLINE int enter(Query *q)
 		i = 1;
 	} else if (as && as[0] == 0x32534152u) {
 		for (const unsigned count = as[1]; !blas && i < count; i++) {
-			guint *rec = as + 4 + 16 * i;
+			guint *rec = as + 4 + kRtInstanceWords * i;
 			const unsigned long at = recordOf(rec);
 			guint *b = (guint *)(at << 4 >> 4);
 			if (!(rec[14] & q->mask) || !b || b[0] != 0x31534152u)
@@ -316,6 +315,15 @@ void rdna4_rq_commit(Query *q, float distance)
 		q->done = 1;
 }
 
+// Where in an intersection function table the candidate's function is: its geometry's part, or its instance's
+unsigned rdna4_rq_function(Query *q, int ofInstance)
+{
+	guint *as = (guint *)(unsigned long)(ofInstance ? q->as : q->blas);
+	if (ofInstance)
+		return as && as[0] == 0x32534152u ? as[4 + kRtInstanceWords * q->candidate.instance + 16] : 0;
+	return as[as[3] + q->candidate.geometry];
+}
+
 // The ray in the space of a hit's instance: its origin in lanes 0-2, its direction in 4-6
 float16 rdna4_rq_ray(Query *q, int committed)
 {
@@ -323,7 +331,7 @@ float16 rdna4_rq_ray(Query *q, int committed)
 	Ray r = { q->origin[0], q->origin[1], q->origin[2], q->direction[0], q->direction[1], q->direction[2] };
 	const unsigned i = committed ? q->committed.instance : q->candidate.instance;
 	if (as && as[0] == 0x32534152u && i < as[1])
-		r = intoInstance(as + 4 + 16 * i, r);
+		r = intoInstance(as + 4 + kRtInstanceWords * i, r);
 	return (float16) { r.ox, r.oy, r.oz, 0, r.dx, r.dy, r.dz };
 }
 
@@ -334,7 +342,7 @@ INLINE float16 worldToObject(guint *as, unsigned i)
 	float16 r = { 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0 };
 	if (!as || as[0] != 0x32534152u || i >= as[1])
 		return r;
-	gfloat *m = (gfloat *)(as + 4 + 16 * i);
+	gfloat *m = (gfloat *)(as + 4 + kRtInstanceWords * i);
 	for (int c = 0; c < 4; c++)
 		for (int k = 0; k < 3; k++)
 			r[3 * c + k] = m[4 * k + c];

@@ -36,3 +36,7 @@ enum { kRtOpaque = 1, kRtBox = 2, kRtDataShift = 4 };
 
 // An instance's options (MTLAccelerationStructureInstanceOptions), in the top four bits of its structure's address
 enum { kRtNoCulling = 1, kRtInstanceCounterClockwise = 2, kRtInstanceOpaque = 4, kRtInstanceNonOpaque = 8, kRtOptionsShift = 60 };
+
+// An instance's record in words: its world-to-object transform (3 rows of 4), its structure's address, mask, user ID, the offset it adds in
+// an intersection function table, 3 of nothing. (A geometry's offsets are words after a primitive structure's data, from its header's word 3 on.)
+enum { kRtInstanceWords = 20 };

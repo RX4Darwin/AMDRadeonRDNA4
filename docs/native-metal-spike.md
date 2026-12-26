@@ -184,7 +184,12 @@ opacity modes, copies and compaction (`rtquery.h` has what a query keeps; `test/
 Metal leaves open, as an M5 has it: without a function table an intersector takes every triangle as opaque, whatever its geometry or
 `force_opacity` say, and passes boxes over; an instance's counterclockwise option does not turn a counterclockwise ray back.
 
-Not yet: intersection function tables, motion, curves, refits that keep the tree (one is a build afresh), RDNA4's hardware BVH instructions
+Intersection function tables, also 2026-12-26: an intersection that has a table becomes a query's loop in the translator
+(`lowerIntersectionTables`), with a switch over the pipeline's linked functions, all of them inlined, so there are no calls on the card. A
+table is memory: `src/kext/include/rdna4mtlc.h` has its layout. Where it has no function a triangle is hit and a box is not, as on an M5.
+A mesh pipeline's object and mesh functions take only private linked functions (`test/intersection-function-probe.mm`).
+
+Not yet: motion, curves, refits that keep the tree (one is a build afresh), RDNA4's hardware BVH instructions
 (`image_bvh*_intersect_ray`, which want the hardware's node format), building on the GPU.
 
 ## Gate 6: apps, not only root

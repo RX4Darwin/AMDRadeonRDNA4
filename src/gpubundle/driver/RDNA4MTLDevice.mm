@@ -45,7 +45,7 @@
  *
  * Gate 5: ray queries. Acceleration structures of triangle geometry are the device's own format (a stackless BVH, built by the CPU
  * as a command buffer's step, below); a kernel's intersect is translated into src/gpubundle/helpers/air2amdgpu/rtlib.c's traversal of it.
- * Instances since 4b18ea6; a refit is a build afresh. ponytail: no intersection functions, motion or curves.
+ * Instances since 4b18ea6; a refit is a build afresh. ponytail: no motion or curves.
  *
  * The device exists only in processes started with RDNA4_NATIVE_MTL=1 (the init returns nil elsewhere, which Metal skips): published
  * for every process, it was made in ControlCenter and the like, which crashed on the first missing message (2026-11-19).
@@ -5149,7 +5149,11 @@ typedef struct { float lo[3]; uint32_t escape; float hi[3]; uint32_t tris; } RtN
 typedef struct { float v[9]; uint32_t prim, geom, flags; } RtTri;   // v0, e1, e2 once built (rtlib.c reads them so); flags: rtquery.h's
 enum { kRtHeader = 16, kRtLeaf = 4 };
 
-static uint64_t rtBytes(uint64_t primitives, uint64_t data) { return kRtHeader + sizeof(RtNode) * (2 * primitives + 1) + sizeof(RtTri) * primitives + data; }
+static uint64_t rtBytes(uint64_t primitives, uint64_t data, uint64_t geometries)
+{
+	return kRtHeader + sizeof(RtNode) * (2 * primitives + 1) + sizeof(RtTri) * primitives + data + 4 * geometries;
+}
+static uint64_t rtInstanceBytes(uint64_t instances) { return kRtHeader + 4 * kRtInstanceWords * instances; }
 
 static uint64_t rtDataStride(MTLAccelerationStructureGeometryDescriptor *g)
 {
@@ -5513,7 +5517,7 @@ static RDNA4MTLBuffer *structureMemory(id<MTLAccelerationStructure> as);
 	const NSUInteger size = indirect ? 72 : type == MTLAccelerationStructureInstanceDescriptorTypeDefault ? sizeof(MTLAccelerationStructureInstanceDescriptor)
 	                                                                                                       : sizeof(MTLAccelerationStructureUserIDInstanceDescriptor);
 	stride = stride ?: size;
-	const uint64_t bytes = kRtHeader + 64ull * count;
+	const uint64_t bytes = rtInstanceBytes(count);
 	if (bytes > _memory.length)
 		return rdna4Error([NSString stringWithFormat:@"%lu instances do not fit an acceleration structure of %lu bytes", (unsigned long)count,
 		                                             (unsigned long)_memory.length], 0);
@@ -5530,8 +5534,8 @@ static RDNA4MTLBuffer *structureMemory(id<MTLAccelerationStructure> as);
 		const uint8_t *inst = instBase + i * stride;
 		uint32_t word[6] = {};
 		memcpy(word, inst + 48, size - 48);
-		float *rec = (float *)(head + 4 + 16 * i);
-		memset(rec, 0, 64);
+		float *rec = (float *)(head + 4 + kRtInstanceWords * i);
+		memset(rec, 0, 4 * kRtInstanceWords);
 		uint64_t blas = 0;
 		if (indirect)
 			memcpy(&blas, &word[4], 8);
@@ -5559,6 +5563,7 @@ static RDNA4MTLBuffer *structureMemory(id<MTLAccelerationStructure> as);
 		memcpy(rec + 12, &blas, 8);
 		((uint32_t *)rec)[14] = word[1];
 		((uint32_t *)rec)[15] = indirect ? word[3] : type == MTLAccelerationStructureInstanceDescriptorTypeUserID ? word[4] : 0;
+		((uint32_t *)rec)[16] = word[2];
 	}
 	head[0] = 0x32534152u;   // 'RAS2'
 	head[1] = (uint32_t)count;
@@ -5600,12 +5605,13 @@ static RDNA4MTLBuffer *structureMemory(id<MTLAccelerationStructure> as);
 	const uint32_t count = (uint32_t)(tris.length / sizeof(RtTri));
 	if (why)
 		return why;
-	if (rtBytes(count, data.length) > _memory.length || count >= (1u << 27))
+	const uint64_t room = rtBytes(count, data.length, d.geometryDescriptors.count);
+	if (room > _memory.length || count >= (1u << 27))
 		return rdna4Error([NSString stringWithFormat:@"%u primitives do not fit an acceleration structure of %lu bytes", count,
 		                                             (unsigned long)_memory.length], 0);
 	std::vector<uint8_t> own;
 	if (!cpuOf(_memory))
-		own.resize(rtBytes(count, data.length));
+		own.resize(room);
 	uint32_t *head = own.empty() ? (uint32_t *)cpuOf(_memory) : (uint32_t *)own.data();
 	RtNode *nodes = (RtNode *)(head + 4);
 	RtTri *rtTris = (RtTri *)tris.mutableBytes;
@@ -5627,8 +5633,10 @@ static RDNA4MTLBuffer *structureMemory(id<MTLAccelerationStructure> as);
 	head[0] = 0x31534152u;   // 'RAS1'
 	head[1] = used;
 	head[2] = count;
-	head[3] = 0;
-	return [self wrote:(const uint8_t *)head bytes:dataAt + data.length];
+	uint32_t *functions = head + (head[3] = (uint32_t)((dataAt + data.length) / 4));   // (a structure this large does not fit the card)
+	for (MTLAccelerationStructureGeometryDescriptor *g in d.geometryDescriptors)
+		*functions++ = (uint32_t)g.intersectionFunctionTableOffset;
+	return [self wrote:(const uint8_t *)head bytes:(uint8_t *)functions - (uint8_t *)head];
 }
 
 - (id<MTLDevice>)device { return _device; }
@@ -6297,7 +6305,7 @@ static id stateOf(uint64_t handle)
 	return at == gStates.end() ? nil : at->second;
 }
 
-// ---- function pointers (compute kernels only)
+// ---- function pointers (kernels, vertex and fragment functions)
 
 // Whether two function objects are the same function: a library makes a new object each time it is asked for one
 static BOOL sameFunction(id<MTLFunction> a, id<MTLFunction> b)
@@ -6305,12 +6313,12 @@ static BOOL sameFunction(id<MTLFunction> a, id<MTLFunction> b)
 	return a == b || ([a.name isEqualToString:b.name] && [functionAir(a, nil) isEqualToData:functionAir(b, nil)]);
 }
 
-// The functions a compute descriptor links into its kernel, each once: `functions`, which it calls through visible function tables, and
-// `privateFunctions`, which it calls by name. (binaryFunctions are not linked: they get no handle.)
+// The functions a descriptor links into a stage's function, each once: `functions` and `binaryFunctions`, which it calls through function
+// tables, and `privateFunctions`, which it calls by name.
 static NSArray<id<MTLFunction>> *linkedFunctions(MTLLinkedFunctions *linked)
 {
 	NSMutableArray<id<MTLFunction>> *all = [NSMutableArray array];
-	for (NSArray<id<MTLFunction>> *some in @[ linked.functions ?: @[], linked.privateFunctions ?: @[] ])
+	for (NSArray<id<MTLFunction>> *some in @[ linked.functions ?: @[], linked.privateFunctions ?: @[], linked.binaryFunctions ?: @[] ])
 		for (id<MTLFunction> f in some)
 			if ([all indexOfObjectPassingTest:^BOOL(id<MTLFunction> g, NSUInteger, BOOL *) { return sameFunction(f, g); }] == NSNotFound)
 				[all addObject:f];
@@ -6337,35 +6345,57 @@ static NSArray<id<MTLFunction>> *linkedFunctions(MTLLinkedFunctions *linked)
 RDNA4_ANSWER_MISSING
 @end
 
-@interface RDNA4MTLVisibleFunctionTable : NSObject <MTLVisibleFunctionTable>
-@property (readonly) id<MTLBuffer> memory;   // as rdna4mtlc.h has it
-@end
-@implementation RDNA4MTLVisibleFunctionTable {
-	uint32_t _count, _tag;
+static uint32_t tableTag(NSArray<id<MTLFunction>> *linked)
+{
+	uint32_t tag = RDNA4_MTLC_TABLE_TAG;
+	for (id<MTLFunction> f in linked)
+		tag = rdna4_mtlc_table_tag(tag, f.name.UTF8String);
+	return tag;
 }
+// The handle of the linked function that is `function`, or is called `name`; nil: there is none
+static id<MTLFunctionHandle> functionHandle(NSArray<id<MTLFunction>> *linked, id<MTLFunction> function, NSString *name)
+{
+	const NSUInteger i = !linked || (!function && !name) ? NSNotFound : [linked indexOfObjectPassingTest:^BOOL(id<MTLFunction> f, NSUInteger, BOOL *) {
+		return function ? sameFunction(f, function) : [f.name isEqualToString:name];
+	}];
+	return i != NSNotFound ? [[RDNA4MTLFunctionHandle alloc] initWithFunction:linked[i] number:(uint32_t)i + 1 tag:tableTag(linked)] : nil;
+}
+
+@interface RDNA4MTLVisibleFunctionTable : NSObject <MTLVisibleFunctionTable> {
+	uint32_t _count, _tag, _first;   // (its functions' numbers start at word _first)
+}
+@property (readonly) id<MTLBuffer> memory;   // as rdna4mtlc.h has it
+@property (readonly) NSArray<id<MTLResource>> *resources;   // what a shader with it may reach
+- (instancetype)initWithDevice:(id<MTLDevice>)device count:(NSUInteger)count tag:(uint32_t)tag first:(uint32_t)first;
+@end
+@implementation RDNA4MTLVisibleFunctionTable
 @synthesize label;
-- (instancetype)initWithDevice:(id<MTLDevice>)device count:(NSUInteger)count tag:(uint32_t)tag
+- (instancetype)initWithDevice:(id<MTLDevice>)device count:(NSUInteger)count tag:(uint32_t)tag first:(uint32_t)first
 {
 	if (!(self = [super init]) || count >= UINT32_MAX)
 		return nil;
-	_memory = [device newBufferWithLength:8 * (count + 1) options:MTLResourceStorageModeShared];   // (zeros: no functions)
+	_memory = [device newBufferWithLength:8 * (count + first) options:MTLResourceStorageModeShared];   // (zeros: no functions)
 	if (!_memory)
 		return nil;
-	_count = (uint32_t)count, _tag = tag;
+	_count = (uint32_t)count, _tag = tag, _first = first;
 	const uint32_t head[2] = { _count, tag };
 	memcpy(cpuOf(_memory), head, sizeof head);
 	return self;
 }
+- (NSArray<id<MTLResource>> *)resources { return @[ _memory ]; }
+- (void)setNumber:(uint32_t)number atIndex:(NSUInteger)index
+{
+	if (index < _count)
+		((uint64_t *)cpuOf(_memory))[_first + index] = number;
+	else
+		RLOG(@"RDNA4MTL: a function at index %lu of a function table of %u, left out", (unsigned long)index, _count);
+}
 - (void)setFunction:(id<MTLFunctionHandle>)function atIndex:(NSUInteger)index
 {
-	if (index >= _count) {
-		RLOG(@"RDNA4MTL: a function at index %lu of a visible function table of %u, left out", (unsigned long)index, _count);
-		return;
-	}
 	RDNA4MTLFunctionHandle *handle = [(id)function isKindOfClass:[RDNA4MTLFunctionHandle class]] ? (RDNA4MTLFunctionHandle *)function : nil;
 	if (function && handle.tag != _tag)
-		RLOG(@"RDNA4MTL: %@ is a function of another pipeline than its visible function table's, left out", function.name);
-	((uint64_t *)cpuOf(_memory))[index + 1] = handle.tag == _tag ? handle.number : 0;
+		RLOG(@"RDNA4MTL: %@ is a function of another pipeline than its function table's, left out", function.name);
+	[self setNumber:handle.tag == _tag ? handle.number : 0 atIndex:index];
 }
 - (void)setFunctions:(const id<MTLFunctionHandle> __unsafe_unretained[])functions withRange:(NSRange)range
 {
@@ -6375,7 +6405,65 @@ RDNA4_ANSWER_MISSING
 - (id<MTLDevice>)device { return _memory.device; }
 - (NSUInteger)allocatedSize { return _memory.allocatedSize; }
 - (MTLStorageMode)storageMode { return MTLStorageModeShared; }
-- (MTLResourceID)gpuResourceID { return (MTLResourceID){ ._impl = 0 }; }   // (a table in an argument buffer: the translator refuses the kernel)
+- (MTLResourceID)gpuResourceID { return (MTLResourceID){ ._impl = _memory.gpuAddress }; }
+- (MTLPurgeableState)setPurgeableState:(MTLPurgeableState)state { return MTLPurgeableStateNonVolatile; }
+- (MTLResourceOptions)resourceOptions { return _memory.resourceOptions; }
+
+RDNA4_ANSWER_MISSING
+@end
+
+@interface RDNA4MTLIntersectionFunctionTable : RDNA4MTLVisibleFunctionTable <MTLIntersectionFunctionTable>
+@end
+@implementation RDNA4MTLIntersectionFunctionTable {
+	NSMutableDictionary<NSNumber *, id<MTLResource>> *_bound;   // by its buffer index
+}
+- (instancetype)initWithDevice:(id<MTLDevice>)device count:(NSUInteger)count tag:(uint32_t)tag
+{
+	if ((self = [super initWithDevice:device count:count tag:tag first:RDNA4_MTLC_ITABLE_FUNCTIONS / 8]))
+		_bound = [NSMutableDictionary dictionary];
+	return self;
+}
+- (NSArray<id<MTLResource>> *)resources
+{
+	NSMutableArray *all = [NSMutableArray arrayWithObject:self.memory];
+	for (id<MTLResource> r in _bound.allValues)
+		[(id)r isKindOfClass:[RDNA4MTLVisibleFunctionTable class]] ? [all addObjectsFromArray:((RDNA4MTLVisibleFunctionTable *)r).resources] : [all addObject:r];
+	return all;
+}
+- (void)bind:(id<MTLResource>)resource address:(uint64_t)address atIndex:(NSUInteger)index
+{
+	if (index >= RDNA4_MTLC_ITABLE_BUFFERS)
+		return;
+	_bound[@(index)] = resource;
+	((uint64_t *)cpuOf(self.memory))[1 + index] = resource ? address : 0;
+}
+- (void)setBuffer:(id<MTLBuffer>)buffer offset:(NSUInteger)offset atIndex:(NSUInteger)index
+{
+	[self bind:buffer address:buffer.gpuAddress + offset atIndex:index];
+}
+- (void)setBuffers:(const id<MTLBuffer> __unsafe_unretained[])buffers offsets:(const NSUInteger[])offsets withRange:(NSRange)range
+{
+	for (NSUInteger i = 0; i < range.length; i++)
+		[self setBuffer:buffers[i] offset:offsets[i] atIndex:range.location + i];
+}
+- (void)setVisibleFunctionTable:(id<MTLVisibleFunctionTable>)table atBufferIndex:(NSUInteger)index
+{
+	[self bind:table address:table.gpuResourceID._impl atIndex:index];
+}
+- (void)setVisibleFunctionTables:(const id<MTLVisibleFunctionTable> __unsafe_unretained[])tables withBufferRange:(NSRange)range
+{
+	for (NSUInteger i = 0; i < range.length; i++)
+		[self setVisibleFunctionTable:tables[i] atBufferIndex:range.location + i];
+}
+- (void)setOpaqueTriangleIntersectionFunctionWithSignature:(MTLIntersectionFunctionSignature)signature atIndex:(NSUInteger)index
+{
+	[self setNumber:0 atIndex:index];
+}
+- (void)setOpaqueTriangleIntersectionFunctionWithSignature:(MTLIntersectionFunctionSignature)signature withRange:(NSRange)range
+{
+	for (NSUInteger i = 0; i < range.length; i++)
+		[self setNumber:0 atIndex:range.location + i];
+}
 
 RDNA4_ANSWER_MISSING
 @end
@@ -6582,7 +6670,7 @@ static std::vector<__unsafe_unretained RDNA4MTLComputePipeline *> &gLoadedComput
 	rdna4_buffer_t _codeBuf;
 	BOOL _codeCached;
 	NSArray<id<MTLFunction>> *_linked;   // (their numbers in a visible function table: 1 .., in this order)
-	uint32_t _tableTag;
+	id<MTLFunction> _function;
 }
 - (MTLResourceID)gpuResourceID { return stateHandle(self); }   // (for a shader's compute_command)
 
@@ -6597,9 +6685,7 @@ static std::vector<__unsafe_unretained RDNA4MTLComputePipeline *> &gLoadedComput
 	_indicesOnly = [function.name isEqualToString:@"fixIndexBuffer"];
 	_functionName = function.name;
 	_linked = linked;
-	_tableTag = RDNA4_MTLC_TABLE_TAG;
-	for (id<MTLFunction> f in linked)
-		_tableTag = rdna4_mtlc_table_tag(_tableTag, f.name.UTF8String);
+	_function = function;
 	_indexKinds = kIndexTriSeq | kIndexQuadSeq | kIndexTri16 | kIndexStripSeq | kIndexFanSeq;
 	NSError *why = [self loadFunction:function linked:linked];
 	if (why && error)
@@ -6741,14 +6827,23 @@ static std::vector<__unsafe_unretained RDNA4MTLComputePipeline *> &gLoadedComput
 	}
 }
 
-- (id<MTLFunctionHandle>)functionHandleWithFunction:(id<MTLFunction>)function
-{
-	const NSUInteger i = !function ? NSNotFound : [_linked indexOfObjectPassingTest:^BOOL(id<MTLFunction> f, NSUInteger, BOOL *) { return sameFunction(f, function); }];
-	return _linked && i != NSNotFound ? [[RDNA4MTLFunctionHandle alloc] initWithFunction:_linked[i] number:(uint32_t)i + 1 tag:_tableTag] : nil;
-}
+- (id<MTLFunctionHandle>)functionHandleWithFunction:(id<MTLFunction>)function { return functionHandle(_linked, function, nil); }
+- (id<MTLFunctionHandle>)functionHandleWithName:(NSString *)name { return functionHandle(_linked, nil, name); }
 - (id<MTLVisibleFunctionTable>)newVisibleFunctionTableWithDescriptor:(MTLVisibleFunctionTableDescriptor *)descriptor
 {
-	return [[RDNA4MTLVisibleFunctionTable alloc] initWithDevice:_device count:descriptor.functionCount tag:_tableTag];
+	return [[RDNA4MTLVisibleFunctionTable alloc] initWithDevice:_device count:descriptor.functionCount tag:tableTag(_linked) first:1];
+}
+- (id<MTLIntersectionFunctionTable>)newIntersectionFunctionTableWithDescriptor:(MTLIntersectionFunctionTableDescriptor *)descriptor
+{
+	return [[RDNA4MTLIntersectionFunctionTable alloc] initWithDevice:_device count:descriptor.functionCount tag:tableTag(_linked)];
+}
+- (id<MTLComputePipelineState>)newComputePipelineStateWithAdditionalBinaryFunctions:(NSArray<id<MTLFunction>> *)functions error:(NSError **)error
+{
+	MTLLinkedFunctions *all = [MTLLinkedFunctions linkedFunctions];
+	all.functions = [_linked ?: @[] arrayByAddingObjectsFromArray:functions];
+	RDNA4MTLComputePipeline *state = [[RDNA4MTLComputePipeline alloc] initWithDevice:_device function:_function linked:linkedFunctions(all) error:error];
+	state.supportIndirectCommandBuffers = self.supportIndirectCommandBuffers;
+	return state;
 }
 
 - (id<MTLDevice>)device { return _device; }
@@ -6834,6 +6929,7 @@ typedef struct {
 	uint32_t faceCull;                  // PA_SU_SC_MODE_CNTL's bits: CULL_FRONT 1, CULL_BACK 2, FACE 4 (clockwise is the front)
 	uint32_t lines, depthClamp;         // triangles as their edges (MTLTriangleFillModeLines); depths clamped, not clipped (MTLDepthClipModeClamp)
 	float depthBias[3];                 // the constant, the slope's scale, the clamp (the first two 0: none)
+	float depthMin, depthMax;           // the depth bounds test, where the stored depth has to be (both 0: no test)
 	uint32_t depthUnorm16;              // the depth attachment is Depth16Unorm (stored as floats): the bias's unit is 2^-16
 	uint32_t scissor[4];                // x, y, width, height in pixels (the whole target when none was set)
 	uint32_t covered[4];                // what of it the draw can write: its vertices' bounds where those are known (bound:), else the scissor
@@ -7761,6 +7857,8 @@ static BOOL readsPrimitiveId(NSData *blob)
 }
 
 @implementation RDNA4MTLRenderPipeline {
+	NSArray<id<MTLFunction>> *_linked[2];   // the vertex and the fragment function's
+	MTLRenderPipelineDescriptor *_descriptor;   // kept when functions may be added (newRenderPipelineStateWithAdditionalBinaryFunctions:)
 	RDNA4MTLDevice *_device;
 	NSData *_blob[2];
 	const uint32_t *_words[2];   // their bytes (vs, ps): NSData's -bytes retains and autoreleases the data, a draw on two threads
@@ -7798,6 +7896,8 @@ static BOOL readsPrimitiveId(NSData *blob)
 	if (!(self = [super init]))
 		return nil;
 	_device = device;
+	if (descriptor.supportAddingVertexBinaryFunctions || descriptor.supportAddingFragmentBinaryFunctions)
+		_descriptor = [descriptor copy];
 	NSError *why = [self build:descriptor];
 	if (why && error)
 		*error = why;
@@ -7948,7 +8048,7 @@ static BOOL integerFormat(MTLPixelFormat f)
 		NSData *blob = nil;
 		_names = [NSString stringWithFormat:@"%@ / %@", fn[0].name, fn[1].name];
 		const BOOL notRun = k && _rasterizationOff;
-		NSArray *linked = notRun ? nil : (k ? desc.fragmentLinkedFunctions : desc.vertexLinkedFunctions).privateFunctions;
+		NSArray *linked = _linked[k] = notRun ? nil : linkedFunctions(k ? desc.fragmentLinkedFunctions : desc.vertexLinkedFunctions);
 		NSData *stage = notRun ? nil : glStageData(desc, k);
 		if (!k && readsPrimitiveId(_blob[1]) && !([fn[0] isKindOfClass:[RDNA4VertexVariant class]])) {
 			fn[0] = [[RDNA4VertexVariant alloc] initWithFunction:fn[0] stage:stage as:@":primitive-id"];
@@ -8133,6 +8233,37 @@ static BOOL integerFormat(MTLPixelFormat f)
 - (const uint32_t *)inputCntl { return _cntl; }
 - (uint64_t)code { return _code; }
 - (uint64_t)psCode { return _code + _psAt; }
+- (id<MTLFunctionHandle>)functionHandleWithFunction:(id<MTLFunction>)function stage:(MTLRenderStages)stage
+{
+	return functionHandle([self linkedInto:stage], function, nil);
+}
+- (id<MTLFunctionHandle>)functionHandleWithName:(NSString *)name stage:(MTLRenderStages)stage { return functionHandle([self linkedInto:stage], nil, name); }
+- (id<MTLRenderPipelineState>)newRenderPipelineStateWithAdditionalBinaryFunctions:(MTLRenderPipelineFunctionsDescriptor *)more error:(NSError **)error
+{
+	MTLRenderPipelineDescriptor *all = [_descriptor copy];
+	if (!all) {
+		if (error)
+			*error = rdna4Error(@"functions added to a pipeline that was not made for it (supportAddingFragmentBinaryFunctions)", 0);
+		return nil;
+	}
+	MTLLinkedFunctions *vertex = [MTLLinkedFunctions linkedFunctions], *fragment = [MTLLinkedFunctions linkedFunctions];
+	vertex.functions = [_linked[0] ?: @[] arrayByAddingObjectsFromArray:more.vertexAdditionalBinaryFunctions ?: @[]];
+	fragment.functions = [_linked[1] ?: @[] arrayByAddingObjectsFromArray:more.fragmentAdditionalBinaryFunctions ?: @[]];
+	all.vertexLinkedFunctions = vertex, all.fragmentLinkedFunctions = fragment;
+	return [_device newRenderPipelineStateWithDescriptor:all error:error];
+}
+- (NSArray<id<MTLFunction>> *)linkedInto:(MTLRenderStages)stage   // (a mesh function is run by a kernel, which has only its private ones)
+{
+	return stage == MTLRenderStageVertex ? _linked[0] : stage == MTLRenderStageFragment ? _linked[1] : nil;
+}
+- (id<MTLVisibleFunctionTable>)newVisibleFunctionTableWithDescriptor:(MTLVisibleFunctionTableDescriptor *)descriptor stage:(MTLRenderStages)stage
+{
+	return [[RDNA4MTLVisibleFunctionTable alloc] initWithDevice:_device count:descriptor.functionCount tag:tableTag([self linkedInto:stage]) first:1];
+}
+- (id<MTLIntersectionFunctionTable>)newIntersectionFunctionTableWithDescriptor:(MTLIntersectionFunctionTableDescriptor *)descriptor stage:(MTLRenderStages)stage
+{
+	return [[RDNA4MTLIntersectionFunctionTable alloc] initWithDevice:_device count:descriptor.functionCount tag:tableTag([self linkedInto:stage])];
+}
 - (id<MTLDevice>)device { return _device; }
 - (NSString *)label { return nil; }
 
@@ -8421,6 +8552,18 @@ static NSUInteger alignedTo(NSUInteger n, NSUInteger alignment) { return (n + al
 {
 	for (NSUInteger i = 0; i < range.length; i++)
 		[self setIndirectCommandBuffer:commands[i] atIndex:range.location + i];
+}
+- (void)setVisibleFunctionTable:(id<MTLVisibleFunctionTable>)table atIndex:(NSUInteger)index { [self put:table ? table.gpuResourceID._impl : 0 at:index]; }
+- (void)setVisibleFunctionTables:(const id<MTLVisibleFunctionTable> __unsafe_unretained[])tables withRange:(NSRange)range
+{
+	for (NSUInteger i = 0; i < range.length; i++)
+		[self setVisibleFunctionTable:tables[i] atIndex:range.location + i];
+}
+- (void)setIntersectionFunctionTable:(id<MTLIntersectionFunctionTable>)table atIndex:(NSUInteger)index { [self put:table ? table.gpuResourceID._impl : 0 at:index]; }
+- (void)setIntersectionFunctionTables:(const id<MTLIntersectionFunctionTable> __unsafe_unretained[])tables withRange:(NSRange)range
+{
+	for (NSUInteger i = 0; i < range.length; i++)
+		[self setIntersectionFunctionTable:tables[i] atIndex:range.location + i];
 }
 - (void)setAccelerationStructure:(id<MTLAccelerationStructure>)structure atIndex:(NSUInteger)index
 {
@@ -9175,6 +9318,11 @@ static std::shared_ptr<NSRange> indirectRange(RDNA4MTLCommandBuffer *cb, id<MTLI
 
 - (void)useResource:(id<MTLResource>)r usage:(MTLResourceUsage)usage
 {
+	if ([(id)r isKindOfClass:[RDNA4MTLVisibleFunctionTable class]]) {
+		for (id<MTLResource> of in ((RDNA4MTLVisibleFunctionTable *)r).resources)
+			[self useResource:of usage:usage];
+		return;
+	}
 	[_commandBuffer uses:r];
 
 	if (usage & MTLResourceUsageWrite)
@@ -9338,6 +9486,17 @@ static std::shared_ptr<NSRange> indirectRange(RDNA4MTLCommandBuffer *cb, id<MTLI
 - (void)setVisibleFunctionTable:(id<MTLVisibleFunctionTable>)table atBufferIndex:(NSUInteger)index
 {
 	[self setBuffer:[(id)table isKindOfClass:[RDNA4MTLVisibleFunctionTable class]] ? ((RDNA4MTLVisibleFunctionTable *)table).memory : nil offset:0 atIndex:index];
+}
+// (a table's buffers may be written by its functions)
+- (void)setIntersectionFunctionTable:(id<MTLIntersectionFunctionTable>)table atBufferIndex:(NSUInteger)index
+{
+	[self setVisibleFunctionTable:(id<MTLVisibleFunctionTable>)table atBufferIndex:index];
+	[self useResource:table usage:MTLResourceUsageRead | MTLResourceUsageWrite];
+}
+- (void)setIntersectionFunctionTables:(const id<MTLIntersectionFunctionTable> __unsafe_unretained[])tables withBufferRange:(NSRange)range
+{
+	for (NSUInteger i = 0; i < range.length; i++)
+		[self setIntersectionFunctionTable:tables[i] atBufferIndex:range.location + i];
 }
 - (void)setVisibleFunctionTables:(const id<MTLVisibleFunctionTable> __unsafe_unretained[])tables withBufferRange:(NSRange)range
 {
@@ -10242,6 +10401,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	MTLWinding _winding;   // (0: clockwise, Metal's default)
 	BOOL _lines, _depthClamp;   // (setTriangleFillMode:, setDepthClipMode:)
 	float _depthBias[3];
+	float _depthMin, _depthMax;   // (setDepthTestMinBound:maxBound:, as a draw takes them)
 	float _blendColour[4];
 	NSUInteger _firstStep;   // the command buffer's step the pass starts at
 	BOOL _waitsForDraws;     // (waitForFence:) recorded there
@@ -10252,6 +10412,11 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 // ponytail: a texture a draw writes through one is not written back to a shadowed IOSurface (the compute encoder's are).
 - (void)useResource:(id<MTLResource>)r usage:(MTLResourceUsage)usage stages:(MTLRenderStages)stages
 {
+	if ([(id)r isKindOfClass:[RDNA4MTLVisibleFunctionTable class]]) {
+		for (id<MTLResource> of in ((RDNA4MTLVisibleFunctionTable *)r).resources)
+			[self useResource:of usage:usage stages:stages];
+		return;
+	}
 	[_commandBuffer uses:r];
 
 	if (usage & MTLResourceUsageWrite)
@@ -10903,6 +11068,37 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 		_vertexStrides[i] = stride <= UINT32_MAX ? (uint32_t)stride : 0;
 }
 - (void)setFragmentBuffer:(id<MTLBuffer>)b offset:(NSUInteger)o atIndex:(NSUInteger)i { [self bind:1 buffer:b offset:o index:i]; }
+- (void)bind:(int)stage table:(id<MTLResource>)table index:(NSUInteger)i
+{
+	RDNA4MTLVisibleFunctionTable *t = [(id)table isKindOfClass:[RDNA4MTLVisibleFunctionTable class]] ? (RDNA4MTLVisibleFunctionTable *)table : nil;
+	[self bind:stage buffer:t.memory offset:0 index:i];
+	if ([t isKindOfClass:[RDNA4MTLIntersectionFunctionTable class]])
+		[self useResource:t usage:MTLResourceUsageRead | MTLResourceUsageWrite stages:MTLRenderStageVertex | MTLRenderStageFragment];
+}
+- (void)setVertexVisibleFunctionTable:(id<MTLVisibleFunctionTable>)table atBufferIndex:(NSUInteger)i { [self bind:0 table:table index:i]; }
+- (void)setVertexVisibleFunctionTables:(const id<MTLVisibleFunctionTable> __unsafe_unretained[])tables withBufferRange:(NSRange)range
+{
+	for (NSUInteger i = 0; i < range.length; i++)
+		[self bind:0 table:tables[i] index:range.location + i];
+}
+- (void)setVertexIntersectionFunctionTable:(id<MTLIntersectionFunctionTable>)table atBufferIndex:(NSUInteger)i { [self bind:0 table:table index:i]; }
+- (void)setVertexIntersectionFunctionTables:(const id<MTLIntersectionFunctionTable> __unsafe_unretained[])tables withBufferRange:(NSRange)range
+{
+	for (NSUInteger i = 0; i < range.length; i++)
+		[self bind:0 table:tables[i] index:range.location + i];
+}
+- (void)setFragmentVisibleFunctionTable:(id<MTLVisibleFunctionTable>)table atBufferIndex:(NSUInteger)i { [self bind:1 table:table index:i]; }
+- (void)setFragmentVisibleFunctionTables:(const id<MTLVisibleFunctionTable> __unsafe_unretained[])tables withBufferRange:(NSRange)range
+{
+	for (NSUInteger i = 0; i < range.length; i++)
+		[self bind:1 table:tables[i] index:range.location + i];
+}
+- (void)setFragmentIntersectionFunctionTable:(id<MTLIntersectionFunctionTable>)table atBufferIndex:(NSUInteger)i { [self bind:1 table:table index:i]; }
+- (void)setFragmentIntersectionFunctionTables:(const id<MTLIntersectionFunctionTable> __unsafe_unretained[])tables withBufferRange:(NSRange)range
+{
+	for (NSUInteger i = 0; i < range.length; i++)
+		[self bind:1 table:tables[i] index:range.location + i];
+}
 - (void)setVertexAccelerationStructure:(id<MTLAccelerationStructure>)as atBufferIndex:(NSUInteger)i
 {
 	[self bind:0 buffer:structureMemory(as) offset:0 index:i];
@@ -10951,6 +11147,11 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 }
 - (uint32_t)views { return MIN(MAX(_viewCount, 1u), _pipeline ? _pipeline.views : 1u); }   // of a draw now
 - (void)setDepthBias:(float)bias slopeScale:(float)slope clamp:(float)clamp { _depthBias[0] = bias, _depthBias[1] = slope, _depthBias[2] = clamp; }
+- (void)setDepthTestMinBound:(float)least maxBound:(float)most
+{
+	const BOOL all = least <= 0 && most >= 1;
+	_depthMin = all ? 0 : least, _depthMax = all ? 0 : MAX(most, FLT_MIN);
+}
 - (void)setDepthClipMode:(MTLDepthClipMode)mode { _depthClamp = mode == MTLDepthClipModeClamp; }
 - (void)setBlendColorRed:(float)r green:(float)g blue:(float)b alpha:(float)a
 {
@@ -11034,6 +11235,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 		d.faceCull = (_cull == MTLCullModeFront ? 1 : _cull == MTLCullModeBack ? 2 : 0) | (_winding == MTLWindingClockwise ? 4 : 0);
 		d.lines = _lines, d.depthClamp = _depthClamp, d.depthUnorm16 = _depth.pixelFormat == MTLPixelFormatDepth16Unorm;
 		memcpy(d.depthBias, _depthBias, sizeof d.depthBias);
+		d.depthMin = _depthMin, d.depthMax = _depthMax;
 		d.scissor[0] = (uint32_t)_scissor.x, d.scissor[1] = (uint32_t)_scissor.y;
 		d.scissor[2] = (uint32_t)_scissor.width, d.scissor[3] = (uint32_t)_scissor.height;
 		memcpy(d.blendColour, _blendColour, sizeof d.blendColour);
@@ -11131,9 +11333,9 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 			d.depthLevels = z.tileLevels;
 			[_commandBuffer hold:z];
 		}
-		// Z on only when it tests or writes something (the PV host's rule): with Z on, compare always and no write, a 4x pass's stencil writes
+		// Z on only when it tests (the depth bounds too) or writes something (the PV host's rule): with Z on, compare always and no write, a 4x pass's stencil writes
 		// were lost in a pattern of 8x16-pixel tiles (mtlprobe nativestencil, 2026-11-20)
-		if (_depth && _depthState && (_depthState.compare != MTLCompareFunctionAlways || _depthState.write)) {
+		if (_depth && _depthState && (_depthState.compare != MTLCompareFunctionAlways || _depthState.write || _depthMax != 0)) {
 			d.depthGpu = _depth.depthGpu;
 			d.depthCompare = _depthState.compare;
 			d.depthWrite = _depthState.write;
@@ -11545,6 +11747,7 @@ static BOOL depthBlockTakes(RDNA4MTLTexture *z, RDNA4MTLTexture *s)
 	memcpy(later->_viewMaps, _viewMaps, sizeof _viewMaps);
 	later->_provokingLast = _provokingLast, later->_cull = _cull, later->_winding = _winding, later->_lines = _lines, later->_depthClamp = _depthClamp;
 	memcpy(later->_depthBias, _depthBias, sizeof _depthBias);
+	later->_depthMin = _depthMin, later->_depthMax = _depthMax;
 	memcpy(later->_blendColour, _blendColour, sizeof _blendColour);
 	later->_samplesAt = _samplesAt, later->_sampleAt = _sampleAt;
 	__unsafe_unretained RDNA4MTLCommandBuffer *cb = _commandBuffer;
@@ -18028,8 +18231,11 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 		const uint64_t bases[4] = { d->depthGpu, d->depthGpu, d->stencilGpu, d->stencilGpu };
 		for (int i = 0; i < 4; i++)
 			PUT((uint32_t)(bases[i] >> 8)), PUT((uint32_t)(bases[i] >> 40));
-		PUT(0xc0026900u), PUT(0x01c);   // DB_DEPTH_CONTROL: the stencil's part, Z_ENABLE, Z_WRITE_ENABLE, ZFUNC; DB_STENCIL_CONTROL
-		PUT((d->stencilGpu ? d->stencilDepthControl : 0) | (d->depthGpu ? 2u | (d->depthWrite ? 4u : 0u) | d->depthCompare << 4 : 0));
+		const BOOL bounded = d->depthGpu && d->depthMax != 0;
+		if (bounded)
+			PUT(0xc0026900u), PUT(0x014), PUT(floatBits(d->depthMin)), PUT(floatBits(d->depthMax));   // DB_DEPTH_BOUNDS_MIN, MAX
+		PUT(0xc0026900u), PUT(0x01c);   // DB_DEPTH_CONTROL: the stencil's part, Z_ENABLE, Z_WRITE_ENABLE, DEPTH_BOUNDS_ENABLE, ZFUNC; DB_STENCIL_CONTROL
+		PUT((d->stencilGpu ? d->stencilDepthControl : 0) | (bounded ? 8u : 0) | (d->depthGpu ? 2u | (d->depthWrite ? 4u : 0u) | d->depthCompare << 4 : 0));
 		PUT(d->stencilGpu ? d->stencilControl : 0);
 		if (d->stencilGpu)   // DB_STENCIL_REF, DB_STENCIL_OPVAL (1: the increments' step), DB_STENCIL_READ_MASK, DB_STENCIL_WRITE_MASK
 			PUT(0xc0046900u), PUT(0x022), PUT(d->stencilRef), PUT(0x101), PUT(d->stencilReadMask), PUT(d->stencilWriteMask);
@@ -18491,8 +18697,11 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 }
 
 - (BOOL)supportsRaytracing { return YES; }
-- (BOOL)supportsFunctionPointers { return YES; }   // (compute kernels: RDNA4MTLVisibleFunctionTable)
-- (BOOL)supportsFunctionPointersFromRender { return NO; }
+- (BOOL)supportsRaytracingFromRender { return YES; }
+- (BOOL)supportsPrimitiveMotionBlur { return NO; }
+- (BOOL)supportsPlacementSparse { return NO; }   // (_MTLDevice's own answer is an exception)
+- (BOOL)supportsFunctionPointers { return YES; }
+- (BOOL)supportsFunctionPointersFromRender { return YES; }
 - (BOOL)supportsBCTextureCompression { return YES; }   // BC1 to BC7, sampled by the card (bcFormat)
 - (BOOL)supportsTextureSwizzle { return YES; }   // (views with a swizzle: newTextureViewWithPixelFormat:...swizzle:)
 - (BOOL)supportsVertexAmplificationCount:(NSUInteger)count { return count <= kViews; }
@@ -18641,14 +18850,14 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 
 - (MTLAccelerationStructureSizes)accelerationStructureSizesWithDescriptor:(MTLAccelerationStructureDescriptor *)d
 {
-	if ([d isKindOfClass:[MTLInstanceAccelerationStructureDescriptor class]])   // 'RAS2': a header and 64 bytes an instance
-		return (MTLAccelerationStructureSizes){ .accelerationStructureSize = 16 + 64 * ((MTLInstanceAccelerationStructureDescriptor *)d).instanceCount,
+	if ([d isKindOfClass:[MTLInstanceAccelerationStructureDescriptor class]])   // 'RAS2'
+		return (MTLAccelerationStructureSizes){ .accelerationStructureSize = (NSUInteger)rtInstanceBytes(((MTLInstanceAccelerationStructureDescriptor *)d).instanceCount),
 		                                        .buildScratchBufferSize = 16 };
 	if (@available(macOS 14.0, *))
 		if ([d isKindOfClass:[MTLIndirectInstanceAccelerationStructureDescriptor class]])
-			return (MTLAccelerationStructureSizes){ .accelerationStructureSize = 16 + 64 * ((MTLIndirectInstanceAccelerationStructureDescriptor *)d).maxInstanceCount,
+			return (MTLAccelerationStructureSizes){ .accelerationStructureSize = (NSUInteger)rtInstanceBytes(((MTLIndirectInstanceAccelerationStructureDescriptor *)d).maxInstanceCount),
 			                                        .buildScratchBufferSize = 16 };
-	uint64_t primitives = 0, data = 0;
+	uint64_t primitives = 0, data = 0, geometries = 0;
 	if ([d isKindOfClass:[MTLPrimitiveAccelerationStructureDescriptor class]])
 		for (MTLAccelerationStructureGeometryDescriptor *g in ((MTLPrimitiveAccelerationStructureDescriptor *)d).geometryDescriptors) {
 			uint64_t count = 0;
@@ -18657,9 +18866,10 @@ static uint32_t binnerControl(uint32_t colourBytes, uint32_t depthBytes)
 			else if ([g isKindOfClass:[MTLAccelerationStructureBoundingBoxGeometryDescriptor class]])
 				count = ((MTLAccelerationStructureBoundingBoxGeometryDescriptor *)g).boundingBoxCount;
 			primitives += count;
+			geometries++;
 			data += count * rtDataStride(g);
 		}
-	return (MTLAccelerationStructureSizes){ .accelerationStructureSize = (NSUInteger)rtBytes(primitives, data), .buildScratchBufferSize = 16 };
+	return (MTLAccelerationStructureSizes){ .accelerationStructureSize = (NSUInteger)rtBytes(primitives, data, geometries), .buildScratchBufferSize = 16 };
 }
 
 // (a heap's pieces are whole pages: RDNA4MTLHeap)
