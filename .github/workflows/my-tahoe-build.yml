@@ -1,0 +1,91 @@
+name: My Tahoe Build (Local Tools)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-tahoe:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          clean: false
+
+      - name: Setup Local Tools Environment
+        run: |
+          TOOLS_DIR="/Users/yitzhakbronstein/Developer/tools"
+          export PATH="$TOOLS_DIR/bin:$TOOLS_DIR/llvm-build/bin:/Applications/CMake.app/Contents/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+          
+          for tool in ninja meson glslangValidator cmake; do
+            if ! command -v "$tool" >/dev/null 2>&1; then
+              echo "Error: $tool not found in PATH"
+              exit 1
+            fi
+          done
+
+          echo "$TOOLS_DIR/bin" >> "$GITHUB_PATH"
+          if [ -d "$TOOLS_DIR/llvm-build/bin" ]; then
+            echo "$TOOLS_DIR/llvm-build/bin" >> "$GITHUB_PATH"
+          fi
+
+          # Находим llvm-mc для проверки ISA шейдеров, если собран в Developer/tools
+          LLVM_MC_BIN=$(find "$TOOLS_DIR" -name "llvm-mc" -type f -perm +111 2>/dev/null | head -n 1)
+          if [ -n "$LLVM_MC_BIN" ]; then
+            echo "Found llvm-mc: $LLVM_MC_BIN"
+            echo "LLVM_MC=$LLVM_MC_BIN" >> "$GITHUB_ENV"
+          fi
+
+      - name: Submodules (MacKernelSDK, Lilu, Mesa)
+        run: |
+          git submodule sync
+          git submodule update --init --depth 1 lib/MacKernelSDK lib/Lilu lib/Mesa
+
+      - name: Fetch Linux & Firmware
+        run: |
+          tools/build/fetch-linux.sh
+          tools/build/fetch-firmware.sh
+
+      - name: Build Kext, Metal, Mesa, Package & Tools
+        run: |
+          TOOLS_DIR="/Users/yitzhakbronstein/Developer/tools"
+          export PATH="$TOOLS_DIR/bin:$TOOLS_DIR/llvm-build/bin:/Applications/CMake.app/Contents/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+          export DEVELOPER_DIR="$(xcode-select -p)"
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+
+          make PVGPU=1 all
+          make PVGPU=1 metal-helper
+          make PVGPU=1 mesa
+          make PVGPU=1 metal-driver
+          make PVGPU=1 package
+
+          OUT_DIR="$(make -s product-dir PVGPU=1)"
+          mkdir -p "$OUT_DIR/bin"
+
+          # Компиляция mtlprobe (как в оригинальном ci.yml)
+          clang -arch x86_64 -mmacosx-version-min=11.0 -fobjc-arc tools/metal/m1/mtlprobe.m \
+            -framework Foundation -framework Metal -framework IOSurface \
+            -framework AppKit -framework QuartzCore -framework IOKit \
+            -o "$OUT_DIR/bin/mtlprobe"
+
+          # Копирование mtlprobe и efi.sh в корень релизной папки для удобства
+          cp -f "$OUT_DIR/bin/mtlprobe" "$OUT_DIR/mtlprobe"
+          cp -f tools/package/efi.sh "$OUT_DIR/efi.sh"
+          chmod +x "$OUT_DIR/efi.sh"
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tahoe-RDNA4-Release
+          path: |
+            Build/AMDRadeonRDNA4-*-RELEASE/AMDRadeonRDNA4.kext
+            Build/AMDRadeonRDNA4-*-RELEASE/AMDRadeonRDNA4MTLDriver.bundle
+            Build/AMDRadeonRDNA4-*-RELEASE/bin
+            Build/AMDRadeonRDNA4-*-RELEASE/mtlprobe
+            Build/AMDRadeonRDNA4-*-RELEASE/efi.sh
+            Build/AMDRadeonRDNA4-*-RELEASE/*.pkg
+            Build/*.pkg
+          retention-days: 7
+
