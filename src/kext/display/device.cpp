@@ -4867,6 +4867,7 @@ bool RDNA4Device::coldStart(uint32_t &relight) {
 	if (ok)
 		breadcrumb("cold start: dcn401_init_hw");
 	ok = ok && runSteps(init, ninit, nullptr, 0, "dcninit: init", otgOff());
+	const bool initRan = ok;
 	// 3b. The table has the AUX to HPD wiring of the board it was recorded for. Linux's dcn10_aux_initialize takes each
 	// connector's own pin, so this board's from its VBIOS: an engine on another pin answers "HPD low" for good.
 	if (ok)
@@ -4883,6 +4884,27 @@ bool RDNA4Device::coldStart(uint32_t &relight) {
 		ddcPadMode(sinkAuxInst, false);
 		FBLOG("dcninit: AUX%u pads: DDC%u_MASK 0x%08x -> 0x%08x, AUX_CTRL_5 0x%08x -> 0x%08x", sinkAuxInst, sinkAuxInst + 1u,
 		      was, regReadDmu(2, mask), ctrl5, regReadDmu(2, kGpioAuxCtrl5));
+	}
+	// 4c. After a power loss the monitor may still be waking: its pin low (or its AUX silent) for some seconds. Lit then, the
+	// training fails and nothing programs the plane later (the retrain when the pin is back only does the link). Waited for, 8 s at most.
+	if (ok && coldBoot) {
+		uint32_t ms = 0, high = 0;
+		bool answers = false;
+		uint64_t start = 0, now = 0, ns = 0;
+		clock_get_uptime(&start);
+		while (ms < 8000 && !answers) {
+			high = bootSinkPresent() ? high + 1 : 0;
+			uint8_t rev = 0;
+			if (high >= 3 && dpcdRead(sinkAuxInst, 0x000, &rev, 1) && rev)
+				answers = true;
+			else
+				IOSleep(50);
+			clock_get_uptime(&now);
+			absolutetime_to_nanoseconds(now - start, &ns);
+			ms = static_cast<uint32_t>(ns / 1000000);
+		}
+		FBLOG("dcninit: the boot display %s after %u ms (HPD%u %s)", answers ? "answers" : "does NOT answer", ms, pipe.hpd,
+		      high ? "high" : "low");
 	}
 	// 5. Pipe 0 lit again, its link trained by the kext.
 	if (ok)
@@ -4982,6 +5004,8 @@ bool RDNA4Device::coldStart(uint32_t &relight) {
 	if (ok) {
 		keepArbiter();
 		applyPanelRotation();
+	} else if (initRan && coldBoot && coldGopArbKnown) {
+		keepArbiter();   // the other displays are lit after this and need it as much (flickering lines without it)
 	}
 	return ok;
 }
