@@ -3124,7 +3124,9 @@ void RDNA4Device::captureGopState() {
 // Roadmap item 5, stage 2: a word at the console's start written before sleep and read once woken (whether VRAM
 // kept its contents through the power loss), and from the wake on the card treated as after a cold reset: the
 // compute bring-up runs again (rdna4-pm=1) and its SMU step runs the cold start (coldStartHeads) in cold mode.
-IOReturn RDNA4Device::sleepWakeMessage(void *target, void *, UInt32 type, IOService *, void *, vm_size_t) {
+// A dark wake that goes back to sleep never sends kIOMessageSystemWillSleep: its priority clients only get the capability change
+// (CPU going away). Without a quiesce there the engines lose their power unprepared and the next wake has no bring-up.
+IOReturn RDNA4Device::sleepWakeMessage(void *target, void *, UInt32 type, IOService *, void *arg, vm_size_t argSize) {
 	auto *dev = static_cast<RDNA4Device *>(target);
 	auto vramWord = [dev](bool write, uint32_t value) -> uint32_t {
 		IODeviceMemory *bar0 = dev->pciDevice ? dev->pciDevice->getDeviceMemoryWithRegister(kIOPCIConfigBaseAddress0) : nullptr;
@@ -3139,7 +3141,17 @@ IOReturn RDNA4Device::sleepWakeMessage(void *target, void *, UInt32 type, IOServ
 			map->release();
 		return got;
 	};
-	if (type == kIOMessageSystemWillSleep) {
+	bool goingDown = type == kIOMessageSystemWillSleep;
+	if (type == kIOMessageSystemCapabilityChange && arg && argSize >= sizeof(IOPMSystemCapabilityChangeParameters)) {
+		const auto *change = static_cast<const IOPMSystemCapabilityChangeParameters *>(arg);
+		goingDown = (change->changeFlags & kIOPMSystemCapabilityWillChange) && (change->fromCapabilities & kIOPMSystemCapabilityCPU) &&
+		            !(change->toCapabilities & kIOPMSystemCapabilityCPU) && !dev->sleepPrepared;
+		if (goingDown)
+			FBLOG("cold: a dark wake goes back to sleep (capabilities 0x%x -> 0x%x): prepared as for a sleep", change->fromCapabilities,
+			      change->toCapabilities);
+	}
+	if (goingDown) {
+		dev->sleepPrepared = true;
 		dev->logPciState("before sleep");
 		dev->saveRebar();
 		dev->vramMark = vramWord(true, 0x5a5a1234) == 0x5a5a1234 ? 0x5a5a1234 : 0;
@@ -3152,6 +3164,7 @@ IOReturn RDNA4Device::sleepWakeMessage(void *target, void *, UInt32 type, IOServ
 		dev->coldBoot = dev->coldStartPending = true;
 		FBLOG("cold: waking: the card lost its power: the next cold start runs as after a reset");
 	} else if (type == kIOMessageSystemWillNotSleep) {   // a sleep called off after the engines were quiesced
+		dev->sleepPrepared = false;
 		FBLOG("cold: the sleep was called off: the runtime comes back");
 		if (dev->drivesRuntimePower())
 			dev->compute->powerDidWake();
@@ -3350,6 +3363,7 @@ void RDNA4Device::restoreRebar() {
 IOReturn RDNA4Device::pciPowerMessage(void *target, void *, UInt32 type, IOService *, void *, vm_size_t) {
 	auto *dev = static_cast<RDNA4Device *>(target);
 	if (type == kIOMessageDeviceHasPoweredOn) {
+		dev->sleepPrepared = false;
 		dev->restoreRebar();
 		dev->logPciState("pci powered on");
 		(void)dev->asicInit("pci powered on");
