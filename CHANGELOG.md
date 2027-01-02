@@ -304,6 +304,12 @@ otherwise). The newest version is on top. How versions and branches work is in `
   unplugged cable, 3, 7, 15 and 30 s after, now follow display sleep too, and light the display again where the link is gone. Tested with a
   kext that turns the transmitter off with the display, on an RX 9070 XT, macOS Tahoe 26.6.2: the link was back at 3840x2160, 60 Hz
   uncompressed and 144 Hz over DSC. Whether this was the reported case is not known.
+- **System sleep: a boot display that wakes slowly, and a dark wake that goes back to sleep.** The boot display was lit while its plug-detect pin
+  was still low after a wake: it stayed black, and the display beside it had flickering lines. The driver now waits for it, 8 s at most, and keeps the
+  display memory settings without it too. And macOS announces the sleep that ends a dark wake (a key press, say) differently: the card was
+  not prepared for it, and nothing came back at the next wake. On 0.6.0 with these changes and the display work from here, RX 9070 XT,
+  macOS Tahoe 26.7.5, two 2560x1440 monitors at 144 Hz: two sleeps, the monitor answered after 303 and 253 ms, both pictures clean. The dark
+  wake change has not run on a card.
 - **Fragment functions that write memory run for hidden pixels too** (#232, shaderforge), as Metal asks, also where hierarchical depth rejects
   them, unless they say `[[early_fragment_tests]]`. `test/early-fragment-probe.m`: 12 of 144 cases wrong before, 0 now.
 - **Hierarchical depth in passes with a stencil** (#233, shaderforge), for draws that do not test it: hidden pixels at about 2590 Gpixel/s

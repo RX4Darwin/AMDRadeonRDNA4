@@ -412,6 +412,7 @@ public:
 	bool coldStartHolds() const { return coldStartPending && !coldRestoring; }
 	void captureGopState();    // the GOP's scanout address, DCHUB timer and boot link, for a later cold start
 	uint32_t vramMark { 0 };   // what sleepWakeMessage wrote into VRAM before sleep (0: nothing)
+	bool sleepPrepared { false };   // prepared for a sleep and the card not powered on since (sleepWakeMessage)
 	uint32_t sleepRebar[6] {};   // the Resizable BAR controls before sleep (OpenCore's sizes: a power loss sets the defaults)
 	uint32_t sleepRebarCount { 0 };
 	uint64_t coldGopSurface { 0 };
