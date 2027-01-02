@@ -5,6 +5,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.6.0 (on `next`, no number yet)
 
+- **Three test programs match the driver again.** `large-buffer-probe`, `blit-failed-copy-probe` and `blit-view-probe` still expected limits the driver
+  no longer has, or tested a path their pictures no longer take. All pass on the RX 9070 XT.
 - **A page with many small pictures no longer stops the card** (issue 225: the desktop froze when a Safari tab with a file list was closed). Where one
   command buffer made the smaller sizes of more than about a dozen textures, the driver gave the first 16 KiB of its notes for the card back as soon as
   the work was submitted. Whatever the app allocated next was written over them, and the card read pictures as texture descriptions. On 0.6.0 that could

@@ -163,8 +163,9 @@ static void card(const char *name, bool inject)
 {
 	@autoreleasepool {
 		const MTLTextureUsage usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
-		id<MTLTexture> a = make(256, 1, MTLStorageModePrivate, usage), b = make(256, 1, MTLStorageModePrivate, usage),
-		               c = make(256, 1, MTLStorageModePrivate, usage);
+		// (under 64 KiB: in rows, which the card's DMA copies; a larger one is in tiles, copied by a kernel that the failure would not reach)
+		id<MTLTexture> a = make(64, 1, MTLStorageModePrivate, usage), b = make(64, 1, MTLStorageModePrivate, usage),
+		               c = make(64, 1, MTLStorageModePrivate, usage);
 		fill(a, 0, true), fill(b, 0, false), fill(c, 0, false);
 		id<MTLCommandBuffer> cb = [queue commandBuffer];
 		id<MTLBlitCommandEncoder> e = [cb blitCommandEncoder];

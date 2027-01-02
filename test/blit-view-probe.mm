@@ -13,10 +13,6 @@
 @protocol ProbeDevice <MTLDevice>
 - (instancetype)initNativeWithAcceleratorPort:(io_service_t)service;
 @end
-@protocol ProbeTexture <MTLTexture>
-- (BOOL)mipInVram:(NSUInteger)level;
-- (id<MTLBuffer>)memory;
-@end
 
 static id<MTLDevice> dev;
 static id<MTLCommandQueue> queue;
@@ -67,29 +63,23 @@ static NSError *blit(void (^encode)(id<MTLBlitCommandEncoder>))
 }
 
 // One image written (the pattern, or zeroes) through a buffer, or read back and its wrong bytes counted against the pattern of
-// (patternLevel, patternSlice), zeroes for a patternLevel of -1. A texture only the card reaches takes buffer copies of whole words only,
-// so its rows are asked for rounded up (into the padding after them).
+// (patternLevel, patternSlice), zeroes for a patternLevel of -1.
 static int image(id<MTLTexture> t, const Shape &s, NSUInteger level, NSUInteger slice, bool write, NSInteger patternLevel,
                  NSUInteger patternSlice)
 {
     const NSUInteger w = side(s.width, level), h = side(s.height, level), pitch = (w * s.bpp + 255) & ~(NSUInteger)255;
     id<MTLBuffer> b = [dev newBufferWithLength:pitch * h options:MTLResourceStorageModeShared];
     uint8_t *p = (uint8_t *)b.contents;
-    id<ProbeTexture> pt = (id<ProbeTexture>)t;
-    NSUInteger asked = w;
-    if (!pt.memory && ![pt mipInVram:0])
-        while (asked * s.bpp % 4)
-            asked++;
     if (write)
         for (NSUInteger y = 0; y < h; y++)
             for (NSUInteger x = 0; x < w * s.bpp; x++)
                 p[y * pitch + x] = patternLevel < 0 ? 0 : value(x / s.bpp, y, patternLevel, patternSlice, x % s.bpp);
     NSError *why = blit(^(id<MTLBlitCommandEncoder> e) {
         if (write)
-            [e copyFromBuffer:b sourceOffset:0 sourceBytesPerRow:pitch sourceBytesPerImage:pitch * h sourceSize:MTLSizeMake(asked, h, 1)
+            [e copyFromBuffer:b sourceOffset:0 sourceBytesPerRow:pitch sourceBytesPerImage:pitch * h sourceSize:MTLSizeMake(w, h, 1)
                     toTexture:t destinationSlice:slice destinationLevel:level destinationOrigin:MTLOriginMake(0, 0, 0)];
         else
-            [e copyFromTexture:t sourceSlice:slice sourceLevel:level sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(asked, h, 1)
+            [e copyFromTexture:t sourceSlice:slice sourceLevel:level sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(w, h, 1)
                       toBuffer:b destinationOffset:0 destinationBytesPerRow:pitch destinationBytesPerImage:pitch * h];
     });
     int wrong = why ? 1 : 0;
@@ -443,7 +433,7 @@ static void depths()
     both.format = MTLPixelFormatDepth32Float_Stencil8;
     samples.type = MTLTextureType2DMultisample;
     refused("whole Depth16Unorm into Depth32Float (refused)", d16, d32);
-    refused("whole multisampled depth (refused)", samples, samples);
+    noError("whole multisampled depth", samples, samples, true);
     for (int i = 0; i < 2; i++) {
         const bool whole = i == 0;
         noError(whole ? "whole depth into another size" : "range of depth into another size", d32, smaller, whole);
