@@ -76,6 +76,19 @@
 // The Samsung LS27DG702 (Odyssey G70D) full 256-byte EDID (base + CTA-861
 // extension) captured from the live system's IODisplayEDID (2026-07-11) —
 // fixture for the DTD/CTA parsers and the OTG timing computation.
+static const char kXiaomiEdidHex[] =
+	"00ffffffffffff0061a9b327000000000e230104b53c22783b0f91ae5243b026"
+	"0f505421080081c081408180b3009500a9c0010101014dd000a0f0703e803020"
+	"350055502100001a6fc200a0a0a055503020350055502100001a000000fc004d"
+	"69204d6f6e69746f720a2020000000fd0c30a07878a0010a2020202020200244"
+	"020336f14b10601f130412037576403f2309070783010000e200ffe305c000e6"
+	"0605018b73026f1a0000030b30a00060a0019305a000565e00a0a0a029503020"
+	"350055502100001a000000000000000000000000000000000000000000000000"
+	"0000000000000000000000000000000000000000000000000000000000000019"
+	"70207905002a002401ff0e6f089f01ff0e6f088f01ff099f059f01ff099f058f"
+	"007f0737049f007f0737048f0000000000000000000000000000000000000000"
+	"0000000000000000000000000000000000000000000000000000000000000000"
+	"000000000000000000000000000000000000000000000000000000000000a490";
 static const char kSamsungEdidHex[] =
 	"00ffffffffffff004c2d6fe0000000000e220104b53c22783b32b5ad5045a125"
 	"0e505421880081c0810081809500a9c0b300010101014dd000a0f0703e803020"
@@ -547,15 +560,54 @@ static int testModes() {
 		                  q144, f144, uhdFast, dmn);
 	}
 
+	// A Xiaomi 4K160 monitor's EDID (issue 247, its serial number zeroed): 4K at 100 and 120 Hz as VICs 117 and 118, at 144 and 160 Hz in a
+	// DisplayID 2.0 block of Type X timings, by CVT's formula. And each of the four fits its DSC decoder on four HBR3 lanes.
+	{
+		uint8_t xiaomi[384];
+		failures += check(hexToBytes(kXiaomiEdidHex, xiaomi, sizeof xiaomi), "Xiaomi fixture is malformed");
+		Edid::DetailedTiming x[Edid::MaxDisplayIdTimings];
+		const size_t xn = Edid::displayIdTimings(xiaomi + 256, x, Edid::MaxDisplayIdTimings);
+		failures += check(xn == 6 && timingIs(x[0], 1492250, 3840, 48, 32, 80, 2160, 3, 5, 164, true, false) &&
+		                  timingIs(x[1], 1332750, 3840, 48, 32, 80, 2160, 3, 5, 146, true, false) &&
+		                  timingIs(x[3], 604250, 2560, 48, 32, 80, 1440, 3, 5, 95, true, false) &&
+		                  timingIs(x[5], 452500, 1920, 168, 208, 376, 1080, 3, 5, 89, false, true),
+		                  "Xiaomi's Type X timings: %zu, the first %ux%u %u kHz, the last %u kHz h %u/%u/%u v %u (160 Hz: %u kHz)", xn, x[0].hActive, x[0].vActive,
+		                  x[0].pixelClockKHz, x[5].pixelClockKHz, x[5].hBlank, x[5].hSyncOffset, x[5].hSyncWidth, x[5].vBlank, x[4].pixelClockKHz);
+		xiaomi[256 + 7] = 35;   // not whole descriptors
+		failures += check(Edid::displayIdTimings(xiaomi + 256, x, 6) == 0, "a Type X block of 35 bytes was read");
+		xiaomi[256 + 7] = 36, xiaomi[256 + 6] = 0x10;   // longer descriptors
+		failures += check(Edid::displayIdTimings(xiaomi + 256, x, 6) == 0, "a Type X block of 7-byte descriptors was read as 6-byte ones");
+		xiaomi[256 + 6] = 0;
+		Mode xm[Modes::MaxModes];
+		const size_t xmn = Modes::build(xiaomi, sizeof xiaomi, Modes::Limits { 0, 0, 2800000 }, xm, Modes::MaxModes);
+		static constexpr uint8_t kXiaomiDsc[16] = {   // as its kext log describes the decoder
+			0x01, 0x21, 0x03, 0x7f, 0x3b, 0x07, 0x01, 0x00, 0x00, 0x0f, 0x06, 0x11, 0x08, 0x00, 0x00, 0x00
+		};
+		DpTrain::DscCaps caps {};
+		unsigned uhd = 0, fits = 0;
+		for (size_t i = 0; i < xmn && DpTrain::parseDscCaps(kXiaomiDsc, caps); i++) {
+			const Edid::DetailedTiming &m = xm[i].t;
+			if (m.hActive != 3840 || m.pixelClockKHz <= 720000)
+				continue;
+			uhd++;
+			const uint32_t dispclk = m.pixelClockKHz > 1350000 ? 800000 : 1400000;   // (the fastest over two pipes)
+			Dsc::Config cfg {};
+			Dsc::Pps pps {};
+			const Dsc::Timing d { m.hActive, m.vActive, m.hTotal(), m.vTotal(), m.pixelClockKHz, 10 };
+			fits += Dsc::choose(caps, d, Dsc::linkKbps(4, DpTrain::kHbr3, true), Dsc::Source { dispclk / 3, dispclk }, cfg) && Dsc::pps(cfg, d, pps);
+		}
+		failures += check(uhd == 4 && fits == 4, "Xiaomi's fast 4K modes: %u of 4 listed, %u fit DSC (%zu modes)", uhd, fits, xmn);
+	}
+
 	Mode sm[Modes::MaxModes];
 	size_t sn = Modes::build(samsung, sizeof(samsung), unlimited, sm, Modes::MaxModes);
 	printModes("unlimited", sm, sn);
 	failures += checkModeTable("Samsung", sm, sn, unlimited);
 	// VIC 97 (= the preferred 4K60) and VIC 63 (= CTA DTD 3) are deduplicated;
-	// VIC 95 (2160p30) falls below the 48 Hz range floor; VIC 118 is not in
-	// the CEA table.
+	// VIC 95 (2160p30) falls below the 48 Hz range floor.
 	static const ExpectedMode samsungExpect[] = {
 		{ 3840, 2160,  60, 533250, Modes::SourceDtd },
+		{ 3840, 2160, 120, 1188000, Modes::SourceVic },
 		{ 2560, 1440, 120, 497750, Modes::SourceCtaDtd },
 		{ 2560, 1440,  60, 241500, Modes::SourceCtaDtd },
 		{ 1920, 1080, 120, 297000, Modes::SourceCtaDtd },
@@ -583,7 +635,7 @@ static int testModes() {
 	size_t sln = Modes::build(samsung, sizeof(samsung), hdmi1080, sl, Modes::MaxModes);
 	printModes("limits 1920x1080 / 340 MHz", sl, sln);
 	failures += checkModeTable("Samsung/limited", sl, sln, hdmi1080);
-	failures += check(sln == sn - 3, "Samsung/limited: %zu modes, expected %zu", sln, sn - 3);
+	failures += check(sln == sn - 4, "Samsung/limited: %zu modes, expected %zu", sln, sn - 4);
 	for (size_t i = 0; i < sln; i++) {
 		failures += check(sl[i].t.hActive <= 1920 && sl[i].t.vActive <= 1080,
 		                  "Samsung/limited: %ux%u survived", sl[i].t.hActive, sl[i].t.vActive);

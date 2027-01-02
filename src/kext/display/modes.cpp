@@ -177,8 +177,8 @@ size_t build(const uint8_t *edid, size_t len, const Limits &lim, Mode *out, size
 	// ... and the DisplayID extensions' detailed timings.
 	for (size_t blk = 1; blk < blocks; blk++) {
 		const uint8_t *ext = edid + blk * Edid::BlockSize;
-		Edid::DetailedTiming dt[Edid::MaxCtaDtds];
-		const size_t nd = Edid::blockChecksumOk(ext) ? Edid::displayIdTimings(ext, dt, Edid::MaxCtaDtds) : 0;
+		Edid::DetailedTiming dt[Edid::MaxDisplayIdTimings];
+		const size_t nd = Edid::blockChecksumOk(ext) ? Edid::displayIdTimings(ext, dt, Edid::MaxDisplayIdTimings) : 0;
 		for (size_t i = 0; i < nd; i++)
 			b.add(dt[i], SourceDisplayId, false);
 	}

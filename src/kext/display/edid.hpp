@@ -205,7 +205,9 @@ bool takesY420(const uint8_t *edid, size_t len, uint8_t vic);
 // The detailed timings of a DisplayID extension block, as Linux reads them
 // (drm_mode_displayid_detailed): DisplayID 1.x Type I (data block 0x03, 10 kHz
 // clock units) and 2.x Type VII (0x22, 1 kHz), each field stored minus one.
+// And 2.x Type X (0x2a): size and refresh rate, the rest by VESA's CVT formula.
 // How many were put into `out` (up to `max`); 0 for any other block.
+constexpr size_t MaxDisplayIdTimings = 20;   // (121 - 3) / 6, rounded up: all that fit in a block
 size_t displayIdTimings(const uint8_t block[128], DetailedTiming *out, size_t max);
 
 } // namespace Edid

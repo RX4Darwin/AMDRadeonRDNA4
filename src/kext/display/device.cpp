@@ -734,8 +734,8 @@ void RDNA4Device::readMoreEdidBlocks(uint8_t inst, uint8_t blocks) {
 			break;
 		}
 		edidMoreLen += 128;
-		Edid::DetailedTiming t[8];
-		const size_t n = Edid::displayIdTimings(block, t, 8);
+		Edid::DetailedTiming t[Edid::MaxDisplayIdTimings];
+		const size_t n = Edid::displayIdTimings(block, t, Edid::MaxDisplayIdTimings);
 		FBLOG("edid: AUX%u: extension block %u (tag 0x%02x, checksum %s): %lu DisplayID timing(s)", inst, b, block[0],
 		      Edid::blockChecksumOk(block) ? "ok" : "BAD", static_cast<unsigned long>(n));
 		for (size_t i = 0; i < n; i++)

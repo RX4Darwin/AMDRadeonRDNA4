@@ -84,7 +84,7 @@ and `Info.plist` is the Lilu plugin's personality and libraries. File names are 
 |------|---------|
 | `device.{hpp,cpp}` | `RDNA4Device`: scanout adoption, BAR5 MMIO, VBIOS and IP discovery, lit pipe, AUX and DC_I2C engines and EDID (all extension blocks, E-DDC segments), DMUB ring, SMU, PSP and IH diagnostics, display power, mode table and mode switches, the cold start (`coldStart`) and the mode-1 reset of a real cold boot (`coldReset`, `rdna4-coldboot`). |
 | `ndrv.{hpp,cpp}` | Freestanding NDRV `csc` translator: mode list, video parameters, timings, current mode, connection, EDID blocks, DPMS, mode switch. Host-tested. |
-| `edid.{hpp,cpp}` | EDID parsers: base block (all descriptors, range limits, established and standard timings via a DMT table, physical size), CTA-861 extension (DTDs, VICs via a CEA-861 table, HDMI VSDB) and DisplayID detailed timings (Type I and VII). |
+| `edid.{hpp,cpp}` | EDID parsers: base block (all descriptors, range limits, established and standard timings via a DMT table, physical size), CTA-861 extension (DTDs, VICs via a CEA-861 table, HDMI VSDB) and DisplayID timings (Type I and VII, and Type X by the CVT formula). |
 | `modes.{hpp,cpp}` | EDID (with its DisplayID blocks) to a deduplicated, filtered, deterministically ordered display-mode table with stable IDs. |
 | `otgtiming.{hpp,cpp}` | EDID timing to DCN OTG register images, per amdgpu's `optc1_program_timing`. |
 | `pipe.{hpp,cpp}` | Lit-pipe discovery (OTG, DIG, link, OPP, HUBP, DP or HDMI) and OTG image to timing inversion. |

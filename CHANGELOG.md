@@ -10,6 +10,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
   the work was submitted. Whatever the app allocated next was written over them, and the card read pictures as texture descriptions. On 0.6.0 that could
   stop the card's graphics queue and with it the desktop; on `next` it left wrong smaller sizes. The memory now stays until the card is done.
   `test/staged-chunk-probe.m`: 75075 wrong pixels before on the RX 9070 XT, macOS Tahoe 26.6.2, none now.
+- **4K at 100 and 120 Hz, and the modes of newer monitors that give only a size and a rate** (issue 247: a 4K 160 Hz monitor offered 60 Hz at most).
+  The driver's table of TV modes ended at 4K 60 Hz, and it didn't read DisplayID 2.0's Type X timings, whose details come from VESA's CVT formula.
+  Faster than the link carries plainly, they still need a monitor with DSC on DisplayPort. Checked with that monitor's EDID and against libdisplay-info's
+  CVT over 13824 sizes and rates; not seen on such a monitor yet.
 - **Large canvases in Safari are drawn by the card.** The kext never told macOS how large a surface the card takes, so macOS went by its default of
   4096x4096, and WebKit drew any larger canvas on the CPU: a page with a canvas as large as a 4K window ran at 7 frames a second in Safari, and runs at 72
   now, which is WebKit's own limit there. macOS also learns that the card needs rows of a multiple of 128 bytes: about every second window width had to be copied

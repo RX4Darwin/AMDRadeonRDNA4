@@ -96,6 +96,8 @@ const FixedTiming kCea[] = {
 	{  95, 30, kPosH | kPosV, 297000, 3840,  176,  88, 296, 2160,  8, 10, 72 },
 	{  96, 50, kPosH | kPosV, 594000, 3840, 1056,  88, 296, 2160,  8, 10, 72 },
 	{  97, 60, kPosH | kPosV, 594000, 3840,  176,  88, 296, 2160,  8, 10, 72 },
+	{ 117, 100, kPosH | kPosV, 1188000, 3840, 1056, 88, 296, 2160,  8, 10, 72 },
+	{ 118, 120, kPosH | kPosV, 1188000, 3840,  176, 88, 296, 2160,  8, 10, 72 },
 };
 
 // Established timings I/II (+ the one defined bit of byte 37), in bit order
@@ -507,6 +509,59 @@ bool takesY420(const uint8_t *edid, size_t len, uint8_t vic) {
 	return false;
 }
 
+// VESA CVT, in whole numbers: the standard blanking (formula 0), reduced blanking (1) and its version 2 (2). `hz`: 1 to 256.
+static bool cvtTiming(uint32_t w, uint32_t h, uint32_t hz, uint8_t formula, DetailedTiming &out)
+{
+	if (formula > 2 || w < 64 || h < 64 || w > 16384 || h > 16384)
+		return false;
+	if (formula != 2)
+		w &= ~7u;   // (whole character cells)
+	uint32_t vSync = 10;
+	if (formula == 2)
+		vSync = 8;
+	else if (h * 4 == w * 3)
+		vSync = 4;
+	else if (h * 16 == w * 9)
+		vSync = 5;
+	else if (h * 16 == w * 10)
+		vSync = 6;
+	else if (h * 5 == w * 4 || h * 15 == w * 9)
+		vSync = 7;
+
+	uint32_t hBlank, hFront, hSync = 32, vBlank, vFront = 3;
+	uint64_t khz;
+	if (formula) {
+		// At least 460 us of vertical blanking
+		const uint32_t least = formula == 1 ? 3 + vSync + 7 : 1 + vSync + 6;
+		vBlank = static_cast<uint32_t>(static_cast<uint64_t>(460) * h * hz / (1000000 - 460 * hz)) + 1;
+		vBlank = vBlank < least ? least : vBlank;
+		vFront = formula == 1 ? 3 : vBlank - vSync - 6;
+		hBlank = formula == 1 ? 160 : 80;
+		hFront = formula == 1 ? 48 : 8;
+		const uint64_t hertz = static_cast<uint64_t>(w + hBlank) * (h + vBlank) * hz;
+		khz = formula == 1 ? hertz / 250000 * 250 : hertz / 1000;
+	} else {
+		// A line lasts n / d microseconds; sync and back porch 550 us at least; the blanking's share of a line is 30 % - 0.3 % a microsecond
+		const uint64_t n = 1000000 - 550 * hz, d = static_cast<uint64_t>(hz) * (h + 3);
+		const uint32_t sync = static_cast<uint32_t>(550 * d / n) + 1;
+		vBlank = 3 + (sync < vSync + 7 ? vSync + 7 : sync);
+		const bool least = 100 * d < 3 * n;   // (20 %)
+		const uint64_t part = least ? 1 : 300 * d - 3 * n, rest = least ? 4 : 700 * d + 3 * n;
+		hBlank = static_cast<uint32_t>(w * part / rest / 16) * 16;
+		hSync = (w + hBlank) / 100 * 8;
+		hFront = hBlank / 2 - hSync;
+		khz = (w + hBlank) * d * 4 / n * 250;
+	}
+	out = DetailedTiming {};
+	out.pixelClockKHz = static_cast<uint32_t>(khz);
+	out.hActive = static_cast<uint16_t>(w), out.hBlank = static_cast<uint16_t>(hBlank);
+	out.hSyncOffset = static_cast<uint16_t>(hFront), out.hSyncWidth = static_cast<uint16_t>(hSync);
+	out.vActive = static_cast<uint16_t>(h), out.vBlank = static_cast<uint16_t>(vBlank);
+	out.vSyncOffset = static_cast<uint16_t>(vFront), out.vSyncWidth = static_cast<uint16_t>(vSync);
+	out.hSyncPositive = formula != 0, out.vSyncPositive = formula == 0;
+	return true;
+}
+
 size_t displayIdTimings(const uint8_t block[128], DetailedTiming *out, size_t max)
 {
 	// Extension tag, then the section: version, payload bytes, product type, extension count; data blocks follow.
@@ -539,6 +594,13 @@ size_t displayIdTimings(const uint8_t block[128], DetailedTiming *out, size_t ma
 				t.vSyncPositive = d[17] >> 7;
 				t.vSyncWidth = static_cast<uint16_t>(u16(18) + 1);
 			}
+		}
+		// Type X: options, width and height and rate less one, 6 bytes (the revision's bits 4 to 6: more, which Linux does not read either).
+		// The options' bit 4 asks for the rate over 1.001: left at the whole one.
+		if (tag == 0x2a && !(block[at + 1] & 0x70) && !(len % 6)) {
+			for (size_t i = 0; i < len && n < max; i += 6, d += 6)
+				if (cvtTiming((d[1] | d[2] << 8) + 1u, (d[3] | d[4] << 8) + 1u, d[5] + 1u, d[0] & 7, out[n]))
+					n++;
 		}
 		at += 3 + len;
 	}
