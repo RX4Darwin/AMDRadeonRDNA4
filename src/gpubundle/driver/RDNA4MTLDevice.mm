@@ -2664,9 +2664,11 @@ static void heldEvict(NSArray<RDNA4Held *> *evicted, BOOL sync);
 // each frame cost WindowServer ~18 ms of the card a frame: vkQuake 4K 18 fps, 2026-12-03). Checked again every 50 ms and when the
 // surface's seed moves (the app may have stopped sharing it, or the CPU written the surface): then from the surface's memory again.
 @interface RDNA4Shared : NSObject
+@property (readonly) uint64_t bytes;
 - (uint64_t)gpu;   // the app's VRAM copy's first byte here, 0: none (read the surface's memory)
 @end
 static RDNA4Shared *sharedFor(IOSurfaceRef surface, RDNA4MTLDevice *device, uint64_t bytes);
+static NSUInteger sharedDropKept(void);
 
 // MTLTextureSwizzleChannels as RDNA4MTLTexture's _swizzle (pvdraw.hpp viewSel): red .. alpha a byte each, and kSwizzleSet
 static uint32_t packSwizzle(MTLTextureSwizzleChannels s) { return kSwizzleSet | s.red | s.green << 8 | s.blue << 16 | (uint32_t)s.alpha << 24; }
@@ -3277,6 +3279,10 @@ static void readCopyEvict(NSArray<RDNA4ReadCopy *> *evicted, BOOL sync);
 static BOOL dropKept(rdna4_t *gpu, BOOL syncEvict)
 {
 	NSUInteger n = cardCopiesDrop();
+
+	// Drain and evict shared app-drawable mappings before clearing gImportsKept so released RDNA4Shared
+	// mappings drop before we purge imported surfaces.
+	n += sharedDropKept();
 
 	@synchronized([RDNA4SharedShadow class]) {
 		n += gShadowsKept.count;
@@ -8870,6 +8876,8 @@ static void surfacesWritten(NSSet *surfaces)
 	os_unfair_lock _lock;
 }
 
+- (uint64_t)bytes { return _bytes; }
+
 - (instancetype)initWithDevice:(RDNA4MTLDevice *)device surface:(IOSurfaceRef)surface bytes:(uint64_t)bytes
 {
 	if (!(self = [super init]))
@@ -8911,8 +8919,9 @@ static void surfacesWritten(NSSet *surfaces)
 		return gpu;
 	}
 	_checkedUs = now;
-	if (_map.handle && (seed != _seed || rdna4_source_token(_device.gpu, _sid, seed) != _token))
+	if (_map.handle && rdna4_source_token(_device.gpu, _sid, seed) != _token)
 		[self drop];   // no longer the app's current copy: the surface's memory, or the copy it shares now
+	// (rdna4_source_token checks p.seed == seed: a moved seed is already a miss, no short-circuit needed)
 	if (!_map.handle) {
 		rdna4_buffer_t m = {};
 		uint64_t token = 0;
@@ -8934,18 +8943,109 @@ static void surfacesWritten(NSSet *surfaces)
 }
 @end
 
-// One a surface (weak: while a texture holds it).
+// Kept 5 s after the last texture asked for it (LRU bounded to 128 surfaces / 2 GiB): WindowServer makes temporary texture
+// wrappers of the same window surfaces every frame and releases them at 240 Hz; without a keep-alive its RDNA4Shared died
+// and deferred rdna4_free by 2 s each frame, piling up 24 MiB VA mappings until vmid 1's 16 GiB ran out (~14.6 GiB).
+static NSMutableDictionary<NSNumber *, NSArray *> *gSharedKept;   // (@synchronized RDNA4Shared) ID -> {shared, last use (s)}
+static uint64_t gSharedKeptBytes;                                 // (@synchronized RDNA4Shared) sum of s.bytes in gSharedKept
+
+static void sharedTrimLocked(CFAbsoluteTime now, NSNumber *keepKey, NSMutableArray<RDNA4Shared *> *evicted)
+{
+	if (!gSharedKept.count)
+		return;
+	const uint64_t maxBytes = 2048ull << 20;
+	const NSUInteger maxCount = 128;
+	const double ttl = 5.0;
+
+	for (NSNumber *k in gSharedKept.allKeys) {
+		if (keepKey && [k isEqualToNumber:keepKey])
+			continue;
+		NSArray *entry = gSharedKept[k];
+		if (now - [entry[1] doubleValue] > ttl) {
+			RDNA4Shared *oldS = entry[0];
+			gSharedKeptBytes = gSharedKeptBytes >= oldS.bytes ? gSharedKeptBytes - oldS.bytes : 0;
+			[evicted addObject:oldS];
+			[gSharedKept removeObjectForKey:k];
+		}
+	}
+
+	while (gSharedKept.count > maxCount || gSharedKeptBytes > maxBytes) {
+		NSNumber *oldestKey = nil;
+		double oldestTime = HUGE_VAL;
+		for (NSNumber *k in gSharedKept) {
+			if (keepKey && [k isEqualToNumber:keepKey])
+				continue;
+			const double t = [gSharedKept[k][1] doubleValue];
+			if (t < oldestTime) {
+				oldestTime = t;
+				oldestKey = k;
+			}
+		}
+		if (!oldestKey)
+			break;
+		RDNA4Shared *oldS = gSharedKept[oldestKey][0];
+		gSharedKeptBytes = gSharedKeptBytes >= oldS.bytes ? gSharedKeptBytes - oldS.bytes : 0;
+		[evicted addObject:oldS];
+		[gSharedKept removeObjectForKey:oldestKey];
+	}
+}
+
+static NSUInteger sharedDropKept(void)
+{
+	NSArray<RDNA4Shared *> *evicted;
+	@synchronized([RDNA4Shared class]) {
+		if (!gSharedKept.count)
+			return 0;
+		NSMutableArray<RDNA4Shared *> *all = [NSMutableArray array];
+		for (NSNumber *k in gSharedKept)
+			[all addObject:gSharedKept[k][0]];
+		[gSharedKept removeAllObjects];
+		gSharedKeptBytes = 0;
+		evicted = all;
+	}
+	// Drop outside the lock: dealloc calls [self drop] (a 2 s deferred rdna4_free).
+	const NSUInteger n = evicted.count;
+	evicted = nil;
+	return n;
+}
+
+// One a surface (weak: while a texture holds it; strong while in gSharedKept for 5 s).
 static RDNA4Shared *sharedFor(IOSurfaceRef surface, RDNA4MTLDevice *device, uint64_t bytes)
 {
 	static NSMapTable<NSNumber *, RDNA4Shared *> *alive;
+	static CFAbsoluteTime swept;
+	const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
 	NSNumber *key = @(IOSurfaceGetID(surface));
+	NSMutableArray<RDNA4Shared *> *evicted = [NSMutableArray array];
+	RDNA4Shared *s = nil;
 	@synchronized([RDNA4Shared class]) {
 		alive = alive ?: [NSMapTable strongToWeakObjectsMapTable];
-		RDNA4Shared *s = [alive objectForKey:key];
+		gSharedKept = gSharedKept ?: [NSMutableDictionary dictionary];
+		if (now - swept > 1) {
+			swept = now;
+			sharedTrimLocked(now, key, evicted);
+		}
+		s = [alive objectForKey:key];
+		if (s && s.bytes != bytes) {
+			if (NSArray *prev = gSharedKept[key]) {
+				gSharedKeptBytes = gSharedKeptBytes >= s.bytes ? gSharedKeptBytes - s.bytes : 0;
+				[evicted addObject:prev[0]];
+				[gSharedKept removeObjectForKey:key];
+			}
+			s = nil;
+		}
 		if (!s && (s = [[RDNA4Shared alloc] initWithDevice:device surface:surface bytes:bytes]))
 			[alive setObject:s forKey:key];
-		return s;
+		if (s) {
+			if (!gSharedKept[key])
+				gSharedKeptBytes += s.bytes;
+			gSharedKept[key] = @[ s, @(now) ];
+			sharedTrimLocked(now, key, evicted);
+		}
 	}
+	// Release evicted outside the lock: dealloc calls [self drop] (a 2 s deferred rdna4_free).
+	evicted = nil;
+	return s;
 }
 
 // The kext's answer to the info call (RDNA4_FLAG_HELD, RDNA4_FLAG_APPHELD, RDNA4_FLAG_NATIVEHELD), 0 until the device has asked and from a
