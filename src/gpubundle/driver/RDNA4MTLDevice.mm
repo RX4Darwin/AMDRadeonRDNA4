@@ -19873,7 +19873,12 @@ static const uint32_t kCodeSlab = 4u << 20, kCodeGrain = 256;   // the hardware'
 	const uint64_t t0 = drawUs();
 	// (a fence known to have passed is not asked for: the kext's call takes its lock, which every client's submits take: 44 us a slot
 	// on Mixxx's main thread, 693 ms in 5 s, 2026-11-30)
-	const BOOL passed = _slotFence[*slot] <= _fencePassed.load();
+	BOOL passed = _slotFence[*slot] <= _fencePassed.load();
+	if (!passed) {
+		// Only touch the BAR0 seqno page right before waiting: each read is a PCIe round-trip (~0.5 us).
+		[self refreshFencePassed];
+		passed = _slotFence[*slot] <= _fencePassed.load();
+	}
 	const kern_return_t kr = !passed ? rdna4_wait_gfx_fence(&_gpu, _slotFence[*slot], 2000, NULL) : KERN_SUCCESS;
 	statAdd(kStatSlotUs, drawUs() - t0);
 	if (kr)
@@ -21046,6 +21051,17 @@ static uint32_t putDispatch(uint32_t *ib, const uint32_t groups[3], uint64_t cou
 		;
 }
 
+// The client's read-only seqno page (L1-A): the last gfx fence the card has written is visible without a syscall or the kext's lock.
+// Ignore any value ahead of _submittedFence: during sleep/wake the BAR0 window can return 0xffffffff or stale memory, and
+// _fencePassed only rises.
+- (void)refreshFencePassed
+{
+	uint32_t hw = 0;
+	const uint64_t submitted = _submittedFence.load(std::memory_order_acquire);
+	if (submitted && rdna4_peek_gfx_fence(&_gpu, &hw) && hw <= submitted)
+		[self fencePassed:hw];
+}
+
 - (uint64_t)vramRetireFence
 {
 	uint64_t sub = _submittedFence.load(std::memory_order_acquire);
@@ -21069,15 +21085,24 @@ static uint32_t putDispatch(uint32_t *ib, const uint32_t groups[3], uint64_t cou
 
 - (BOOL)indexMemoryBusy:(uint64_t)at bytes:(uint64_t)bytes
 {
-	const uint64_t passed = _fencePassed.load();
+	uint64_t passed = _fencePassed.load();
+	bool sawInFlight = false;
 
 	for (uint32_t s = 0; s < kSlots; s++) {
 		if (_slotFence[s] && _slotFence[s] <= passed)   // (submitted and done; one not submitted yet has no fence)
 			continue;
 
 		for (int r = 0; r < 2; r++)
-			if (at < _slotUse[s][r][1] && _slotUse[s][r][0] < at + bytes)
-				return YES;
+			if (at < _slotUse[s][r][1] && _slotUse[s][r][0] < at + bytes) {
+				if (!sawInFlight) {
+					// Refresh once from the seqno page only when an overlapping slot appears in flight.
+					sawInFlight = true;
+					[self refreshFencePassed];
+					passed = _fencePassed.load();
+				}
+				if (!_slotFence[s] || _slotFence[s] > passed)
+					return YES;
+			}
 	}
 
 	return NO;
