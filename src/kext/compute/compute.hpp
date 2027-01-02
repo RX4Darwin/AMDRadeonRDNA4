@@ -1271,6 +1271,7 @@ private:
 		uint32_t ibSlots[kIbMruSlots] { kBufferSlots, kBufferSlots, kBufferSlots, kBufferSlots,
 		                                kBufferSlots, kBufferSlots, kBufferSlots, kBufferSlots };
 		uint32_t vaFirstFree { 0 };
+		uint32_t vaLastFree { 0 };
 		uint32_t bufferCount { 0 };
 		uint32_t programCount { 0 };
 		int32_t  pid { -1 };                // the process that opened it, for a hang's wave log
@@ -1299,7 +1300,10 @@ private:
 	RtClient       clients[kClientSlots] {};
 	uint32_t       activeClientHighWater { 0 };
 	static constexpr uint32_t kVaGranules = GpuVmTable::kDenseVaBytes >> 16;   // the dense tables' 4 GiB, 64 KiB each
-	static constexpr uint32_t kSparseVaGranules = (16ull << 30) >> 16;         // a sparse client's VA: 16 GiB from kVaStart
+	// Reserve 32 page-table slots for the PDB2/PDB1/PDB0 directory pages (18 for 16 GiB) so every VA vaTake hands out can be backed
+	// within PtPages::kMaxPages instead of running into "0: no free addresses, table pages 8192 of 8192" once 8192 leaf pages are used.
+	static constexpr uint32_t kSparseVaGranules = (PtPages::kMaxPages - 32u) * 32u;   // 8160 * 2 MiB = 15.9375 GiB (multiple of 64)
+	static_assert((kSparseVaGranules % 64) == 0, "kSparseVaGranules must be a multiple of 64");
 	uint64_t      *vaBits[kClientSlots] {};   // kSparseVaGranules bits each (32 KiB), made on first use
 	GpuHeap::Heap  heap;
 	uint8_t        heapMap[(128u << 20) / 4096] {};   // pool heap: 4 KiB granules

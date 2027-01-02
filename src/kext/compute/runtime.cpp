@@ -2657,6 +2657,7 @@ uint64_t *RDNA4Compute::vaBitsOf(RtClient &c)
 			bits[g / 64] |= 1ull << (g % 64);
 
 		c.vaFirstFree = static_cast<uint32_t>(below < kSparseVaGranules ? below : kSparseVaGranules);
+		c.vaLastFree = static_cast<uint32_t>(c.sp ? kSparseVaGranules : kVaGranules);
 		c.vaBitsReady = true;
 	}
 
@@ -2700,6 +2701,35 @@ uint64_t RDNA4Compute::vaTake(RtClient &c, uint64_t bytes)
 
 	if (!bits || !n || n > granules)
 		return 0;
+
+	// Sparse clients: small allocations (< 2 MiB) go top-down from vaLastFree, large ones (>= 2 MiB, 2 MiB-aligned) bottom-up from
+	// vaFirstFree. Together with the reserved directory slots in kSparseVaGranules this keeps freed 16-24 MiB window surfaces from
+	// fragmenting the 2 MiB-aligned space and keeps every address inside the page-table quota.
+	if (c.sp && size < (2ull << 20)) {
+		const uint64_t endAt = c.vaLastFree && c.vaLastFree <= granules ? c.vaLastFree : granules;
+		uint64_t run = 0;
+		for (uint64_t g = endAt; g > 0;) {
+			if (g >= 64 && g % 64 == 0 && bits[(g - 64) / 64] == ~0ull) {   // 64 taken granules
+				g -= 64;
+				run = 0;
+				continue;
+			}
+			g--;
+			if (bits[g / 64] >> (g % 64) & 1) {
+				run = 0;
+				continue;
+			}
+			if (++run == n) {
+				const uint64_t start = g;
+				for (uint64_t i = start; i < start + n; i++)
+					bits[i / 64] |= 1ull << (i % 64);
+				const uint64_t va = GpuVm::kVaStart + (start << 16);
+				c.nextVa = va + size > c.nextVa ? va + size : c.nextVa;
+				c.vaLastFree = static_cast<uint32_t>(start);
+				return va;
+			}
+		}
+	}
 
 	const uint64_t startAt = c.vaFirstFree < granules ? c.vaFirstFree : 0;
 	// 2 MiB or more: first a 2 MiB-aligned start (32 granules), so that with its VRAM aligned too (allocLocked) the page-table
@@ -2808,8 +2838,11 @@ void RDNA4Compute::vaGive(RtClient &c, uint64_t va, uint64_t bytes)
 		return;
 
 	const uint64_t first = (va - GpuVm::kVaStart) >> 16;
+	const uint64_t end = first + (size >> 16);
 	if (first < c.vaFirstFree)
 		c.vaFirstFree = static_cast<uint32_t>(first);
+	if (end > c.vaLastFree && end <= kSparseVaGranules)
+		c.vaLastFree = static_cast<uint32_t>(end);
 	for (uint64_t g = first; g < kSparseVaGranules && size; g++, size -= 0x10000)
 		bits[g / 64] &= ~(1ull << (g % 64));
 }
