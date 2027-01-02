@@ -3947,8 +3947,16 @@ bool PvScanout::cursorImage(uint32_t port, const uint32_t *argb, uint32_t width,
 	                    (lit.width != frameW || lit.height != frameH);
 
 	return pvOnCursorPipe(port, [&](RDNA4Device &dev) {
-		static uint32_t big[128 * 128];   // (under the device's cursor lock)
+		static uint32_t big[128 * 128], sizes[8];   // (under the device's cursor lock); each head's frame as the log last had it
 		uint32_t w, h;
+		const uint32_t size = scaled ? frameW << 16 | frameH : 0;
+		if (port < 8 && sizes[port] != size) {
+			sizes[port] = size;
+			dev.logNextCursors();
+			if (scaled)
+				FBLOG("cursor: port %u: frames of %ux%u on %ux%u, image %ux%u hot %u,%u scaled with them", port, frameW, frameH, lit.width,
+				      lit.height, width, height, hotX, hotY);
+		}
 		if (scaled) {
 			const uint32_t sx = static_cast<uint32_t>((static_cast<uint64_t>(lit.width) << 16) / frameW);
 			const uint32_t sy = static_cast<uint32_t>((static_cast<uint64_t>(lit.height) << 16) / frameH);

@@ -1658,7 +1658,7 @@ IOReturn RDNA4Device::loadCursorStage(uint32_t w, uint32_t h, uint32_t hotX, uin
 	cursorImageKey[idx] = key;
 	cursorImageArea[idx][0] = static_cast<uint16_t>(cursorWidth);
 	cursorImageArea[idx][1] = static_cast<uint16_t>(cursorHeight);
-	const bool logged = cursorImageLoads++ < 20;
+	const bool logged = cursorImageLoads++ < kCursorLogged;
 	// Data path check: the most opaque pixel must read back from VRAM. A
 	// fully transparent conversion (max alpha 0) or a mismatch explains an
 	// invisible sprite without any register being wrong.

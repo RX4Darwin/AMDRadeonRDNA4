@@ -5,6 +5,8 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.6.0 (on `next`, no number yet)
 
+- **The kext's log shows the mouse pointer after every change of the screen's size** (issue 201: a garbled pointer in scaled sizes, not reproduced here).
+  Only the first 20 pointer images of a boot were logged, all from before the change. Now the next three are, with the sizes they are scaled from and to.
 - **Three test programs match the driver again.** `large-buffer-probe`, `blit-failed-copy-probe` and `blit-view-probe` still expected limits the driver
   no longer has, or tested a path their pictures no longer take. All pass on the RX 9070 XT.
 - **A page with many small pictures no longer stops the card** (issue 225: the desktop froze when a Safari tab with a file list was closed). Where one

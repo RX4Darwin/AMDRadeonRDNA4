@@ -457,6 +457,7 @@ public:
 	IOReturn drawHardwareCursor(int32_t x, int32_t y, uint32_t visible);
 	// The paravirtual display's cursor (PvScanout::cursorImage): straight ARGB pixels, `pitch` pixels a row, at most 64x64.
 	IOReturn setCursorPixels(const uint32_t *argb, uint32_t w, uint32_t h, uint32_t pitch, uint32_t hotX, uint32_t hotY);
+	void logNextCursors() { cursorImageLoads = kCursorLogged - 3; }   // a new frame size: three images in the log again (issue 201)
 	void setCursorPipe(uint8_t p) { cursorPipe = p; }   // 0xff: the device's own again
 	uint32_t cursorHotX() const { return hwCursorHot[cursorIndex()][0]; }   // the hot spot of the pipe the cursor calls program
 	uint32_t cursorHotY() const { return hwCursorHot[cursorIndex()][1]; }
@@ -760,6 +761,7 @@ private:
 	uint32_t cursorWidth { 0 }, cursorHeight { 0 };
 	uint64_t cursorImageKey[Pipe::kMaxOtg] {};      // loadCursorStage: a hash of the image each pipe's sprite holds (0: unknown)
 	uint16_t cursorImageArea[Pipe::kMaxOtg][2] {};  // the width and height of the sprite that image covers
+	static constexpr uint32_t kCursorLogged = 20;
 	uint32_t cursorImageLoads { 0 };                // images loaded into a sprite (the first few logged)
 	uint32_t cursorCtlBase { 0 };                // HUBP CURSOR_CONTROL without the enable bit
 	// The pipe the cursor calls program: the device's own (0xff), or an extra head's for the paravirtual display on it
