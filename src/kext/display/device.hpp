@@ -90,7 +90,7 @@ public:
 		bool          linkLost { false };   // on for macOS, but its link failed (relinkSecondPipe, lightSecondPipe): the poll tries again
 		bool          moveOwed { false };  // secondPipeTo: the move to the connector in use has not completed
 		bool          uhd { false };       // its table lights it at 3840x2160 (Pipe2::isUhd)
-		bool          qhd { false };       // its table lights it at 2560x1440 over DisplayPort (Pipe2::isQhd, rdna4-qhd2)
+		const Edid::DetailedTiming *qhd { nullptr };   // the table's 2560x1440 start timing, kept across slot changes
 		bool          hdmi { false };      // its table is for an HDMI stream (on a DisplayPort connector: DP++)
 		bool          y420 { false };      // ... in YCbCr 4:2:0 (Pipe2::Config::y420)
 		bool          moveToPlan { false };   // the move owed goes to the table's own timing (adoptSinkKind)
@@ -241,7 +241,7 @@ public:
 	// the 1080p one, and its EDID read in four blocks. 1 = modes up to what the held DISPCLK covers, 2 = up to 720 MHz, 3 = up to
 	// what the sink's link carries (two pixels a cycle).
 	static uint32_t qhd2Level();
-	bool sinkTakesQhd(uint8_t hpd) const;
+	const Edid::DetailedTiming *sinkQhdTiming(uint8_t hpd) const;
 	// Bit (pin - 1), as in dpDualHpds: a sink that answered probeEDID only after retries. Its first link is trained again
 	// (lightSecondPipe). A bit for each: after a restart the boot display and the second one can both be late.
 	uint8_t lateSinkHpds { 0 };
@@ -280,6 +280,7 @@ public:
 	bool pstateAllowed { false }, pstateKnown { false };   // memoryPstateFollowDisplays: what DCHUBBUB's arbiter is set to
 	bool pipe2DpAllowed { false };
 	bool readSecondEdid(uint8_t hpd);
+	bool readLateEdid();   // after lightSecondPipe: true if xp().edid and .sink have more than before
 	// Display sleep and wake of the pipe lightSecondPipe lit, as amdgpu does
 	// DPMS off and on for an HDMI stream (Pipe2::Part): the sink loses the
 	// signal and sleeps; the timing generator and the plane keep running.

@@ -1,0 +1,8 @@
+# Lenovo Legion Y27qf-30 over DisplayPort: QHD detailed timings in the base, CTA and DisplayID blocks.
+# Same format as modes.txt. The CTA 60 Hz timing (244800 kHz, +h -v) lights the pipe in run.sh.
+# DisplayID: linuxhw/EDID Digital/Lenovo/LEN67A7/250F7248C476 (240 Hz, not overclocked).
+2560 48 32 80  1440 8 6 46  979200 1 0 0   # 2560x1440@240 (HBR3 x4)
+2560 48 32 80  1440 4 5 51  673200 1 0 0   # 2560x1440@165
+2560 8 32 120  1440 25 8 27  587520 1 1 0   # 2560x1440@144
+2560 48 32 80  1440 3 5 77  497760 1 0 0   # 2560x1440@120
+2560 48 32 80  1440 3 5 62  410720 1 1 0   # 2560x1440@100

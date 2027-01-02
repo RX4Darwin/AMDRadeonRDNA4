@@ -232,6 +232,14 @@ otherwise). The newest version is on top. How versions and branches work is in `
   Without the option: variable refresh's ignore-MSA bit is set again after a second display's link was trained for a larger mode, a
   DET share of 0 is never written, a deferred E-DDC segment is sent again, and sound follows the paravirtual port's mode switches. That
   ran on a Samsung 4K and a Lenovo 1080p at 144 Hz: sleep, display sleep, mode switches on both, a dropped pin and the game suite as before.
+- **A second 2560x1440 DisplayPort monitor with another 60 Hz timing** (`rdna4-qhd2`). The pipe is lit at 60 Hz, and only a monitor with the
+  AOC Q27G4ZR's timing (241.7 MHz) could be; others stayed at 1080p. There is a second set of tables for 244.8 MHz now, and the monitor's EDID
+  picks the one. A Lenovo Legion Y27qf-30 ran at 60, 144, 165 and 240 Hz and with variable refresh, next to a second monitor at 2560x1440 and
+  144 Hz. RX 9070 XT, macOS Tahoe 26.7.5, pipe 1 on HPD2; the other pipes and connector on the host only.
+- **The fast modes of a second DisplayPort monitor are there without replugging it** (`rdna4-qhd2`). At start-up the Y27qf-30 answered the read
+  of its third EDID block with the first one again, whose checksum is right, and reported DisplayPort 1.2. The driver took it, and 165 and 240 Hz,
+  and with them variable refresh, were missing. Such a block is refused now, and the EDID and the link's capabilities are read again
+  once the picture runs, before macOS sees the display.
 - **A second display whose link training fails at start-up comes back by itself.** With `rdna4-qhd2` a monitor that answers late at start-up
   is trained a second time; if that failed it stayed black until display sleep, and of two late monitors only one was remembered. It is
   tried again after about 1, 3 and 7 s now, each monitor for itself (PR 243). And with or without the option: a second display lit once the

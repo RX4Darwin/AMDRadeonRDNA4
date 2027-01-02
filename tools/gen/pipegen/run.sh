@@ -214,6 +214,9 @@ if [ $# -eq 0 ]; then
 		# 2560x1440@60 (241.7 MHz, CVT-RB), with its own timings above 60 Hz as mode rows (modes-q27g4zr.txt)
 		MODES_MORE=modes-q27g4zr.txt table pipe2_linux_p${p}_dp1_qhd.inc   dplink a 0 0  $p 0 0 1  2560 48 32 80  1440 3 5 33  241700 1 1 0
 		MODES_MORE=modes-q27g4zr.txt table pipe2_linux_p${p}_dp2_qhd.inc   dplink a 0 0  $p 1 1 2  2560 48 32 80  1440 3 5 33  241700 1 1 0
+		# Another QHD start (Lenovo Y27qf-30): 60 lines of vertical blanking and negative vsync.
+		MODES_MORE=modes-y27qf30.txt table pipe2_linux_p${p}_dp1_qhd_244800.inc  dplink a 0 0  $p 0 0 1  2560 48 32 80  1440 3 5 52  244800 1 0 0
+		MODES_MORE=modes-y27qf30.txt table pipe2_linux_p${p}_dp2_qhd_244800.inc  dplink a 0 0  $p 1 1 2  2560 48 32 80  1440 3 5 52  244800 1 0 0
 	done
 	# Pipe 0 itself on the first DisplayPort connector, at the timing the GOP lights the boot display with: what
 	# lights it again after the display hardware was started from nothing (src/kext/display/dcninit.cpp, rdna4-dcninit).

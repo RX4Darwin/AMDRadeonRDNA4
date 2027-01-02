@@ -3694,7 +3694,7 @@ void buildQhdEdid(uint8_t out[512]) {
 	d[5] = 1440 & 0xff; d[6] = t.vBlank & 0xff; d[7] = static_cast<uint8_t>((1440 >> 8) << 4 | t.vBlank >> 8);
 	d[8] = t.hFront; d[9] = t.hSync; d[10] = static_cast<uint8_t>(t.vFront << 4 | t.vSync);
 	d[11] = 0; d[12] = 597 & 0xff; d[13] = 336 & 0xff; d[14] = static_cast<uint8_t>((597 >> 8) << 4 | 336 >> 8);
-	d[17] = 0x1a;   // digital separate sync, +hsync, -vsync
+	d[17] = 0x1e;   // the 241700 kHz plan is +hsync, +vsync
 	// range limits: 48-240 Hz, 30-300 kHz, 1000 MHz
 	uint8_t *r = out + 72;
 	r[3] = 0xfd; r[5] = 48; r[6] = 240; r[7] = 30; r[8] = 255; r[9] = 100;
@@ -3756,20 +3756,137 @@ static int testQhdSecond() {
 			top = m[i].t.pixelClockKHz;
 	failures += check(top == 592370, "qhd2: the 650 MHz cap leaves 144 Hz as the fastest (%u kHz)", top);
 
-	// Every timing of the monitor is a known mode of each QHD table (modeRow: pixel clock and totals).
+	// The Y27qf-30 prefers 144 Hz; its 60 Hz start is the last QHD DTD in the CTA block.
+	// Keep just the timings in a synthetic EDID. No product ID is needed to choose the plan.
+	uint8_t other[384] {};
+	memcpy(other, edid, 54);
+	other[126] = 2;
+	if (!hexToBytes("80e500a0a0a03c500820980455502100001e", other + 54, 18) ||
+	    !hexToBytes("02030400"
+	                "70c200a0a0a055503020350055502100001a"    // 120 Hz
+	                "70a000a0a0a046503020350055502100001f"    // 100 Hz
+	                "a05f00a0a0a03c503020350055502100001a", other + 128, 58))
+		return failures + 1;
+	fixChecksum(other);
+	fixChecksum(other + 128);
+	Modes::Mode list[Modes::MaxModes] {};
+	// The fast modes must come from DisplayID, never from the plan alone.
+	constexpr QhdTiming fast[] = {
+		{ 979200, 160, 48, 32, 60, 8, 6, 240 }, { 673200, 160, 48, 32, 60, 4, 5, 165 },
+	};
+	putDisplayIdBlock(other + 256, fast, 2);
+
+	// The Y27qf-30 at start-up: block 0 in place of block 2. The copy's checksum is right, yet it is no extension.
+	uint8_t late[512] {};
+	memcpy(late, other, sizeof(other));
+	failures += check(Edid::extensionBlockOk(late, 1) && Edid::extensionBlockOk(late, 2) && !Edid::extensionBlockOk(late, 0),
+	                  "qhd2: the CTA and DisplayID blocks are extensions, the base block is not");
+	memcpy(late + 256, late, 128);
+	failures += check(Edid::blockChecksumOk(late + 256) && !Edid::extensionBlockOk(late, 2), "qhd2: block 0 sent for block 2");
+	memcpy(late + 256, late + 128, 128);
+	failures += check(Edid::blockChecksumOk(late + 256) && !Edid::extensionBlockOk(late, 2), "qhd2: block 1 sent for block 2");
+	memcpy(late + 256, other + 256, 128);
+	memcpy(late + 384, late + 256, 128);
+	failures += check(!Edid::extensionBlockOk(late, 3), "qhd2: block 2 sent for block 3");
+	late[256 + 60] ^= 1;
+	failures += check(!Edid::extensionBlockOk(late, 2), "qhd2: an extension with a wrong checksum");
+	memset(late + 256, 0, 128);
+	failures += check(Edid::blockChecksumOk(late + 256) && !Edid::extensionBlockOk(late, 2), "qhd2: a block of zeros");
+
+	// Read again with the stream running (readLateEdid): the known blocks must be the same, new ones count as far as they are good.
+	uint8_t again[512] {}, four[512] {};
+	memcpy(four, other, sizeof(other));
+	four[126] = 3;
+	fixChecksum(four);
+	memcpy(four + 384, four + 256, 128);
+	four[384 + 127] ^= 0xff;   // a bad block 3
+	auto readAgain = [&](const uint8_t *known, size_t had, const uint8_t *b0, const uint8_t *b1, const uint8_t *b2,
+	                     const uint8_t *b3) -> size_t {
+		const uint8_t *sends[4] = { b0, b1, b2, b3 };   // nullptr: no reply
+		auto read = [](void *ctx, size_t b, uint8_t *block) {
+			const uint8_t *from = static_cast<const uint8_t **>(ctx)[b];
+			if (from)
+				memcpy(block, from, 128);
+			return from != nullptr;
+		};
+		memset(again, 0, sizeof(again));
+		return Edid::readAgain(known, had, again, read, sends);
+	};
+	const uint8_t *o = other, *f = four;
+	failures += check(readAgain(o, 2, o, o + 128, o + 256, nullptr) == 3 && !memcmp(again, other, sizeof(other)) &&
+	                  readAgain(o, 1, o, o + 128, o + 256, nullptr) == 3, "qhd2: all blocks the second time");
+	failures += check(readAgain(o, 2, o, o + 128, o, nullptr) == 2 && readAgain(o, 2, o, o + 128, nullptr, nullptr) == 2,
+	                  "qhd2: block 2 still block 0, or no reply");
+	failures += check(readAgain(o, 2, nullptr, nullptr, nullptr, nullptr) == 0 && readAgain(o, 2, o, o + 256, o + 256, nullptr) == 0 &&
+	                  readAgain(o, 2, f, o + 128, o + 256, nullptr) == 0, "qhd2: silent, or another monitor");
+	failures += check(readAgain(f, 2, f, f + 128, f + 256, f + 384) == 3, "qhd2: a good block 2 before a bad block 3");
+	memset(again, 0, sizeof(again));
+	const size_t none = Edid::blocksAnnounced(again);
+	again[126] = 255;
+	failures += check(none == 1 && Edid::blocksAnnounced(other) == 3 && Edid::blocksAnnounced(again) == 4, "qhd2: blocks announced");
+
+	auto build = [&](size_t len, uint32_t cap) {
+		return Modes::build(other, len, Modes::Limits { 2560, 1440, cap }, list, Modes::MaxModes);
+	};
+	failures += check(build(256, 0) == 4 && list[0].native && list[0].t.pixelClockKHz == 587520,
+	                  "qhd2: 144 Hz preferred, 3 CTA modes without DisplayID");
+	failures += check(build(sizeof(other), 624000) == 4 && build(sizeof(other), 720000) == 5 &&
+	                  list[1].t.pixelClockKHz == 673200, "qhd2: 165 Hz needs level 2, 240 Hz exceeds HBR2");
+	const size_t count = build(sizeof(other), 1080000);
+	failures += check(count == 6 && list[1].t.pixelClockKHz == 979200 && list[2].t.pixelClockKHz == 673200,
+	                  "qhd2: HBR3 and level 3 admit both DisplayID timings");
+	for (uint8_t pipe = 1; pipe <= 3; pipe++) {
+		for (uint8_t hpd = 1; hpd <= 2; hpd++) {
+			const auto *start = Pipe2::qhdTimingFor(hpd, pipe, list, count);
+			failures += check(start && start->pixelClockKHz == 244800 && Pipe2::use(hpd, false, pipe, false, false, start) &&
+			                  Edid::sameTiming(Pipe2::config().timing, *start) && !Pipe2::use(hpd, true, pipe, false, false, start),
+			                  "qhd2: 244800 kHz startup on HPD%u pipe %u, DisplayPort only", hpd, pipe);
+			const Pipe2::Config saved = Pipe2::config();
+			size_t rows = 0;
+			const auto *known = Pipe2::knownModes(rows);
+			for (size_t j = 0; j < count; j++) {
+				bool exact = false;
+				for (size_t k = 0; k < rows; k++)
+					exact |= Edid::sameTiming(known[k], list[j].t);
+				failures += check(exact, "qhd2: HPD%u pipe %u: no exact row for %u kHz", hpd, pipe, list[j].t.pixelClockKHz);
+			}
+			const auto *aoc = Pipe2::qhdTimingFor(hpd, pipe, m, n);
+			// If both starts are present, retain the original table even if its timing comes last.
+			if (start && aoc) {
+				Modes::Mode both[2] {};
+				both[0].t = *start;
+				both[1].t = *aoc;
+				failures += check(Pipe2::qhdTimingFor(hpd, pipe, both, 2) == aoc,
+				                  "qhd2: keep the original start on HPD%u pipe %u", hpd, pipe);
+			}
+			failures += check(aoc && aoc->pixelClockKHz == 241700 && Pipe2::use(hpd, false, pipe, false, false, aoc) &&
+			                  Edid::sameTiming(Pipe2::config().timing, *aoc) && Pipe2::use(saved) &&
+			                  Edid::sameTiming(Pipe2::config().timing, saved.timing), "qhd2: restore HPD%u pipe %u", hpd, pipe);
+		}
+	}
+	Modes::Mode miss {};
+	miss.t = { 244800, 2560, 160, 48, 32, 1440, 60, 3, 5, true, true, false };   // opposite vsync
+	failures += check(!Pipe2::qhdTimingFor(2, 1, &miss, 1) && !Pipe2::qhdTimingFor(2, 1, list, 1) &&
+	                  !Pipe2::use(2, false, 1, false, false, &miss.t) && !Pipe2::qhdTimingFor(3, 1, list, count) &&
+	                  !Pipe2::qhdTimingFor(1, 0, list, count) && Pipe2::use(2) && !Pipe2::isQhd(Pipe2::config()),
+	                  "qhd2: no exact start, no QHD table");
+
+	// Every fast timing of the Q27G4ZR is a known mode of its tables (modeRow: pixel clock and totals).
 	for (size_t i = 0; i < Pipe2::configCount(); i++) {
 		const Pipe2::Config &c = Pipe2::configAt(i);
 
 		if (!Pipe2::isQhd(c))
 			continue;
 		failures += check(c.dp && !c.y420 && !Pipe2::isUhd(c) && Pipe2::hasQhdTable(c.hpd, c.pipe) && c.pipe >= 1 &&
-		                  Pipe2::use(c.hpd, false, c.pipe, false, false, true) && Pipe2::isQhd(Pipe2::config()) &&
+		                  Pipe2::use(c) && Pipe2::isQhd(Pipe2::config()) &&
 		                  Pipe2::config().pipe == c.pipe && Pipe2::use(c.hpd, false, c.pipe) && !Pipe2::isQhd(Pipe2::config()),
 		                  "qhd2: table of HPD%u pipe %u is picked only with qhd", c.hpd, c.pipe);
-		Pipe2::use(c.hpd, false, c.pipe, false, false, true);
+		Pipe2::use(c);
 		// two QHD pipes side by side must fit the DET (detShare: the plan's segments, else what is left down to 6)
 		failures += check(c.detSegments * 2 <= Pipe2::kDetSegmentsTotal, "qhd2: HPD%u pipe %u: DET %u segments, two do not fit in %u",
 		                  c.hpd, c.pipe, c.detSegments, Pipe2::kDetSegmentsTotal);
+		if (c.timing.pixelClockKHz != kQhd60.khz)
+			continue;
 		for (const QhdTiming &t : kQhdBlock2) {
 			Edid::DetailedTiming dt {};
 			dt.pixelClockKHz = t.khz; dt.hActive = 2560; dt.hBlank = t.hBlank; dt.hSyncOffset = t.hFront; dt.hSyncWidth = t.hSync;
@@ -3789,7 +3906,7 @@ static int testQhdSecond() {
 static int testPipe2() {
 	int failures = 0;
 	const uint8_t first = Pipe2::config().hpd;
-	failures += check(Pipe2::configCount() == 49 && !Pipe2::use(5) && !Pipe2::use(3, false, 4) &&
+	failures += check(Pipe2::configCount() == 55 && !Pipe2::use(5) && !Pipe2::use(3, false, 4) &&
 	                  Pipe2::config().hpd == first,
 	                  "pipe2: %zu tables, the one in use is for HPD%u", Pipe2::configCount(), Pipe2::config().hpd);
 	// A DisplayPort connector has its DisplayPort table and an HDMI one (a passive DP++ adapter); an HDMI
@@ -3839,9 +3956,9 @@ static int testPipe2() {
 
 	for (size_t i = 0; i < Pipe2::configCount(); i++) {
 		const Pipe2::Config &c = Pipe2::configAt(i);
-		failures += check(Pipe2::use(c.hpd, !c.dp, c.pipe, Pipe2::isUhd(c), c.y420, Pipe2::isQhd(c)) && Pipe2::config().hpd == c.hpd &&
+		failures += check(Pipe2::use(c) && Pipe2::config().hpd == c.hpd &&
 		                  Pipe2::config().dp == c.dp && Pipe2::config().pipe == c.pipe &&
-		                  Pipe2::config().timing.pixelClockKHz == c.timing.pixelClockKHz,
+		                  Edid::sameTiming(Pipe2::config().timing, c.timing),
 		                  "pipe2: no %s table for HPD%u on pipe %u", c.dp ? "DisplayPort" : "HDMI", c.hpd, c.pipe);
 		failures += testPipe2Table();
 	}

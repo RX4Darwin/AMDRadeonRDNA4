@@ -906,6 +906,23 @@ void fillHead(Head2 *h, RDNA4Device &dev) {
 	if (lights && !dev.coldBoot) {
 		head2BlankSurface(h);
 		dev.lightSecondPipe(head2Level, h->surface.physBase);
+		// More of the EDID than at start-up: its modes, before macOS asks for them. If those have another timing in place of the
+		// lit one, the old list stays (the sink's newer capabilities too: no lower rate, no fewer lanes).
+		const size_t had = h->edidLen;
+		if (dev.readLateEdid()) {
+			h->edidLen = min(static_cast<size_t>(dev.xp().edidLen), sizeof(h->edid));
+			memcpy(h->edid, dev.xp().edid, h->edidLen);
+			mode = head2BuildTable(h, dev, n);
+			if (!mode) {
+				HLOG(h, "the whole EDID has no mode for the lit timing: %lu block(s) of it served", static_cast<unsigned long>(had / 128));
+				h->edidLen = dev.xp().edidLen = had;
+				mode = head2BuildTable(h, dev, n);
+			}
+			if (!mode) {
+				HLOG(h, "nothing to serve: no mode for the lit timing");
+				return;
+			}
+		}
 	}
 	head2Init(h, dev, mode, n);
 	h->connected = !offline;
