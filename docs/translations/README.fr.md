@@ -664,7 +664,8 @@ Les programmes sont `test/metal-bench.m`, `test/ray-bench.m` et `test/mlx-matmul
   de tout cela.
 - OpenGL sur la carte nécessite le moteur de rendu de Tahoe 26.6.2 ; sur les autres versions de Tahoe, OpenGL tourne en logiciel.
 - Une image déjà en cours ne peut pas être interrompue : la carte ne passe du travail graphique d'une application à celui d'une autre qu'entre
-  deux tâches, si bien qu'un jeu lourd peut rendre le bureau saccadé. Un draw qui se bloque exige un redémarrage.
+  deux tâches, si bien qu'un jeu lourd peut rendre le bureau saccadé. Un draw qui ne finit jamais
+  occupe la carte environ deux secondes, puis il est arrêté et son application en est informée.
 - Les fenêtres de Chromium et d'Electron affichent parfois des blocs de 64 pixels d'une image plus ancienne (issue #114).
 - La vidéo dans les navigateurs peut perdre des images, constaté avec un seul écran (issue #112) ; `rdna4-headvbl=1` a aidé la personne
   qui l'a signalé.

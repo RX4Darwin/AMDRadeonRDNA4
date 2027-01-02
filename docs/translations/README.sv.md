@@ -663,7 +663,8 @@ Programmen är `test/metal-bench.m`, `test/ray-bench.m` och `test/mlx-matmul.cpp
   dessa.
 - OpenGL på kortet kräver renderaren i Tahoe 26.6.2; på andra Tahoe-versioner körs OpenGL i mjukvara.
 - En bildruta som redan körs kan inte avbrytas: kortet växlar mellan apparnas grafikarbete bara mellan jobb, så ett tungt
-  spel kan få skrivbordet att hacka. Ett ritanrop som hänger sig kräver en omstart.
+  spel kan få skrivbordet att hacka. Ett ritanrop som aldrig blir klart upptar kortet i ungefär två
+  sekunder; sedan avslutas det och appen får veta det.
 - Chromium- och Electron-fönster visar ibland block på 64 pixlar från en äldre bild (issue #114).
 - Video i webbläsare kan tappa bildrutor, sett med en enda skärm (issue #112); `rdna4-headvbl=1` hjälpte den som rapporterade
   det.

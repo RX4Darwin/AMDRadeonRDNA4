@@ -657,7 +657,8 @@ Os programas são `test/metal-bench.m`, `test/ray-bench.m` e `test/mlx-matmul.cp
   buffers, e há no máximo 16 texturas por estágio, por isso o WebGL do Chrome não roda. O driver nativo (o padrão) tem tudo isso.
 - O OpenGL na placa precisa do renderizador do Tahoe 26.6.2; em outras versões do Tahoe, o OpenGL roda em software.
 - Um quadro que já está rodando não pode ser interrompido: a placa só passa do trabalho gráfico de um app para o de outro entre
-  um job e o seguinte, então um jogo pesado pode fazer a área de trabalho engasgar. Um desenho que trava exige uma reinicialização.
+  um job e o seguinte, então um jogo pesado pode fazer a área de trabalho engasgar. Um desenho que nunca
+  termina ocupa a placa por cerca de dois segundos; depois é encerrado e o app é avisado.
 - Janelas do Chromium e do Electron às vezes mostram blocos de 64 pixels de uma imagem mais antiga (issue #114).
 - O vídeo em navegadores pode perder quadros, visto com uma única tela (issue #112); `rdna4-headvbl=1` ajudou quem relatou o problema.
 - Um stream VP9 ou AV1 que muda de tamanho entre quadros-chave (escalonamento de referência) não é decodificado, nem a super-resolução

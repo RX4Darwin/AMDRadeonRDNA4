@@ -654,7 +654,8 @@ The programs are `test/metal-bench.m`, `test/ray-bench.m` and `test/mlx-matmul.c
   (the default) has all of these.
 - OpenGL on the card needs Tahoe 26.6.2's renderer; on other Tahoe versions OpenGL runs in software.
 - A frame that is already running cannot be interrupted: the card switches between apps' graphics work only between
-  jobs, so a heavy game can make the desktop stutter. A draw that hangs needs a restart.
+  jobs, so a heavy game can make the desktop stutter. A draw that never ends
+  holds the card for about two seconds, then it is ended and its app is told.
 - Chromium and Electron windows sometimes show 64-pixel blocks of an older picture (issue #114).
 - Video in browsers can drop frames, seen with a single display (issue #112); `rdna4-headvbl=1` helped its reporter.
 - A VP9 or AV1 stream that changes size between key frames (reference scaling) is not decoded, nor is AV1

@@ -656,7 +656,8 @@ Programmerne er `test/metal-bench.m`, `test/ray-bench.m` og `test/mlx-matmul.cpp
   disse.
 - OpenGL på kortet kræver rendereren fra Tahoe 26.6.2; på andre Tahoe-versioner kører OpenGL i software.
 - En frame, der allerede kører, kan ikke afbrydes: kortet skifter kun fra én apps grafikarbejde til en
-  andens mellem to jobs, så et tungt spil kan få skrivebordet til at hakke. Et draw, der hænger, kræver en genstart.
+  andens mellem to jobs, så et tungt spil kan få skrivebordet til at hakke. Et draw, der aldrig
+  bliver færdigt, optager kortet i cirka to sekunder; så afsluttes det, og dets app får besked.
 - Chromium- og Electron-vinduer viser nogle gange blokke på 64 pixels af et ældre billede (issue #114).
 - Video i browsere kan tabe frames, set med en enkelt skærm (issue #112); `rdna4-headvbl=1` hjalp den, der rapporterede det.
 - En VP9- eller AV1-stream, der skifter størrelse mellem keyframes (reference scaling), afkodes ikke, og det gør AV1

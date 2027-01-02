@@ -675,8 +675,8 @@ Programy to `test/metal-bench.m`, `test/ray-bench.m` i `test/mlx-matmul.cpp`.
   wszystko.
 - OpenGL na karcie wymaga renderera z Tahoe 26.6.2; w innych wersjach Tahoe OpenGL działa programowo.
 - Klatki, która już się wykonuje, nie można przerwać: karta przełącza się między pracą graficzną aplikacji tylko pomiędzy
-  zadaniami, więc przy wymagającej grze pulpit może się zacinać. Rysowanie, które się zawiesi, wymaga ponownego
-  uruchomienia komputera.
+  zadaniami, więc przy wymagającej grze pulpit może się zacinać. Rysowanie, które nigdy się nie kończy,
+  zajmuje kartę przez około dwie sekundy, po czym jest przerywane, a jego aplikacja dostaje o tym informację.
 - W oknach Chromium i Electrona czasami widać 64-pikselowe bloki starszego obrazu (zgłoszenie #114).
 - Wideo w przeglądarkach może gubić klatki, co zaobserwowano przy jednym wyświetlaczu (zgłoszenie #112); zgłaszającemu
   pomogło `rdna4-headvbl=1`.

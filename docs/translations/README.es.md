@@ -662,7 +662,8 @@ Los programas son `test/metal-bench.m`, `test/ray-bench.m` y `test/mlx-matmul.cp
   nativo (el predeterminado) tiene todo esto.
 - OpenGL en la tarjeta necesita el renderizador de Tahoe 26.6.2; en otras versiones de Tahoe, OpenGL funciona en software.
 - Un fotograma que ya se está ejecutando no se puede interrumpir: la tarjeta solo pasa del trabajo gráfico de una aplicación al de otra entre
-  una tarea y la siguiente, así que un juego pesado puede hacer que el escritorio vaya a tirones. Un dibujado que se cuelga necesita un reinicio.
+  una tarea y la siguiente, así que un juego pesado puede hacer que el escritorio vaya a tirones. Un dibujado que nunca termina
+  ocupa la tarjeta unos dos segundos; después se finaliza y se avisa a su aplicación.
 - Las ventanas de Chromium y Electron muestran a veces bloques de 64 píxeles de una imagen anterior (issue #114).
 - El video en los navegadores puede perder fotogramas, visto con una sola pantalla (issue #112); `rdna4-headvbl=1` ayudó a quien lo informó.
 - Un flujo VP9 o AV1 que cambia de tamaño entre fotogramas clave (escalado de referencias) no se decodifica, ni tampoco la superresolución

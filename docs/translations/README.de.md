@@ -660,7 +660,8 @@ Die Programme sind `test/metal-bench.m`, `test/ray-bench.m` und `test/mlx-matmul
   hat all das.
 - OpenGL auf der Karte braucht den Renderer von Tahoe 26.6.2; unter anderen Tahoe-Versionen läuft OpenGL in Software.
 - Ein bereits laufender Frame lässt sich nicht unterbrechen: Die Karte wechselt nur zwischen Jobs von der Grafikarbeit einer App zu der einer anderen,
-  daher kann ein forderndes Spiel den Desktop ruckeln lassen. Ein Draw, der hängt, erfordert einen Neustart.
+  daher kann ein forderndes Spiel den Desktop ruckeln lassen. Ein Draw, der nie endet, hält die Karte etwa zwei Sekunden auf,
+  dann wird er beendet und seine App erfährt davon.
 - Fenster von Chromium und Electron zeigen manchmal 64-Pixel-Blöcke eines älteren Bildes (Issue #114).
 - Bei Video in Browsern können Frames ausfallen, beobachtet mit einem einzelnen Display (Issue #112); `rdna4-headvbl=1` half dem Melder.
 - Ein VP9- oder AV1-Stream, der seine Größe zwischen Keyframes ändert (Referenzskalierung), wird nicht dekodiert, ebenso wenig

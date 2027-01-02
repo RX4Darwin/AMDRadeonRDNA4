@@ -660,7 +660,8 @@ Programlar: `test/metal-bench.m`, `test/ray-bench.m` ve `test/mlx-matmul.cpp`.
   bunların hepsi var.
 - Kartta OpenGL, Tahoe 26.6.2'nin renderer'ını gerektirir; diğer Tahoe sürümlerinde OpenGL yazılımda çalışır.
 - Zaten çalışmakta olan bir kare kesilemez: kart bir uygulamanın grafik işinden diğerininkine yalnızca bir iş (job) bittiğinde
-  geçer, bu yüzden ağır bir oyun masaüstünün takılmasına yol açabilir. Takılıp kalan bir çizim yeniden başlatma gerektirir.
+  geçer, bu yüzden ağır bir oyun masaüstünün takılmasına yol açabilir. Hiç bitmeyen bir çizim kartı yaklaşık iki
+  saniye meşgul eder, sonra sonlandırılır ve uygulamasına bildirilir.
 - Chromium ve Electron pencereleri bazen daha eski bir görüntünün 64 piksellik bloklarını gösterir (issue #114).
 - Tarayıcılardaki video kare atlayabilir; bu, tek ekranla görüldü (issue #112); `rdna4-headvbl=1` bildiren kişide işe yaradı.
 - Anahtar kareler arasında boyut değiştiren bir VP9 veya AV1 akışının (referans ölçekleme) kodu çözülmez; AV1 super-resolution için

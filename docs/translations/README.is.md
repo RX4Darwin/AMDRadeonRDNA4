@@ -657,7 +657,8 @@ Forritin eru `test/metal-bench.m`, `test/ray-bench.m` og `test/mlx-matmul.cpp`.
   allt þetta.
 - OpenGL á kortinu þarf teiknara (renderer) Tahoe 26.6.2; á öðrum útgáfum Tahoe keyrir OpenGL í hugbúnaði.
 - Ekki er hægt að grípa fram í fyrir ramma sem þegar er í keyrslu: kortið skiptir aðeins milli grafíkvinnu forrita á milli verka
-  (jobs), svo þungur leikur getur látið skjáborðið hiksta. Teikning sem hangir þarfnast endurræsingar.
+  (jobs), svo þungur leikur getur látið skjáborðið hiksta. Teikning sem lýkur aldrei heldur kortinu uppteknu í um tvær sekúndur;
+  þá er henni lokið og forritið látið vita.
 - Gluggar Chromium og Electron sýna stundum 64 pixla kubba úr eldri mynd (issue #114).
 - Myndskeið í vöfrum geta misst ramma, sem sást með einn skjá (issue #112); `rdna4-headvbl=1` hjálpaði þeim sem tilkynnti það.
 - VP9- eða AV1-straumur sem breytir um stærð milli lykilramma (tilvísunarskölun) er ekki afkóðaður, og AV1 super-resolution ekki

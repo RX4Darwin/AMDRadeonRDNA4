@@ -29,7 +29,13 @@ The round-4 readback `VGT_SHADER_STAGES_EN=0xfd1ffe88` has bits where gfx12 defi
   issue #42's comparison (a queue with a real MQD base shows none). But within two minutes of boot ring 0 stopped: client IBs did not
   finish (fence 237 of 239..242) and the paravirtual host's draws timed out. The same kext with the base left at 0 ran normally and
   the 0x0d3d came back. So the CP (or the RLC, likely at a GFXOFF exit) loads ring 0's state from its MQD: a zeroed one restores
-  zeros. A real fix fills ring 0's MQD as `gfx_v12_0_gfx_mqd_init` does (ring base, rptr/wptr addresses, CNTL, doorbell); not done.
+  zeros.
+- **Card-run 2027-01-02: a filled MQD is not enough either.** Ring 0's MQD filled as `gfx_v12_0_gfx_mqd_init` does (ring base, rptr/wptr
+  addresses, CNTL, doorbell, quantum, active) at every `gfxRingResume`: no 0x0d3d at all in the boot, where each boot had 7 to 15, and all boot
+  tests passed. 41 s after the start, with the card's first GFXOFF naps and WindowServer's second gfx queue (MES ADD_QUEUE) behind it, client IBs
+  stopped finishing again: the CP idle, IB at 0, no waves, no fault. Ring 0 is a bare CP_RB0 that no queue manager maps, so nothing writes its
+  rptr/wptr back into the MQD before it is loaded. That would need ring 0 mapped through the KIQ or MES as amdgpu does. Taken out: the stray read
+  is harmless, and the kext clears the status before it looks for a client's fault.
 
 ## 3. #4: where the primitive is lost
 
