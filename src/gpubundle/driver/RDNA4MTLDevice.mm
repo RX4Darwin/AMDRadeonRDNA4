@@ -16125,6 +16125,9 @@ static RDNA4Op runsOnlyIf(BOOL (^when)(void), RDNA4Op op)
 			if (!_stagedChunks)
 				_stagedChunks = [NSMutableArray array];
 			[_stagedChunks addObject:nb];
+			// Until the card is done: not every caller holds it. With only generateMipmaps' tables in it, a chunk that another had followed was
+			// given back at submission, and the kernel read the next owner's pixels as descriptors (Safari, issue 225).
+			[self hold:nb];
 		}
 		_chunk = nb;
 		_chunkCpu = (uint8_t *)cpuOf(_chunk);

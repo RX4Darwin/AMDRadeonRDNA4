@@ -5,6 +5,11 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.6.0 (on `next`, no number yet)
 
+- **A page with many small pictures no longer stops the card** (issue 225: the desktop froze when a Safari tab with a file list was closed). Where one
+  command buffer made the smaller sizes of more than about a dozen textures, the driver gave the first 16 KiB of its notes for the card back as soon as
+  the work was submitted. Whatever the app allocated next was written over them, and the card read pictures as texture descriptions. On 0.6.0 that could
+  stop the card's graphics queue and with it the desktop; on `next` it left wrong smaller sizes. The memory now stays until the card is done.
+  `test/staged-chunk-probe.m`: 75075 wrong pixels before on the RX 9070 XT, macOS Tahoe 26.6.2, none now.
 - **Large canvases in Safari are drawn by the card.** The kext never told macOS how large a surface the card takes, so macOS went by its default of
   4096x4096, and WebKit drew any larger canvas on the CPU: a page with a canvas as large as a 4K window ran at 7 frames a second in Safari, and runs at 72
   now, which is WebKit's own limit there. macOS also learns that the card needs rows of a multiple of 128 bytes: about every second window width had to be copied
