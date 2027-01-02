@@ -206,6 +206,42 @@ bool blockChecksumOk(const uint8_t *block) {
 	return sum == 0;
 }
 
+static bool sameBlock(const uint8_t *a, const uint8_t *b) {
+	for (size_t i = 0; i < BlockSize; i++)
+		if (a[i] != b[i])
+			return false;
+	return true;
+}
+
+bool extensionBlockOk(const uint8_t *edid, size_t index) {
+	if (!edid || !index)
+		return false;
+	const uint8_t *block = edid + index * BlockSize;
+	if (!block[0] || !blockChecksumOk(block))
+		return false;
+	for (size_t b = 0; b < index; b++)
+		if (sameBlock(block, edid + b * BlockSize))
+			return false;
+	return true;
+}
+
+size_t blocksAnnounced(const uint8_t *edid) {
+	return edid[126] < MaxBlocks ? edid[126] + 1u : MaxBlocks;
+}
+
+size_t readAgain(const uint8_t *known, size_t had, uint8_t *out, ReadBlock read, void *ctx) {
+	const size_t blocks = blocksAnnounced(known);
+	for (size_t b = 0; b < blocks; b++) {
+		uint8_t *block = out + b * BlockSize;
+		const bool got = read(ctx, b, block);
+		if (b < had && (!got || !sameBlock(block, known + b * BlockSize)))
+			return 0;
+		if (b >= had && (!got || !extensionBlockOk(out, b)))
+			return b;
+	}
+	return blocks;
+}
+
 bool baseBlockValid(const uint8_t *edid, size_t len) {
 	return edid && len >= BlockSize && headerOk(edid) && blockChecksumOk(edid);
 }

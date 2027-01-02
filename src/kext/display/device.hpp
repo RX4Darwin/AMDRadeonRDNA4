@@ -280,6 +280,7 @@ public:
 	bool pstateAllowed { false }, pstateKnown { false };   // memoryPstateFollowDisplays: what DCHUBBUB's arbiter is set to
 	bool pipe2DpAllowed { false };
 	bool readSecondEdid(uint8_t hpd);
+	bool readLateEdid();   // after lightSecondPipe: true if xp().edid and .sink have more than before
 	// Display sleep and wake of the pipe lightSecondPipe lit, as amdgpu does
 	// DPMS off and on for an HDMI stream (Pipe2::Part): the sink loses the
 	// signal and sleeps; the timing generator and the plane keep running.

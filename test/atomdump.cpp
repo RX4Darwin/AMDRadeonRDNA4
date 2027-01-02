@@ -3775,6 +3775,56 @@ static int testQhdSecond() {
 		{ 979200, 160, 48, 32, 60, 8, 6, 240 }, { 673200, 160, 48, 32, 60, 4, 5, 165 },
 	};
 	putDisplayIdBlock(other + 256, fast, 2);
+
+	// The Y27qf-30 at start-up: block 0 in place of block 2. The copy's checksum is right, yet it is no extension.
+	uint8_t late[512] {};
+	memcpy(late, other, sizeof(other));
+	failures += check(Edid::extensionBlockOk(late, 1) && Edid::extensionBlockOk(late, 2) && !Edid::extensionBlockOk(late, 0),
+	                  "qhd2: the CTA and DisplayID blocks are extensions, the base block is not");
+	memcpy(late + 256, late, 128);
+	failures += check(Edid::blockChecksumOk(late + 256) && !Edid::extensionBlockOk(late, 2), "qhd2: block 0 sent for block 2");
+	memcpy(late + 256, late + 128, 128);
+	failures += check(Edid::blockChecksumOk(late + 256) && !Edid::extensionBlockOk(late, 2), "qhd2: block 1 sent for block 2");
+	memcpy(late + 256, other + 256, 128);
+	memcpy(late + 384, late + 256, 128);
+	failures += check(!Edid::extensionBlockOk(late, 3), "qhd2: block 2 sent for block 3");
+	late[256 + 60] ^= 1;
+	failures += check(!Edid::extensionBlockOk(late, 2), "qhd2: an extension with a wrong checksum");
+	memset(late + 256, 0, 128);
+	failures += check(Edid::blockChecksumOk(late + 256) && !Edid::extensionBlockOk(late, 2), "qhd2: a block of zeros");
+
+	// Read again with the stream running (readLateEdid): the known blocks must be the same, new ones count as far as they are good.
+	uint8_t again[512] {}, four[512] {};
+	memcpy(four, other, sizeof(other));
+	four[126] = 3;
+	fixChecksum(four);
+	memcpy(four + 384, four + 256, 128);
+	four[384 + 127] ^= 0xff;   // a bad block 3
+	auto readAgain = [&](const uint8_t *known, size_t had, const uint8_t *b0, const uint8_t *b1, const uint8_t *b2,
+	                     const uint8_t *b3) -> size_t {
+		const uint8_t *sends[4] = { b0, b1, b2, b3 };   // nullptr: no reply
+		auto read = [](void *ctx, size_t b, uint8_t *block) {
+			const uint8_t *from = static_cast<const uint8_t **>(ctx)[b];
+			if (from)
+				memcpy(block, from, 128);
+			return from != nullptr;
+		};
+		memset(again, 0, sizeof(again));
+		return Edid::readAgain(known, had, again, read, sends);
+	};
+	const uint8_t *o = other, *f = four;
+	failures += check(readAgain(o, 2, o, o + 128, o + 256, nullptr) == 3 && !memcmp(again, other, sizeof(other)) &&
+	                  readAgain(o, 1, o, o + 128, o + 256, nullptr) == 3, "qhd2: all blocks the second time");
+	failures += check(readAgain(o, 2, o, o + 128, o, nullptr) == 2 && readAgain(o, 2, o, o + 128, nullptr, nullptr) == 2,
+	                  "qhd2: block 2 still block 0, or no reply");
+	failures += check(readAgain(o, 2, nullptr, nullptr, nullptr, nullptr) == 0 && readAgain(o, 2, o, o + 256, o + 256, nullptr) == 0 &&
+	                  readAgain(o, 2, f, o + 128, o + 256, nullptr) == 0, "qhd2: silent, or another monitor");
+	failures += check(readAgain(f, 2, f, f + 128, f + 256, f + 384) == 3, "qhd2: a good block 2 before a bad block 3");
+	memset(again, 0, sizeof(again));
+	const size_t none = Edid::blocksAnnounced(again);
+	again[126] = 255;
+	failures += check(none == 1 && Edid::blocksAnnounced(other) == 3 && Edid::blocksAnnounced(again) == 4, "qhd2: blocks announced");
+
 	auto build = [&](size_t len, uint32_t cap) {
 		return Modes::build(other, len, Modes::Limits { 2560, 1440, cap }, list, Modes::MaxModes);
 	};

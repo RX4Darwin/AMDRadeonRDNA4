@@ -259,6 +259,11 @@ training the kext picks the smallest link that carries the mode the pipe runs at
 at RBR on a four-lane monitor, 2 lanes at HBR on a two-lane one. Sleep is D3 and the transmitter off; wake trains
 again.
 
+With `rdna4-qhd2` the EDID is read in up to four blocks. If the sink had fewer of them at start-up than it announces, they and
+its receiver capability are read again once the stream runs, ten times in about 2 s, before macOS is given the modes
+(`RDNA4Device::readLateEdid`). That is at start-up with the link up only: not after a cold start (`rdna4-coldboot=1`), a
+hot plug, or a link that came back later. Log line: `pipe2: AUX1: 3 of 3 EDID blocks with the stream running (2 before), 3 read(s)`.
+
 Mode switching (`rdna4-modeset=1`) is the boot display's DisplayPort retime pointed at this pipe: the stream is
 blanked, the timing generator, the pixel-rate DTO, the MSA and the first Mvid are set for the new mode, and the
 link stays up. `testPipe2` runs it for all 15 modes of the table, directly and one after the other, and every

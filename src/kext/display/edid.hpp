@@ -74,6 +74,19 @@ bool preferredTiming(const uint8_t *edid, size_t len, DetailedTiming &out);
 // All 128 bytes of a block sum to 0 mod 256 (E-EDID 1.4 §3.11).
 bool blockChecksumOk(const uint8_t *block);
 
+// Whether block `index` (1 or more) of `edid`, which holds the blocks up to it, is an extension: a right checksum, a
+// tag, and not an earlier block again. A sink that does not follow the E-DDC segment pointer yet sends block 0 for
+// block 2, and the checksum of a copy is right.
+bool extensionBlockOk(const uint8_t *edid, size_t index);
+
+// The blocks an EDID announces in block 0, as far as the kext reads them.
+size_t blocksAnnounced(const uint8_t *edid);
+
+// Reads an EDID of which `known` holds `had` blocks (1 or more) again, into `out` (MaxBlocks long). Returns how many good
+// blocks `out` starts with, 0 if one of the known ones does not read or is another now.
+using ReadBlock = bool (*)(void *ctx, size_t index, uint8_t *block);
+size_t readAgain(const uint8_t *known, size_t had, uint8_t *out, ReadBlock read, void *ctx);
+
 // Base block: 00 FF FF FF FF FF FF 00 header, and checksum.
 bool baseBlockValid(const uint8_t *edid, size_t len);
 

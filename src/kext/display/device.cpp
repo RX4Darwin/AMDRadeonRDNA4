@@ -1538,13 +1538,13 @@ void RDNA4Device::probeEDID() {
 				xp().edidLen = 256;
 				// rdna4-qhd2: blocks 2 and 3 as well (E-DDC segment 1), as readSecondEdid reads them at a hot plug: the
 				// DisplayID extension with a monitor's 165, 200 and 240 Hz timings is there. A block that does not read, or
-				// whose checksum is wrong, ends the list (block indices stay contiguous).
+				// is none (extensionBlockOk), ends the list (block indices stay contiguous); readLateEdid asks again.
 				if (viaAux && qhd2Level()) {
 					memset(xp().edid + 256, 0, sizeof(xp().edid) - 256);
 					for (uint8_t b = 2; b <= edid[126] && b < sizeof(xp().edid) / 128; b++) {
 						uint8_t *block = xp().edid + b * 128;
 						if (!readEDID(inst, block, 128, static_cast<uint8_t>((b & 1) * 128), static_cast<uint8_t>(b / 2)) ||
-						    !Edid::blockChecksumOk(block)) {
+						    !Edid::extensionBlockOk(xp().edid, b)) {
 							memset(block, 0, 128);
 							break;
 						}
@@ -6561,6 +6561,40 @@ void RDNA4Device::comparePipeColour(const Pipe2::Plan &plan) {
 	      compared, c.pipe, pipe.hubp, pipe.opp, differ);
 }
 
+// The blocks probeEDID could not get from a DisplayPort sink, read again once its stream runs. At start-up a Lenovo Y27qf-30
+// sent its base block for block 2 and DPCD 1.2 with HBR2, also 600 ms after SET_POWER D0; with a stream it was silent for a
+// moment and then had its DisplayID block and DPCD 1.4 with HBR3 (card, 2027-01-02). New blocks count only with the capabilities
+// read again, and not if those have a lower rate or fewer lanes.
+bool RDNA4Device::readLateEdid() {
+	auto &x = xp();
+	const size_t blocks = Edid::blocksAnnounced(x.edid), had = x.edidLen / 128;
+	if (!qhd2Level() || !Pipe2::config().dp || !x.lit || !x.on || !had || had >= blocks)
+		return false;
+	auto read = [](void *dev, size_t b, uint8_t *block) {
+		auto *d = static_cast<RDNA4Device *>(dev);
+		return d->readEDID(d->xp().aux, block, 128, static_cast<uint8_t>((b & 1) * 128), static_cast<uint8_t>(b / 2));
+	};
+	uint8_t edid[sizeof(x.edid)] {};
+	unsigned t = 0;
+	for (; t < 10 && x.edidLen < blocks * 128; t++) {
+		if (t)
+			IOSleep(200);
+		const size_t n = Edid::readAgain(x.edid, x.edidLen / 128, edid, read, this);
+		if (n * 128 <= x.edidLen)
+			continue;
+		const DpTrain::Sink before = x.sink;
+		if (!readSecondDpSink(x.aux) || x.sink.maxRate < before.maxRate || x.sink.maxLanes < before.maxLanes) {
+			x.sink = before;
+			continue;
+		}
+		memcpy(x.edid, edid, n * 128);
+		x.edidLen = n * 128;
+	}
+	FBLOG("pipe2: AUX%u: %lu of %lu EDID blocks with the stream running (%lu before), %u read(s)", x.aux,
+	      static_cast<unsigned long>(x.edidLen / 128), static_cast<unsigned long>(blocks), static_cast<unsigned long>(had), t);
+	return x.edidLen / 128 > had;
+}
+
 // What a DisplayPort plan needs of its sink before it can train: the
 // receiver capability, read where the sink's EDID is.
 bool RDNA4Device::readSecondDpSink(uint8_t aux) {
@@ -7171,14 +7205,14 @@ bool RDNA4Device::readSecondEdid(uint8_t hpd) {
 	size_t len = ext ? 256 : 128;
 	// rdna4-qhd2: blocks 2 and 3 as well, from E-DDC segment 1 as readMoreEdidBlocks reads them for the boot display (a
 	// monitor's DisplayID extension, with its 200 and 240 Hz timings, is there). AUX only; a block that does not read, or
-	// whose checksum is wrong, ends the list (block indices must stay contiguous, Translator::init), and one the base block
+	// is none (extensionBlockOk), ends the list (block indices must stay contiguous, Translator::init), and one the base block
 	// does not announce is not asked for.
 	if (ext && viaAux && qhd2Level())
 		for (uint8_t b = 2; b <= edid[126] && b < sizeof(edid) / 128; b++) {
 			uint8_t *block = edid + b * 128;
 
 			if (!readEDID(ddcLine, block, 128, static_cast<uint8_t>((b & 1) * 128), static_cast<uint8_t>(b / 2)) ||
-			    !Edid::blockChecksumOk(block))
+			    !Edid::extensionBlockOk(edid, b))
 				break;
 
 			len = (b + 1u) * 128;
