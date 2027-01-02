@@ -5,6 +5,13 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.6.0 (on `next`, no number yet)
 
+- **Work that is given up can no longer write into memory that belongs to somebody else.** When work did not end and the graphics queue had to be given
+  up, the app's memory went back to macOS as soon as it was closed, while its shader still ran. The shader then wrote into whatever macOS had put there:
+  on the test machine the kernel's network buffers, and it panicked at the next restart. That memory, and Vulkan apps' too, is now kept until the card has
+  been off. Checked by giving up 16 s of compute on purpose.
+- **A command buffer that is too long no longer costs everybody the graphics queue.** The kext ended its running kernel with a reset, after which the card
+  stood still in front of the next one, and nothing drew until a restart. Now each of its kernels is ended by the shader trap handler, as a draw's
+  shaders already were, and the card goes on with other apps' work. `test/long-work-probe.m` with `200`.
 - **Long work that is going well is no longer ended as if it hung** (issue 228: llama.cpp's prompts of 512 tokens stopped with an I/O timeout). The kext
   counted its 2 s from the start of the wait, whatever the card did in them, and a prompt took 2.1 s. They now count from the card's last step or the
   app's last finished command buffer. An app's own finished work keeps the wait up for as long as it comes, and steps within one command buffer for 10 s.

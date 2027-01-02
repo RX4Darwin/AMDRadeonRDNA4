@@ -1206,6 +1206,7 @@ private:
 		bool        device { false };          // from the device heap
 		bool        host { false };
 		bool        foreign { false };         // VRAM that is not the runtime's (rtMapVram): only the VA is given back
+		bool        reached { false };         // work given up (gfxClientAbandon) may still write it: its memory is never used again
 		bool        mapped { false };          // rtMapPages: pages the runtime did not allocate, not counted in the host quota
 		IOMemoryDescriptor *hostMemory { nullptr };
 		bool        hostImported { false };   // rtImportHost: the client's own range, prepared (wired) here
@@ -1256,6 +1257,7 @@ private:
 		uint8_t  gfxQueue { 0 };          // debug.rdna4_gfxq1: the gfx queue it submits to while queue 1 is up (1: not WindowServer or the kext)
 		bool     gfxQueueChosen { false };
 		bool     gfxOnQ1 { false };       // its outstanding gfx IBs are on queue 1 (all of them: a client stays on one queue)
+		bool     gfxAbandoned { false };  // work of its was given up and may still run (gfxClientAbandon)
 		bool     gfxIsKernel { false };   // the kext's own submissions (kernel_task)
 		int8_t   mesSlot { -1 };          // M4b: its MES gfx queue's slot (-1: none; its IBs go to ring 0 or queue 1)
 		uint64_t mesVa { 0 };             // where that queue's pages are in its VA
@@ -1596,6 +1598,7 @@ private:
 	                       uint32_t firstPoll = 0);   // firstPoll: the busy polls already made (rtWaitGfxFence's, unlocked)
 	bool     pauseUnlocked(const RtClient &client, const void *owner);
 	void     gfxClientWedge(const char *why);
+	void     gfxClientAbandon(RtClient &client);
 	void     gfxClientLose(RtClient &client, const char *why);   // its MES queue off, what was on it given up
 	GfxWaves gfxWavesFor(const RtClient &client, bool any);      // whose waves the graphics pipe runs, seen from `client` (any: another's is enough)
 	bool     gfxEndOther(const RtClient &client, const GfxWaves &waves, uint32_t fence, const char *why);   // end that one's work; true: `fence` came

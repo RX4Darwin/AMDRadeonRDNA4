@@ -3247,10 +3247,12 @@ IOReturn RDNA4Compute::freeBufferLocked(const void *owner, uint64_t handle, RtBu
 	 * still reach VRAM that the heap hands to another client. Inferred from the code, not
 	 * measured on the card. When the invalidation times out the memory is never reused: the
 	 * GPU may still reach it, and host pages handed back to the kernel would take its writes. */
-	const bool forgotten = !c || !(b->va || host) || vmInvalidateOwned(*c, host ? "host unmap" : "device unmap");
+	const bool flushed = !c || !(b->va || host) || vmInvalidateOwned(*c, host ? "host unmap" : "device unmap");
+	const bool forgotten = flushed && !b->reached;
 
 	if (!forgotten)
-		RLOG("vmid %u: %s buffer unmap invalidation timed out: its memory is kept, not reused", c->vmid, host ? "host" : "device");
+		RLOG("vmid %u: %s buffer: %s: its memory is kept, not reused", c ? c->vmid : 0, host ? "host" : "device",
+		     flushed ? "work that did not end may still write it" : "unmap invalidation timed out");
 
 	if (c && b->va && forgotten)
 		vaGive(*c, b->va, b->bytes);   // after the invalidation: nothing cached reaches the range when it is mapped again
@@ -4401,8 +4403,8 @@ bool RDNA4Compute::clientRead(int slot, uint64_t va, void *out, uint32_t bytes) 
 	return false;
 }
 
-// A draw whose shader does not end: a trap to every wave of its address space, whose handler (src/kext/shaders/trap.s) ends the wave, again
-// and again while the draw starts new ones, for up to 2 s. True once the lost work's fence came through.
+// A draw or dispatch whose shader does not end: a trap to every wave of its address space, whose handler (src/kext/shaders/trap.s) ends the wave, again
+// and again while new ones start, for up to 2 s. True once the lost work's fence came through.
 // `pump`: that fence may be of an IB that is held still (gfxHeld: WindowServer's queue takes one at a time), which has to go in for it to come.
 bool RDNA4Compute::gfxTrapWaves(uint32_t vmid, const volatile uint32_t *fenceWord, uint32_t fence, const char *why, bool pump) {
 	// SQ_CMD: CMD 5 (trap), MODE 1 (every wave), CHECK_VMID, DATA the trap's number
@@ -4462,7 +4464,8 @@ bool RDNA4Compute::gfxRingRelease(uint32_t vmid, const volatile uint32_t *fenceW
 		     (st >> 9) & 0x1ff, (st >> 18) & 1 ? "write" : "read", gcFaultVa());
 	}
 
-	bool back = trapOn && !gfxOnlyComputeHangs() && gfxTrapWaves(vmid, fenceWord, fence, why, pump);
+	// Compute too: after CP_VMID_RESET the CP stands still in a command buffer with more dispatches to come (long-work-probe 200)
+	bool back = trapOn && gfxTrapWaves(vmid, fenceWord, fence, why, pump);
 	for (uint32_t attempt = 1; attempt <= 2 && !back; attempt++) {
 		const uint32_t index = rdGc(GrbmGfxIndex);
 		wr(IpDiscovery::HwGc, GrbmGfxIndex, 1u << 31);       // all shader engines, as amdgpu writes it
@@ -4498,10 +4501,23 @@ bool RDNA4Compute::gfxOnlyComputeHangs() const {
 	return !(rdGc(GrbmStatus) & (1u << 16 | 1u << 21 | 1u << 25));
 }
 
+/* What `c` has on the card is given up without having ended: its waves may run on, and what they wrote may leave the card's cache later.
+ * Its buffers and its page tables are not given to anybody else before the card has been off. Freed as usual, 4 s of healthy compute, given
+ * up after 2, wrote into the kernel's network buffers: a panic at the next restart (2027-01-02). */
+void RDNA4Compute::gfxClientAbandon(RtClient &c) {
+	if (!c.gfxOutstanding)
+		return;
+	c.gfxOutstanding = 0;
+	c.gfxAbandoned = true;
+	for (RtBuffer &b : buffers)
+		if (b.owner == c.owner)
+			b.reached = true;
+}
+
 void RDNA4Compute::gfxClientLose(RtClient &c, const char *why) {
 	mesQueueRemoveLocked(c, why);
 	gfxClientPending = gfxClientPending >= c.gfxOutstanding ? gfxClientPending - c.gfxOutstanding : 0;
-	c.gfxOutstanding = 0;
+	gfxClientAbandon(c);
 }
 
 /* `c` waited as long as a wait may, and only another client's waves are on the pipe: that one's work is ended, not `c`'s, which has not
@@ -4537,8 +4553,10 @@ void RDNA4Compute::gfxClientWedge(const char *why) {
 	     "the CP fetches nothing more, and gfx submissions are refused until the next bring-up; compute queues and the display are not affected "
 	     "(a wave that is stuck in a shader may keep the GC busy: power-cycle if it does)", why);
 	wr(IpDiscovery::HwGc, CpMeCntl, rdGc(CpMeCntl) | kCpMePfpHalt | kCpMeMeHalt);
-	for (uint32_t i = 0; i < activeClientHighWater; i++)
-		clients[i].gfxOutstanding = 0;
+	for (uint32_t i = 0; i < activeClientHighWater; i++) {
+		gfxClientRetire(clients[i]);   // (what did come through is not given up)
+		gfxClientAbandon(clients[i]);
+	}
 	gfxClientPending = 0;
 	gfxQ1Pending = 0;
 	__atomic_store_n(&gfxHeldCount, 0u, __ATOMIC_RELEASE);
@@ -5517,7 +5535,7 @@ void RDNA4Compute::rtRelease(const void *owner) {
 
 	// Work that could not be ended may still read and write the client's memory: it is left allocated (and its VMID taken) rather than
 	// handed to someone else. A wedged gfx ring halted the CP, but a wave stuck in a shader still runs.
-	if (c && ((gfxBusy && gfxWedged) || !computeDone)) {
+	if (c && (c->gfxAbandoned || !computeDone)) {
 		quarantineLocked(owner, *c);
 		return;
 	}
@@ -5790,7 +5808,10 @@ void RDNA4Compute::resetRuntimeForResume() {
 		c.vmid = 0;          // pooled: bound again at the next job
 		c.ibOutstanding = 0;
 		c.gfxOutstanding = 0;
+		c.gfxAbandoned = false;
 	}
+	for (RtBuffer &b : buffers)
+		b.reached = false;
 	if (gfxRings) {        // the wake's gfx stage makes the GE rings anew
 		devHeap.free(gfxRings);
 		gfxRings = 0;

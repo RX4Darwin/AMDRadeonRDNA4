@@ -253,6 +253,8 @@ struct N48nBackend {
 
 	static void free(void *context, const N48N::Memory &m, uint64_t) {
 		RDNA4Compute &c = of(context);
+		if (c.gfxWedged)
+			return;   // work that was given up may still write it (gfxClientAbandon): nobody else gets it
 		if (m.system)
 			release(reinterpret_cast<SystemMemory *>(m.token));
 		else if (m.high || !c.n48nRetire(m.token))
@@ -275,7 +277,8 @@ struct N48nBackend {
 	}
 	static void tableFree(void *context, uint64_t physical) {
 		RDNA4Compute &c = of(context);
-		c.heap.free(physical - poolPhysical(c, 0));
+		if (!c.gfxWedged)
+			c.heap.free(physical - poolPhysical(c, 0));
 	}
 	// ponytail: the table is read and written in place through the uncached window (about a microsecond an
 	// entry, so tens of milliseconds to map 64 MiB); a copy in host memory if mapping shows up as slow.
