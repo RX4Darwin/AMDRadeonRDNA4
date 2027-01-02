@@ -15537,7 +15537,10 @@ static void abortStack(int sig);
 // An IOSurface an app hands to Core Animation goes to the window server at once, and nothing makes the window server's reads wait for the
 // app's own draws into it: set as a layer's contents right after commit, it was composed unfinished (test/layer-contents-probe.m). An app
 // need not wait for its command buffer first (Chromium's GPU process was not seen to). So -[CALayer setContents:] and -setContentsChanged
-// wait for the committed command buffers that write the surface. Not in WindowServer, not in an OpenGL app. RDNA4_HANDOVERWAIT=0: no wait.
+// wait for the committed command buffers that write the surface. Not in WindowServer. RDNA4_HANDOVERWAIT=0: no wait.
+// An OpenGL app waits only until they are on the ring (becomeScheduled), which keeps the window server's work behind them: its flushes
+// return before that (commitAndWaitUntilSubmitted), and a frame of many draws came on the screen as what its surface held before (Steam's
+// news posts, issue 217; test/gl-surface-order-probe.m).
 struct RDNA4Handover {
 	dispatch_group_t drawn;
 	unsigned pending;
@@ -15552,7 +15555,7 @@ static void (*gRealSetContentsChanged)(id, SEL);
 static bool handoverOn(void)
 {
 	static const bool on = strcmp(getprogname(), "WindowServer") && !(getenv("RDNA4_HANDOVERWAIT") && !atoi(getenv("RDNA4_HANDOVERWAIT")));
-	return on && !gGlPrograms.load();
+	return on;
 }
 static void handoverWait(id contents)
 {
@@ -15565,10 +15568,12 @@ static void handoverWait(id contents)
 		if (at != gHandovers.end())
 			drawn = at->second.drawn;
 	}
-	// bounded: the drawing may itself be waiting for something this thread owes it (an event it signals next)
+	// bounded: the drawing may itself be waiting for something this thread owes it (an event it signals next). OpenGL has no such events:
+	// another app's long work on the ring takes more than 250 ms, and the old content was shown then.
 	static std::atomic<bool> said;
-	if (drawn && dispatch_group_wait(drawn, dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC)) && !said.exchange(true))
-		RLOG(@"RDNA4MTL: a surface went to Core Animation before its drawing was done (not within 250 ms)");
+	const int64_t limitMs = gGlPrograms.load() ? 2000 : 250;
+	if (drawn && dispatch_group_wait(drawn, dispatch_time(DISPATCH_TIME_NOW, limitMs * NSEC_PER_MSEC)) && !said.exchange(true))
+		RLOG(@"RDNA4MTL: a surface went to Core Animation before its drawing was done (not within %lld ms)", limitMs);
 }
 static void handoverSetContents(id layer, SEL cmd, id contents)
 {
@@ -16838,6 +16843,13 @@ enum { kMostReports = 1024 };
 		antiLagPace(self);
 }
 
+// The surfaces it was committed with may go to Core Animation (handoverWait)
+- (void)handOver
+{
+	if (_handedOver)
+		handoverDrawn(_handedOver);
+	_handedOver = nil;
+}
 - (void)becomeScheduled
 {
 	surfacesWritten(_writtenSurfaces);
@@ -16849,6 +16861,8 @@ enum { kMostReports = 1024 };
 		gAllScheduled.notify_all();
 	}
 	dispatch_group_leave(_scheduledGroup);
+	if (gGlPrograms.load())
+		[self handOver];
 	NSArray<MTLCommandBufferHandler> *scheduled = [_scheduled copy];
 	// given up once run, as the completed ones: a handler holding its command buffer (iTerm2's) kept it, its set*Bytes buffers and
 	// its ops alive for good, 52 small buffers a frame, until the client's buffer quota ran out and iTerm2 crashed (2026-11-21)
@@ -17279,10 +17293,7 @@ static void eventOrSignaller(RDNA4AsyncLane *lane, async4::Lane on, id event, ui
 			[self readChecks];
 			if (delayScheduled)
 				scheduledNow();
-			if (self->_handedOver) {   // (before the drawables are presented)
-				handoverDrawn(self->_handedOver);
-				self->_handedOver = nil;
-			}
+			[self handOver];   // (before the drawables are presented)
 			const uint64_t done = nowUs();
 			self->_doneUs = done;
 			statAdd(kStatRunUs, done - started);

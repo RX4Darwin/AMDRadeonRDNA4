@@ -5,6 +5,15 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.6.0 (on `next`, no number yet)
 
+- **Steam's windows no longer show parts of an earlier page for a frame.** Steam draws through OpenGL, into surfaces it uses again and again, and
+  gives each to macOS as soon as it is drawn. An OpenGL app's drawing commands can take a few milliseconds to reach the card, and macOS did not wait
+  for that: with the card busy, it now and then showed what the surface held before, for example the game's page in place of the news post over it
+  (issue 217). The driver already waits at this point for apps that draw with Metal. For OpenGL apps it now waits too, but only until the commands
+  are in the card's queue, and 2 seconds at most. Any OpenGL app that shows its surfaces this way is covered. `test/gl-surface-order-probe.m`. On an
+  RX 9070 XT, macOS 26.6.2: the new test showed old frames without the wait and none with it. Steam, signed out with a test page in its window,
+  handed over a few surfaces too early in 20 seconds, by up to 12 ms. With some of its commands held back 25 ms on purpose, 358 of 819 frames had
+  old parts in them without the wait, and none of 850 with it. The reporter's own case, a news post in the library, needs an account and was not
+  tried.
 - **Work that is given up can no longer write into memory that belongs to somebody else.** When work did not end and the graphics queue had to be given
   up, the app's memory went back to macOS as soon as it was closed, while its shader still ran. The shader then wrote into whatever macOS had put there:
   on the test machine the kernel's network buffers, and it panicked at the next restart. That memory, and Vulkan apps' too, is now kept until the card has
