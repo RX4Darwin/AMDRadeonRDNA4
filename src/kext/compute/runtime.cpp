@@ -4925,15 +4925,18 @@ bool RDNA4Compute::gfxClientWait(RtClient &c, uint32_t fence, uint32_t timeoutMs
 	// had address space 2's work taken for hung and reset five times (2026-12-08); a real hang is still ended at kMovingMs.
 	// So does another runtime client's, told by its waves on the pipe: behind a dispatch of 0.7 s the paravirtual host's draws were given up
 	// after 81 ms, their address space reset, which ended nothing, and the ring halted for everybody (2026-12-26).
-	static constexpr uint32_t kMovingMs = 2000, kStillMs = 30;
+	// kMovingMs counts from the last step of the CP or fence of the client's, kLongestMs bounds what the steps alone add: gfxwait.hpp. Not for
+	// a caller that keeps rtLock all along: everybody else waits for that.
+	static constexpr uint32_t kMovingMs = 2000, kStillMs = 30, kLongestMs = 10000;
 	const void *owner = c.owner;
 	volatile uint32_t * const fenceCpu = c.gfxFenceCpu;
 	const uint64_t t0 = mach_absolute_time();
-	uint64_t span = 0, moving = 0, still = 0;
+	uint64_t span = 0, moving = 0, still = 0, longest = 0;
 	nanoseconds_to_absolutetime(static_cast<uint64_t>(timeoutMs) * 1000000, &span);
 	nanoseconds_to_absolutetime(static_cast<uint64_t>(kMovingMs) * 1000000, &moving);
 	nanoseconds_to_absolutetime(static_cast<uint64_t>(kStillMs) * 1000000, &still);
-	GfxStall stall { t0, span, moving, still };
+	nanoseconds_to_absolutetime(static_cast<uint64_t>(pause ? kLongestMs : kMovingMs) * 1000000, &longest);
+	GfxStall stall { t0, span, moving, still, longest };
 	stall.seen = *fenceCpu;
 	bool done = false, behind = false, late = false, own = false;
 	for (uint32_t polls = firstPoll;; polls++) {
@@ -4946,7 +4949,7 @@ bool RDNA4Compute::gfxClientWait(RtClient &c, uint32_t fence, uint32_t timeoutMs
 			break;
 
 		const bool past = now - stall.start > span;
-		const uint64_t at = past ? static_cast<uint64_t>(rdGc(CpIb1BaseLo)) << 32 | rdGc(CpIb1Bufsz) : 0;
+		const uint64_t at = past || now - t0 > still ? static_cast<uint64_t>(rdGc(CpIb1BaseLo)) << 32 | rdGc(CpIb1Bufsz) : 0;
 		const GfxStall::Next next = stall.step(now, at, *fenceCpu, past && n48nRingBusy());
 
 		if (next == GfxStall::Next::End) {
@@ -4985,7 +4988,7 @@ bool RDNA4Compute::gfxClientWait(RtClient &c, uint32_t fence, uint32_t timeoutMs
 				IOSleep(1);
 				done = fenceReached(*fenceCpu, fence);
 				const uint64_t t = mach_absolute_time();
-				if (done || t - stall.start > span || t - stall.start > moving ||
+				if (done || t - from > still ||   // (a look at where the CP is)
 				    __atomic_load_n(&gfxHeldCount, __ATOMIC_RELAXED) != 0 ||
 				    sleepAbortWanted() ||
 				    __atomic_load_n(&powerSleeping, __ATOMIC_ACQUIRE))

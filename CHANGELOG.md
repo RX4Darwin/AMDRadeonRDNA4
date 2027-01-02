@@ -5,6 +5,10 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.6.0 (on `next`, no number yet)
 
+- **Long work that is going well is no longer ended as if it hung** (issue 228: llama.cpp's prompts of 512 tokens stopped with an I/O timeout). The kext
+  counted its 2 s from the start of the wait, whatever the card did in them, and a prompt took 2.1 s. They now count from the card's last step or the
+  app's last finished command buffer. An app's own finished work keeps the wait up for as long as it comes, and steps within one command buffer for 10 s.
+  A shader that never ends is still ended after 2 s. `test/long-work-probe.m`, `test/test-gfxwait.cpp`.
 - **An idle app gives its spare graphics memory back.** The Metal driver keeps what an app frees for a few seconds, for its next allocation of the same
   size. What was still there after that waited for the app's next allocation or free, so an app that had gone idle held up to 1 GiB of the card's memory
   and 128 MiB of the Mac's for good. A timer now empties both. `test/heap-probe.m`: 134 MB left before on the RX 9070 XT, macOS Tahoe 26.6.2, 0 now.

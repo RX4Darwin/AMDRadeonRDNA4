@@ -29,29 +29,38 @@ struct GfxWaves {
 	bool none() const { return !mine && !otherVmid; }
 };
 
-// One wait, in any unit of time: past `patience` it goes on while something moves, up to `most` in all.
+// One wait, in any unit of time: past `patience` it goes on while something moves, and it ends after `most`. Both count from the client's last
+// fence or the CP's last step; the steps alone, which may be another client's, keep it up for `longest`. Counted from the wait's start, they
+// ended healthy work: llama.cpp's prompts of 512 tokens, one command buffer of 2.1 s (issue 228).
 struct GfxStall {
-	uint64_t start, patience, most, still;
-	uint64_t movedAt { 0 }, where { 0 };
+	uint64_t start, patience, most, still, longest;
+	uint64_t movedAt { 0 }, where { 0 }, stepAt { 0 };
 	uint32_t seen { 0 }, empty { 0 };
 	static constexpr uint32_t kEmpty = 4;
 
 	enum class Next {
 		Wait,
 		Look,   // nothing moved for `still`: look whose waves run, and ask hung()
-		End,    // `most` is over
+		End,    // `most` or `longest` is over
 	};
 	// Another client's hung work, ended at `at`, is what this wait stood behind: it has its whole time again
 	void again(uint64_t at) { start = at > start ? at : start; }
-	// at: where the CP is; fence: the client's last one reached; busy: work is known that moves neither
+	// at: where the CP is (0: not looked); fence: the client's last one reached; busy: work is known that moves neither
 	Next step(uint64_t now, uint64_t at, uint32_t fence, bool busy) {
-		if (now - start > most)
-			return Next::End;
-		if (now - start <= patience)
-			return Next::Wait;
-		if (at != where || fence != seen || !movedAt || busy) {
+		const bool stepped = at && at != where, fenced = fence != seen;
+		if (fenced)
+			start = now;
+		else if (stepped && where)
+			stepAt = now;
+		if (at)
 			where = at;
-			seen = fence;
+		seen = fence;
+		const uint64_t quiet = now - (stepAt > start ? stepAt : start);
+		if (now - start > longest || quiet > most)
+			return Next::End;
+		if (quiet <= patience)
+			return Next::Wait;
+		if (stepped || fenced || !movedAt || busy) {
 			movedAt = now;
 			empty = 0;
 			return Next::Wait;

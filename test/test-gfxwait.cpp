@@ -12,7 +12,8 @@ struct Outcome { uint64_t at; bool done, othersHeld; };
 // `otherEnds`, without the CP moving; the client's own work then takes `own` ms (~0: it never ends, with waves on the pipe if `waves`).
 static Outcome wait(uint64_t patience, uint64_t otherEnds, uint64_t own, bool waves = true) {
 	const uint64_t start = 5000;
-	GfxStall stall { start, patience, 2000, 30 };
+	GfxStall stall { start, patience, 2000, 30, 10000 };
+	stall.seen = 7;
 	for (uint64_t now = start;; now++) {
 		const uint64_t t = now - start;
 		const bool other = t < otherEnds;
@@ -52,7 +53,7 @@ int main() {
 	// look falls, the wait goes on (WindowServer lost its queue to one that fell between them, 2026-12-26)
 	unsigned between = 0;
 	for (uint64_t shift = 0; shift < 83; shift++) {
-		GfxStall s { 0, 50, 2000, 30 };
+		GfxStall s { 0, 50, 2000, 30, 10000 };
 		for (uint64_t now = 0; now <= 1900; now++) {
 			const uint64_t t = now + shift;
 			const auto next = s.step(now, t / 83, 7, false);
@@ -67,21 +68,36 @@ int main() {
 		}
 	}
 	assert(between > 0);
-	// ... or behind another one's: 30 ms after that ended
+	// ... or behind another one's: its patience after that ended
 	o = wait(50, 500, ~0ull);
-	assert(!o.done && !o.othersHeld && o.at >= 530 && o.at <= 532);
+	assert(!o.done && !o.othersHeld && o.at >= 550 && o.at <= 582);
 
-	// A CP that moves, a fence that comes, work known to be there: each keeps the wait up, to 2 s
-	for (int kind = 0; kind < 3; kind++) {
-		GfxStall s { 0, 50, 2000, 30 };
+	// What keeps a wait up, whatever its patience: work known to be there for 2 s, a CP that moves for 10 s, the client's own fences for good
+	for (uint64_t patience : { 50, 2000 })
+		for (int kind = 0; kind < 3; kind++) {
+			GfxStall s { 0, patience, 2000, 30, 10000 };
+			uint64_t now = 1;
+			while (now < 60000 && s.step(now, kind == 0 ? 1 + now / 20 : 1, kind == 1 ? static_cast<uint32_t>(now / 20) : 0, kind == 2) == GfxStall::Next::Wait)
+				now++;
+			assert(now == (kind == 0 ? 10001 : kind == 1 ? 60000 : patience == 2000 || kind == 2 ? 2001 : 0));
+		}
+	// llama.cpp's prompt (issue 228): one command buffer of 2.1 s, its kernels 70 ms each. Ended at 2001 before; if one hangs, 2 s after the last step
+	for (uint64_t hangs : { ~0ull, 1970ull }) {
+		GfxStall s { 0, 2000, 2000, 30, 10000 };
 		uint64_t now = 1;
-		while (s.step(now, kind == 0 ? now / 20 : 1, kind == 1 ? now / 20 : 1, kind == 2) == GfxStall::Next::Wait)
+		while (now < 2100 + (hangs == 1970 ? 3000 : 0) && s.step(now, 1 + (now < hangs ? now : hangs) / 70, 0, false) == GfxStall::Next::Wait)
 			now++;
-		assert(now == 2001);
+		assert(now == (hangs == 1970 ? 1960 + 2001 : 2100));
 	}
+	// A caller that holds the lock all along: 2 s, as ever
+	GfxStall held { 0, 2000, 2000, 30, 2000 };
+	for (uint64_t now = 1; now <= 2000; now++)
+		assert(held.step(now, now, 0, false) == GfxStall::Next::Wait);
+	assert(held.step(2001, 2001, 0, false) == GfxStall::Next::End);
 
 	// Behind a hang that was ended at 1900: not over at 2001, but 2 s after it
-	GfxStall r { 0, 50, 2000, 30 };
+	GfxStall r { 0, 50, 2000, 30, 10000 };
+	r.seen = 1;
 	r.again(1900);
 	r.again(100);
 	assert(r.step(2001, 1, 1, true) == GfxStall::Next::Wait && r.step(3901, 1, 1, true) == GfxStall::Next::End);
