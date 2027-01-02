@@ -1271,7 +1271,6 @@ private:
 		uint32_t ibSlots[kIbMruSlots] { kBufferSlots, kBufferSlots, kBufferSlots, kBufferSlots,
 		                                kBufferSlots, kBufferSlots, kBufferSlots, kBufferSlots };
 		uint32_t vaFirstFree { 0 };
-		uint32_t vaLastFree { 0 };
 		uint32_t bufferCount { 0 };
 		uint32_t programCount { 0 };
 		int32_t  pid { -1 };                // the process that opened it, for a hang's wave log
