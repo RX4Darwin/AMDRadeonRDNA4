@@ -6748,19 +6748,6 @@ static const Pipe2::Config *uhdConfigFor(uint8_t hpd, bool dp, bool y420 = false
 	return nullptr;
 }
 
-/* The 2560x1440 table of the connector on that pin for that pipe, or nullptr. */
-static const Pipe2::Config *qhdConfigFor(uint8_t hpd, uint8_t pipe)
-{
-	for (size_t i = 0; i < Pipe2::configCount(); i++) {
-		const Pipe2::Config &c = Pipe2::configAt(i);
-
-		if (c.hpd == hpd && c.pipe == pipe && c.dp && !c.y420 && Pipe2::isQhd(c))
-			return &c;
-	}
-
-	return nullptr;
-}
-
 uint32_t RDNA4Device::qhd2Level()
 {
 	uint32_t v = 0;
@@ -6768,51 +6755,31 @@ uint32_t RDNA4Device::qhd2Level()
 	return Trial::option("rdna4-qhd2", v) ? v : 0;
 }
 
-/*
- * Whether the pipe's sink, on that pin, is a DisplayPort monitor whose native timing is 2560x1440 and which its
- * connector's QHD table (for this pipe) can light on a link it trains. Only with rdna4-qhd2, and only for a sink that
- * does not take 3840x2160 (the caller asks sinkTakesUhd first).
- */
-bool RDNA4Device::sinkTakesQhd(uint8_t hpd) const
+// Only after checking for UHD. The head needs a mode that matches the plan's start exactly,
+// even when the preferred timing is faster. An unmatched sink keeps the 1080p fallback.
+const Edid::DetailedTiming *RDNA4Device::sinkQhdTiming(uint8_t hpd) const
 {
-	if (!qhd2Level() || !Pipe2::hasDpTable(hpd) || dpDual(hpd))
-		return false;
-
-	const Pipe2::Config *c = qhdConfigFor(hpd, xp().pipe);
-
-	if (!c)
-		return false;
+	if (!qhd2Level() || !Pipe2::hasQhdTable(hpd, xp().pipe) || dpDual(hpd) || !xp().sink.maxRate)
+		return nullptr;
 
 	Edid::DetailedTiming pref {};
-
 	if (!Edid::preferredTiming(xp().edid, xp().edidLen, pref) || pref.hActive != Pipe2::kQhdWidth ||
 	    pref.vActive != Pipe2::kQhdHeight)
-		return false;
+		return nullptr;
 
-	// The table lights the pipe at its own timing (2560x1440@60); the sink must train a link for that. A sink whose
-	// preferred timing is a faster one (240 Hz as the DTD) is lit at the table's and switched afterwards.
-	DpTrain::Link link {};
-
-	if (!xp().sink.maxRate || !DpTrain::pickLink(xp().sink, c->timing.pixelClockKHz, 24, link))
-		return false;
-
-	// ... and the head starts in exactly that timing (head2BuildTable): a 2560x1440 monitor whose own 60 Hz timing is another
-	// (CVT-RB with -vsync, a different clock) would leave the head without a start mode, black; it takes the 1080p table.
 	auto *list = static_cast<Modes::Mode *>(IOMalloc(sizeof(Modes::Mode) * Modes::MaxModes));
 	if (!list)
-		return false;
-	Modes::Limits lim {};
-	lim.maxHActive = c->timing.hActive;
-	lim.maxVActive = c->timing.vActive;
+		return nullptr;
+	const Modes::Limits lim { Pipe2::kQhdWidth, Pipe2::kQhdHeight, 0 };
 	const size_t n = Modes::build(xp().edid, xp().edidLen, lim, list, Modes::MaxModes);
-	bool listed = false;
-	for (size_t i = 0; i < n && !listed; i++)
-		listed = Edid::sameTiming(list[i].t, c->timing);
+	const auto *start = Pipe2::qhdTimingFor(hpd, xp().pipe, list, n);
 	IOFree(list, sizeof(Modes::Mode) * Modes::MaxModes);
-	if (!listed)
-		FBLOG("pipe2: HPD%u: the monitor's EDID has no 2560x1440 timing of the QHD table's (%u kHz): not lit from it", hpd,
-		      c->timing.pixelClockKHz);
-	return listed;
+	if (!start) {
+		FBLOG("pipe2: HPD%u: no QHD start timing matches the monitor's EDID", hpd);
+		return nullptr;
+	}
+	DpTrain::Link link {};
+	return DpTrain::pickLink(xp().sink, start->pixelClockKHz, 24, link) ? start : nullptr;
 }
 
 /*
@@ -6966,11 +6933,11 @@ bool RDNA4Device::usePlanFor(uint8_t hpd) {
 	const bool hdmi = xp().lit ? xp().hdmi : dpDual(hpd);
 	// A QHD DisplayPort monitor (rdna4-qhd2) takes its connector's 2560x1440 table in place of the 1080p one; a lit pipe keeps its.
 	// Not for a pipe that moves between connectors (only HDMI streams move) or without the table: then as before.
-	const bool qhd = xp().lit ? xp().qhd : !uhd && !hdmi && sinkTakesQhd(hpd);
+	const auto *qhd = xp().lit ? xp().qhd : (!uhd && !hdmi ? sinkQhdTiming(hpd) : nullptr);
 	if (!Pipe2::use(hpd, hdmi, xp().pipe, uhd, y420, qhd))
 		return false;
 	if (Pipe2::config().dp && !pipe2DpAllowed) {
-		Pipe2::use(was.hpd, !was.dp, xp().pipe, Pipe2::isUhd(was), was.y420, Pipe2::isQhd(was));
+		Pipe2::use(was);
 		return false;
 	}
 	xp().qhd = qhd;
@@ -6994,7 +6961,7 @@ bool RDNA4Device::adoptSinkKind(uint8_t hpd)
 	const bool hdmi = dpDual(hpd);
 	bool y420 = false;
 	const bool uhd = uhdClocks && sinkTakesUhd(hpd, &y420);
-	const bool qhd = !uhd && !hdmi && sinkTakesQhd(hpd);
+	const auto *qhd = !uhd && !hdmi ? sinkQhdTiming(hpd) : nullptr;
 
 	if (!xp().lit || hpd != was.hpd || !Pipe2::hasDpTable(hpd) || hdmi == xp().hdmi)
 		return false;
@@ -7005,7 +6972,7 @@ bool RDNA4Device::adoptSinkKind(uint8_t hpd)
 	}
 
 	if (!Pipe2::use(hpd, hdmi, xp().pipe, uhd, y420, qhd) || (Pipe2::config().dp && !pipe2DpAllowed)) {
-		Pipe2::use(was.hpd, !was.dp, xp().pipe, Pipe2::isUhd(was), was.y420, Pipe2::isQhd(was));
+		Pipe2::use(was);
 		FBLOG("pipe2: HPD%u has another kind of sink, and no table for it: the pipe stays off", hpd);
 		return false;
 	}
@@ -7096,16 +7063,16 @@ bool RDNA4Device::secondPipeTo(uint8_t hpd) {
 		if (!ok) {
 			FBLOG("pipe2: not moved from HPD%u to HPD%u: only between connectors with an HDMI "
 			      "stream the boot display does not use", was.hpd, hpd);
-			Pipe2::use(was.hpd, !was.dp, xp().pipe, Pipe2::isUhd(was), was.y420, Pipe2::isQhd(was));
+			Pipe2::use(was);
 			return false;
 		}
 		FBLOG("pipe2: moving from HPD%u (DIG%u, link %u) to HPD%u (DIG%u, link %u) at %ux%u, %u kHz", was.hpd,
 		      was.dig, was.link, to.hpd, to.dig, to.link, xp().target.now.hActive, xp().target.now.vActive,
 		      xp().target.now.pixelClockKHz);
 		if (xp().on) {   // the old link down first, by its own table
-			Pipe2::use(was.hpd, !was.dp, xp().pipe, Pipe2::isUhd(was), was.y420, Pipe2::isQhd(was));
+			Pipe2::use(was);
 			runSecondPipePart(Pipe2::Part::Sleep);
-			Pipe2::use(hpd, !to.dp, xp().pipe, Pipe2::isUhd(to), to.y420, Pipe2::isQhd(to));
+			Pipe2::use(to);
 			xp().on = false;
 		}
 		xp().target.encoderObjId = path.encoderObjId;

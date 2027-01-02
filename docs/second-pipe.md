@@ -192,7 +192,8 @@ monitor that macOS put to sleep may drop the pin and take a while to raise it ag
   active again; modes and their IDs are as macOS left them.
 - **Plug, another display, or the first one after a boot without:** the EDID is read over DDC and the mode table
   rebuilt. The display must have the mode the plan lights (1920x1080@60); the pipe is lit if it never was, or woken
-  and switched back to that mode, and the table starts there.
+  and switched back to that mode, and the table starts there. On a pipe lit from a QHD table (`rdna4-qhd2`) that mode is
+  the table's own 60 Hz timing (241.7 or 244.8 MHz): a DisplayPort monitor without it stays dark there until a restart.
 
 macOS is told through IOFramebuffer's own connect interrupt handler. IOFramebuffer registers it with
 `registerForInterruptType(kIOFBConnectInterruptType)` when it opens; behind an IOBootNDRV that registration finds no

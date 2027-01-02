@@ -240,6 +240,26 @@ namespace P3Hpd2Qhd {
 #include "pipe2_linux_p3_dp2_qhd.inc"
 }
 
+// The same connectors and pipes at the Y27qf-30's 60 Hz (modes-y27qf30.txt).
+namespace P1Hpd1Qhd244800 {
+#include "pipe2_linux_p1_dp1_qhd_244800.inc"
+}
+namespace P1Hpd2Qhd244800 {
+#include "pipe2_linux_p1_dp2_qhd_244800.inc"
+}
+namespace P2Hpd1Qhd244800 {
+#include "pipe2_linux_p2_dp1_qhd_244800.inc"
+}
+namespace P2Hpd2Qhd244800 {
+#include "pipe2_linux_p2_dp2_qhd_244800.inc"
+}
+namespace P3Hpd1Qhd244800 {
+#include "pipe2_linux_p3_dp1_qhd_244800.inc"
+}
+namespace P3Hpd2Qhd244800 {
+#include "pipe2_linux_p3_dp2_qhd_244800.inc"
+}
+
 struct Table {
 	const Config               &config;
 	const Gen                  *gen;        // the plan
@@ -335,6 +355,18 @@ constexpr Table kTables[] = {
 	      countOf(P3Hpd1Qhd::kAux)),
 	table(P3Hpd2Qhd::kConfig, P3Hpd2Qhd::kGen, P3Hpd2Qhd::kModeRegs, P3Hpd2Qhd::kModeTimings, P3Hpd2Qhd::kModeValues, P3Hpd2Qhd::kAux,
 	      countOf(P3Hpd2Qhd::kAux)),
+	table(P1Hpd1Qhd244800::kConfig, P1Hpd1Qhd244800::kGen, P1Hpd1Qhd244800::kModeRegs, P1Hpd1Qhd244800::kModeTimings,
+	      P1Hpd1Qhd244800::kModeValues, P1Hpd1Qhd244800::kAux, countOf(P1Hpd1Qhd244800::kAux)),
+	table(P1Hpd2Qhd244800::kConfig, P1Hpd2Qhd244800::kGen, P1Hpd2Qhd244800::kModeRegs, P1Hpd2Qhd244800::kModeTimings,
+	      P1Hpd2Qhd244800::kModeValues, P1Hpd2Qhd244800::kAux, countOf(P1Hpd2Qhd244800::kAux)),
+	table(P2Hpd1Qhd244800::kConfig, P2Hpd1Qhd244800::kGen, P2Hpd1Qhd244800::kModeRegs, P2Hpd1Qhd244800::kModeTimings,
+	      P2Hpd1Qhd244800::kModeValues, P2Hpd1Qhd244800::kAux, countOf(P2Hpd1Qhd244800::kAux)),
+	table(P2Hpd2Qhd244800::kConfig, P2Hpd2Qhd244800::kGen, P2Hpd2Qhd244800::kModeRegs, P2Hpd2Qhd244800::kModeTimings,
+	      P2Hpd2Qhd244800::kModeValues, P2Hpd2Qhd244800::kAux, countOf(P2Hpd2Qhd244800::kAux)),
+	table(P3Hpd1Qhd244800::kConfig, P3Hpd1Qhd244800::kGen, P3Hpd1Qhd244800::kModeRegs, P3Hpd1Qhd244800::kModeTimings,
+	      P3Hpd1Qhd244800::kModeValues, P3Hpd1Qhd244800::kAux, countOf(P3Hpd1Qhd244800::kAux)),
+	table(P3Hpd2Qhd244800::kConfig, P3Hpd2Qhd244800::kGen, P3Hpd2Qhd244800::kModeRegs, P3Hpd2Qhd244800::kModeTimings,
+	      P3Hpd2Qhd244800::kModeValues, P3Hpd2Qhd244800::kAux, countOf(P3Hpd2Qhd244800::kAux)),
 	table(P1Hpd1TmdsY420::kConfig, P1Hpd1TmdsY420::kGen, P1Hpd1TmdsY420::kModeRegs, P1Hpd1TmdsY420::kModeTimings, P1Hpd1TmdsY420::kModeValues, P1Hpd1TmdsY420::kEncoding),
 	table(P1Hpd2TmdsY420::kConfig, P1Hpd2TmdsY420::kGen, P1Hpd2TmdsY420::kModeRegs, P1Hpd2TmdsY420::kModeTimings, P1Hpd2TmdsY420::kModeValues, P1Hpd2TmdsY420::kEncoding),
 	table(P2Hpd1TmdsY420::kConfig, P2Hpd1TmdsY420::kGen, P2Hpd1TmdsY420::kModeRegs, P2Hpd1TmdsY420::kModeTimings, P2Hpd1TmdsY420::kModeValues, P2Hpd1TmdsY420::kEncoding),
@@ -528,12 +560,31 @@ const Config &config() { return cur->config; }
 size_t configCount() { return kTableCount; }
 const Config &configAt(size_t i) { return kTables[i].config; }
 
-bool use(uint8_t hpd, bool tmds, uint8_t pipe, bool uhd, bool y420, bool qhd) {
+const Edid::DetailedTiming *qhdTimingFor(uint8_t hpd, uint8_t pipe, const Modes::Mode *modes, size_t count) {
+	for (const Table &t : kTables) {
+		const Config &c = t.config;
+		if (c.hpd != hpd || c.pipe != pipe || !isQhd(c))
+			continue;
+		for (size_t i = 0; i < count; i++)
+			if (Edid::sameTiming(c.timing, modes[i].t))
+				return &c.timing;
+	}
+	return nullptr;
+}
+
+bool use(const Config &c) {
+	return use(c.hpd, !c.dp, c.pipe, isUhd(c), c.y420, isQhd(c) ? &c.timing : nullptr);
+}
+
+bool use(uint8_t hpd, bool tmds, uint8_t pipe, bool uhd, bool y420, const Edid::DetailedTiming *qhd) {
 	const Table *fallback = nullptr;
 
 	for (const Table &t : kTables) {
-		if (t.config.hpd != hpd || t.config.pipe != pipe || isUhd(t.config) != uhd || isQhd(t.config) != qhd ||
-		    t.config.y420 != y420)
+		if (t.config.hpd != hpd || t.config.pipe != pipe || isUhd(t.config) != uhd || t.config.y420 != y420)
+			continue;
+		if (isQhd(t.config) != (qhd != nullptr))
+			continue;
+		if (qhd && (tmds || !Edid::sameTiming(t.config.timing, *qhd)))
 			continue;
 
 		if (t.config.dp != tmds) {
