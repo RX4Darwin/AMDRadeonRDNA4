@@ -5,6 +5,9 @@ otherwise). The newest version is on top. How versions and branches work is in `
 
 ## After 0.6.0 (on `next`, no number yet)
 
+- **An idle app gives its spare graphics memory back.** The Metal driver keeps what an app frees for a few seconds, for its next allocation of the same
+  size. What was still there after that waited for the app's next allocation or free, so an app that had gone idle held up to 1 GiB of the card's memory
+  and 128 MiB of the Mac's for good. A timer now empties both. `test/heap-probe.m`: 134 MB left before on the RX 9070 XT, macOS Tahoe 26.6.2, 0 now.
 - **The kext's log shows the mouse pointer after every change of the screen's size** (issue 201: a garbled pointer in scaled sizes, not reproduced here).
   Only the first 20 pointer images of a boot were logged, all from before the change. Now the next three are, with the sizes they are scaled from and to.
 - **Three test programs match the driver again.** `large-buffer-probe`, `blit-failed-copy-probe` and `blit-view-probe` still expected limits the driver

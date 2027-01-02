@@ -606,6 +606,17 @@ constexpr uint64_t kHostWorkingSet = 3ull << 30;
 std::mutex &gPoolLock = *new std::mutex;
 std::vector<Pooled> &gPool = *new std::vector<Pooled>;
 uint64_t gPooledBytes;
+bool gPoolSweeps;   // (gPoolLock) sweepLater runs for it
+
+// `sweep` frees what has been in a pool past its time and says whether anything is left in it: run every `seconds` until nothing is. Without
+// it that waited for the process's next allocation or free, and an app gone idle kept its pools for good (test/heap-probe.m).
+void sweepLater(double seconds, bool (^sweep)(void))
+{
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+		if (sweep())
+			sweepLater(seconds, sweep);
+	});
+}
 
 uint64_t hostLiveBytes()
 {
@@ -717,6 +728,18 @@ void poolPut(rdna4_t *gpu, rdna4_buffer_t buf, void *cpu, uint64_t bytes, uint64
 		    gPooledBytes + bytes <= kPoolBytes && gPool.size() < kPoolCount) {
 			gPool.push_back({ gpu, buf, cpu, bytes, now, gen });
 			gPooledBytes += bytes;
+			if (!gPoolSweeps) {
+				gPoolSweeps = true;
+				sweepLater(2.5, ^bool {
+					std::vector<Pooled> old;
+					std::unique_lock<std::mutex> hold(gPoolLock);
+					poolExpired(old, CFAbsoluteTimeGetCurrent());
+					const bool left = gPoolSweeps = !gPool.empty();
+					hold.unlock();
+					poolFree(old);
+					return left;
+				});
+			}
 		} else {
 			freed.push_back({ gpu, buf, cpu, bytes, now, gen });
 		}
@@ -1561,6 +1584,8 @@ static std::mutex &gVramPoolLock = *new std::mutex;
 static std::vector<PooledVram> &gVramPool = *new std::vector<PooledVram>;
 static uint64_t gVramPoolBytes;
 static uint64_t gVramPoolHostBytes;
+static bool gVramPoolSweeps;   // (gVramPoolLock) sweepLater runs for it
+static bool vramPoolPurge(rdna4_t *gpu, double olderThan = -HUGE_VAL);
 
 static void vramPoolFreeEntry(PooledVram e)
 {
@@ -1681,18 +1706,28 @@ static void vramPoolPut(rdna4_t *gpu, uint64_t bytes, rdna4_buffer_t buf, uint64
 				evicted.push_back({ gpu, 0, {}, 0, 0, cpu, cpuBytes, syncHost });
 		}
 		gVramPoolBytes += bytes;
+		if (!gVramPoolSweeps) {
+			gVramPoolSweeps = true;
+			sweepLater(kVramPoolTtl + 0.5, ^bool {
+				vramPoolPurge(nullptr, kVramPoolTtl);
+				std::lock_guard<std::mutex> hold(gVramPoolLock);
+				return gVramPoolSweeps = !gVramPool.empty();
+			});
+		}
 	}
 	for (PooledVram &e : evicted)
 		vramPoolFreeEntry(e);
 }
 
-static bool vramPoolPurge(rdna4_t *gpu)
+// The pool's memory given back: of `gpu` (nullptr: any), in the pool for longer than `olderThan` seconds
+static bool vramPoolPurge(rdna4_t *gpu, double olderThan)
 {
+	const CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
 	std::vector<PooledVram> evicted;
 	{
 		std::lock_guard<std::mutex> hold(gVramPoolLock);
 		for (size_t i = 0; i < gVramPool.size();) {
-			if (!gpu || gVramPool[i].gpu == gpu) {
+			if ((!gpu || gVramPool[i].gpu == gpu) && now - gVramPool[i].at > olderThan) {
 				gVramPoolBytes -= gVramPool[i].bytes;
 				gVramPoolHostBytes -= gVramPool[i].cpuBytes;
 				evicted.push_back(gVramPool[i]);

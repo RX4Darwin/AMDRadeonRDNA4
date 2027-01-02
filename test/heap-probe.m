@@ -253,8 +253,7 @@ int main(void)
 		@autoreleasepool { aliasedOnCard(device, queue); }
 		@autoreleasepool { largeHeap(device); }
 
-		sleep(3);   // (freed memory is pooled for 2 s, let go at the next free)
-		@autoreleasepool { (void)[device newBufferWithLength:1 << 20 options:MTLResourceStorageModeShared]; }
+		sleep(12);   // (freed memory is pooled for 2 s, the card's for 5, then given back by itself: nothing is allocated or freed here)
 		const double after = device.currentAllocatedSize / 1e6;
 		check(after - before < 40, [NSString stringWithFormat:@"the heaps gone, their memory too: %.0f MB allocated before, %.0f after",
 		                                                      before, after]);
